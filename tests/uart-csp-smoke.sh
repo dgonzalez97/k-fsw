@@ -317,8 +317,6 @@ wait_for_output "$work_dir/nucleo.log" "CSP interface: KISS" \
 	"$debug_capture_pid" || fail "NUCLEO did not report its KISS interface"
 wait_for_output "$work_dir/nucleo.log" "CSP node: $node" \
 	"$debug_capture_pid" || fail "NUCLEO did not report CSP node $node"
-wait_for_output "$work_dir/nucleo.log" "CSP peer: 1" \
-	"$debug_capture_pid" || fail "NUCLEO did not report CSP peer 1"
 
 mkfifo "$work_dir/linux.in"
 exec 3<>"$work_dir/linux.in"
@@ -360,7 +358,7 @@ wait_for_output "$work_dir/linux.log" "CSP ping $node: success" "$linux_pid" || 
 
 printf '%s\r\n' \
 	'csp ping 1' \
-	'comms uart test' \
+	'comms uart test 1' \
 	'comms uart info' >"$debug_serial"
 
 wait_for_output "$work_dir/nucleo.log" "CSP ping 1: success" \
@@ -433,8 +431,7 @@ csp_exchange "$work_dir/linux.log" "$linux_pid" send_linux \
 original_packet_trace=""
 echo 'CSP DEBUG PACKET: PASS values=0,1 refused=2 restored=yes'
 
-# The hosted node's compiled peer is the L496; name the node under test so the
-# same check works for either board.
+# Name the node under test so the same check works for either board.
 printf '%s\n' "comms uart test $node" 'comms uart info' >&3
 wait_for_output "$work_dir/linux.log" "UART CSP test: PASS" "$linux_pid" || \
 	fail "KFSW-Linux UART transport test did not pass"

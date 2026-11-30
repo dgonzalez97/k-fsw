@@ -1,0 +1,21 @@
+#include "../../config/nucleo-peer-uart.overlay"
+
+/ {
+	chosen {
+		kfsw,watchdog = &iwdg;
+	};
+};
+
+&usart3 {
+	pinctrl-0 = <&usart3_tx_pd8 &usart3_rx_pd9>;
+	pinctrl-names = "default";
+	current-speed = <115200>;
+	parity = "none";
+	stop-bits = "1";
+	data-bits = <8>;
+	status = "okay";
+};
+
+&iwdg {
+	status = "okay";
+};

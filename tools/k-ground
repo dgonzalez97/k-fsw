@@ -17,10 +17,10 @@ usage()
 		'Commands:' \
 		'  init [DIRECTORY]' \
 		'      Create a small ground-station configuration (default: ./ground-station).' \
-		'  build ROLE [--node N] [--peer N]' \
+		'  build ROLE [--node N] [--link N]' \
 		'      Build one configured Linux ground role.' \
-		'  run ROLE [--node N] [--peer N] [--no-local-link] [-- NATIVE_ARGS...]' \
-		'      Run one role; ground peers rendezvous over a local KISS link.' \
+		'  run ROLE [--node N] [--link N] [--no-local-link] [-- NATIVE_ARGS...]' \
+		'      Run one role; configured nodes rendezvous over a local KISS link.' \
 		'  demo' \
 		'      Run kfsw-gnd-uhf (16) and kfsw-ops (19) with an ops shell.' \
 		'  test' \
@@ -80,7 +80,7 @@ load_role_config()
 	[[ -f "$config_file" ]] || \
 		fail "ground role is not configured: $role_key ($config_file)"
 
-	unset KFSW_ROLE KFSW_CSP_NODE KFSW_CSP_PEER KFSW_CSP_ROUTES KFSW_CSP_VERSION \
+	unset KFSW_ROLE KFSW_CSP_NODE KFSW_LOCAL_LINK KFSW_CSP_ROUTES KFSW_CSP_VERSION \
 		KFSW_RADIO_UHF KFSW_EXTRA_KCONFIG KFSW_EXTRA_OVERLAY KFSW_CAN_INTERFACE
 	# Node files are simple shell environment files.
 	set -a
@@ -90,7 +90,7 @@ load_role_config()
 
 	ground_role="${KFSW_ROLE:-$role_key}"
 	ground_node="${KFSW_CSP_NODE:-}"
-	ground_peer="${KFSW_CSP_PEER:-}"
+	ground_link="${KFSW_LOCAL_LINK:-}"
 	ground_routes="${KFSW_CSP_ROUTES:-}"
 	ground_radio_uhf="${KFSW_RADIO_UHF:-}"
 	csp_version="${KFSW_CSP_VERSION:-2}"
@@ -114,7 +114,6 @@ load_role_config()
 		fail "$config_file sets KFSW_ROLE=$ground_role but was selected as $role_key"
 	validate_role "$ground_role"
 	[[ -n "$ground_node" ]] || fail "$config_file does not set KFSW_CSP_NODE"
-	[[ -n "$ground_peer" ]] || fail "$config_file does not set KFSW_CSP_PEER"
 	[[ -z "$ground_radio_uhf" || "$ground_radio_uhf" == "holybro" ]] || \
 		fail "$config_file selects unsupported KFSW_RADIO_UHF=$ground_radio_uhf"
 	[[ ${#ground_routes} -le 99 ]] || \
@@ -131,7 +130,7 @@ parse_role_options()
 	load_role_config
 
 	node_override=""
-	peer_override=""
+	link_override=""
 	local_link=true
 	native_arguments=()
 
@@ -142,9 +141,9 @@ parse_role_options()
 			node_override="$2"
 			shift 2
 			;;
-		--peer)
-			[[ $# -ge 2 ]] || fail "--peer requires an address"
-			peer_override="$2"
+		--link)
+			[[ $# -ge 2 ]] || fail "--link requires an address"
+			link_override="$2"
 			shift 2
 			;;
 		--no-local-link)
@@ -163,11 +162,13 @@ parse_role_options()
 	done
 
 	[[ -z "$node_override" ]] || ground_node="$node_override"
-	[[ -z "$peer_override" ]] || ground_peer="$peer_override"
+	[[ -z "$link_override" ]] || ground_link="$link_override"
 	validate_ground_node "$ground_node"
-	validate_node "$ground_peer" "peer node"
-	[[ "$ground_node" != "$ground_peer" ]] || \
-		fail "ground node and peer node must differ"
+	if [[ -n "$ground_link" ]]; then
+		validate_ground_node "$ground_link"
+		[[ "$ground_node" != "$ground_link" ]] || \
+			fail "ground node and local link node must differ"
+	fi
 }
 
 write_ground_config()
@@ -190,7 +191,6 @@ write_ground_config()
 		printf 'CONFIG_SHELL_PROMPT_UART="%s# "\n' "$ground_role"
 		printf 'CONFIG_KFSW_CSP_ADDRESS=%s\n' "$ground_node"
 		printf 'CONFIG_KFSW_CSP_HOSTNAME="%s"\n' "$ground_role"
-		printf 'CONFIG_KFSW_CSP_UART_PEER_ADDRESS=%s\n' "$ground_peer"
 		if [[ "$csp_version" == 1 ]]; then
 			printf 'CONFIG_KFSW_CSP_VERSION_1=y\n'
 		fi
@@ -233,7 +233,7 @@ build_ground_node()
 
 	config_file="$(write_ground_config)"
 
-	echo "K-GROUND BUILD: role=$ground_role node=$ground_node peer=$ground_peer"
+	echo "K-GROUND BUILD: role=$ground_role node=$ground_node"
 
 	# Add the overlay selected by the node file.
 	local overlay="${KFSW_EXTRA_OVERLAY:-}"
@@ -308,7 +308,7 @@ run_ground_node()
 		[[ -n "$node_pid" ]] && kill "$node_pid" 2>/dev/null || true
 		wait 2>/dev/null || true
 		exec 3>&- 2>/dev/null || true
-		if [[ -n "$link_socket" && "$ground_node" -lt "$ground_peer" ]]; then
+		if [[ -n "$link_socket" && "$ground_node" -lt "$ground_link" ]]; then
 			rm -f -- "$link_socket"
 		fi
 		rm -rf -- "$work_dir"
@@ -331,25 +331,25 @@ run_ground_node()
 	ground_pty="$(sed -n 's/^uart_1 connected to pseudotty: //p' \
 		"$output_log" | head -1)"
 
-	if $local_link && (( ground_peer >= 16 )); then
+	if $local_link && [[ -n "$ground_link" ]]; then
 		mkdir -p "$KGROUND_BUILD_ROOT/runtime"
-		if (( ground_node < ground_peer )); then
+		if (( ground_node < ground_link )); then
 			low_node="$ground_node"
-			high_node="$ground_peer"
+			high_node="$ground_link"
 		else
-			low_node="$ground_peer"
+			low_node="$ground_link"
 			high_node="$ground_node"
 		fi
 		link_socket="$KGROUND_BUILD_ROOT/runtime/link-${low_node}-${high_node}.sock"
 
-		if (( ground_node < ground_peer )); then
+		if (( ground_node < ground_link )); then
 			rm -f -- "$link_socket"
-			echo "K-GROUND LOCAL LINK: listening for node $ground_peer"
+			echo "K-GROUND LOCAL LINK: listening for node $ground_link"
 			socat "$ground_pty,raw,echo=0" \
 				"UNIX-LISTEN:$link_socket" &
 			bridge_pid=$!
 		else
-			echo "K-GROUND LOCAL LINK: waiting for node $ground_peer"
+			echo "K-GROUND LOCAL LINK: waiting for node $ground_link"
 			(
 				for _ in {1..1200}; do
 					if [[ -S "$link_socket" ]]; then
@@ -358,7 +358,7 @@ run_ground_node()
 					fi
 					sleep 0.05
 				done
-				echo "K-GROUND LOCAL LINK: timed out waiting for node $ground_peer" >&2
+				echo "K-GROUND LOCAL LINK: timed out waiting for node $ground_link" >&2
 				exit 1
 			) &
 			bridge_pid=$!

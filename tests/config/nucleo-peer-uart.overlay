@@ -1,0 +1,26 @@
+/ {
+	csp-kiss-uarts {
+		compatible = "kfsw,csp-kiss-uarts";
+		status = "okay";
+
+		external {
+			uart = <&usart3>;
+			interface-name = "KISS";
+		};
+
+		peer {
+			uart = <&uart4>;
+			interface-name = "PEER";
+		};
+	};
+};
+
+&uart4 {
+	pinctrl-0 = <&uart4_tx_pc10 &uart4_rx_pc11>;
+	pinctrl-names = "default";
+	current-speed = <115200>;
+	parity = "none";
+	stop-bits = "1";
+	data-bits = <8>;
+	status = "okay";
+};

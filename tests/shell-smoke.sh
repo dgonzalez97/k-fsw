@@ -71,6 +71,9 @@ fi
 		'csp rdp' \
 		'csp rdp 1' \
 		'csp rdp 0' \
+		'comms uart test' \
+		'comms uart test invalid' \
+		'comms uart test 1' \
 		'csp ping' \
 		'param set route_table bad-table' \
 		'param get route_table' \
@@ -106,6 +109,9 @@ fi
 cat "$capture_file"
 
 expected_output=(
+	'test: wrong parameter count'
+	"Node must be 1..$((csp_broadcast - 1)): invalid"
+	'UART CSP test: node 1 is not reached through a UART'
 	'Every parameter of a node, with its value: listall [node]'
 	'The tables a node carries, without values: whichtables [node]'
 	'Save persistent parameters to storage'
@@ -153,7 +159,6 @@ expected_output=(
     'ready: yes'
     'CSP interface: KISS'
     'CSP node: 1'
-    'CSP peer: 2'
     # Listed as table, offset, name, with every core table in ID order.
     '  1  core     board'
     '  2  core     system'
@@ -224,6 +229,11 @@ fi
 for level in 0 1; do
     grep -Fq "CSP RDP trace: $level" "$capture_file" || exit 1
 done
+
+if grep -Fq 'CSP peer:' "$capture_file"; then
+    echo "SHELL RESULT: FAIL (unexpected UART peer setting)"
+    exit 1
+fi
 
 for expected in "${expected_output[@]}"; do
     if ! grep -Fq "$expected" "$capture_file"; then

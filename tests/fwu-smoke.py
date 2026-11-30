@@ -43,7 +43,7 @@ def stop(process):
             process.wait()
 
 
-def build_nodes(work, protocol, version, env):
+def build_nodes(work, protocol, version, env, default_ground):
     station = work / 'ground-station'
     (station / 'nodes').mkdir(parents=True)
     common = '\n'.join((
@@ -62,11 +62,12 @@ def build_nodes(work, protocol, version, env):
     for name, peer in (('kfsw-gnd-uhf', 19), ('kfsw-ops', 16)):
         config = station / 'nodes' / (name + '.env')
         shutil.copy2(REPO / 'ground-station/nodes' / config.name, config)
+        settings = dict(KFSW_CSP_ROUTES=f'{peer} KISS', KFSW_CSP_VERSION=str(version))
+        if name != 'kfsw-ops' or not default_ground:
+            settings.update(KFSW_EXTRA_KCONFIG=common,
+                            KFSW_EXTRA_OVERLAY=str(REPO / 'tests/support/fwu-native.overlay'))
         with config.open('a') as stream:
-            for key, value in dict(KFSW_CSP_ROUTES=f'{peer} KISS',
-                                   KFSW_CSP_VERSION=str(version),
-                                   KFSW_EXTRA_KCONFIG=common,
-                                   KFSW_EXTRA_OVERLAY=str(REPO / 'tests/support/fwu-native.overlay')).items():
+            for key, value in settings.items():
                 stream.write(f'{key}={shlex.quote(value)}\n')
         with (work / (name + '-build.log')).open('w') as log:
             result = subprocess.run([str(REPO / 'tools/k-ground'), 'build', name],
@@ -76,13 +77,19 @@ def build_nodes(work, protocol, version, env):
     root = Path(env['KGROUND_BUILD_ROOT'])
     paths = [root / f'{name}-node-{node}{suffix}' for name, node in
              (('kfsw-gnd-uhf', 16), ('kfsw-ops', 19))]
-    for path in paths:
-        config = configuration(path / 'zephyr/.config')
+    for index, path in enumerate(paths):
+        snapshot = work / (path.name + '.config')
+        shutil.copy2(path / 'zephyr/.config', snapshot)
+        config = configuration(snapshot)
         require(config.get(f'CONFIG_KFSW_CSP_VERSION_{version}') == 'y', 'Wrong CSP version')
-        require(config.get('CONFIG_KFSW_FWU_STANDARD', 'n') == ('y' if protocol == 'ftp' else 'n'),
+        standard = protocol == 'ftp' or (default_ground and index == 1)
+        require(config.get('CONFIG_KFSW_FWU_STANDARD', 'n') == ('y' if standard else 'n'),
                 'Wrong standard updater composition')
         require(config.get('CONFIG_KFSW_FWU_LITE', 'n') == ('y' if protocol == 'lite' else 'n'),
                 'Wrong lite updater composition')
+        if default_ground and index == 1:
+            for symbol in ('KFSW_FWU_LITE_CSP', 'KFSW_FWU_LITE_HOST_FILES'):
+                require(config.get('CONFIG_' + symbol) == 'y', f'Default ground lacks {symbol}')
     return paths
 
 
@@ -112,6 +119,10 @@ def remote_parameter(node, field, value):
 
 
 def lite_transfer(source, target, path, size, contacts):
+    missing = path.parent / 'missing-image.bin'
+    require(not missing.exists(), 'Missing-file fixture already exists')
+    source.command(f'fwu_lite send 16 {missing}', r'Upload stopped \(-2\)')
+    target.command('fwu_lite status', r'state: idle[\s\S]*?received: 0')
     progress = []
     for _ in range(16):
         result = source.command(f'fwu_lite send 16 {path}',
@@ -170,7 +181,9 @@ def main():
             image = path.read_bytes()
             require(bool(image), 'Empty test artifact')
             crc = f'{zlib.crc32(image) & 0xffffffff:08x}'
-            target_build, source_build = build_nodes(work, args.protocol, version, env)
+            default_ground = args.protocol == 'lite' and not (args.lossy or args.contacts)
+            target_build, source_build = build_nodes(work, args.protocol, version, env,
+                                                    default_ground)
             source_flash = work / 'source-flash.bin'
             if args.protocol == 'ftp':
                 subprocess.run([sys.executable, str(REPO / 'tools/ground/stage-file.py'),
@@ -238,7 +251,8 @@ def main():
                             'BEGIN or final-block acknowledgement loss was not exercised')
             if args.contacts:
                 require(observed['contacts'] == 3, 'Three interrupted contacts were not exercised')
-            result = dict(protocol=args.protocol, csp_version=version, bytes=len(image), crc32=crc,
+            result = dict(protocol=args.protocol, csp_version=version, default_ground=default_ground,
+                          bytes=len(image), crc32=crc,
                           sha256=received_sha, progress=progress, **observed)
             (work / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
             loss = ' lossy=yes' if args.lossy else ''

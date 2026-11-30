@@ -3,7 +3,7 @@
 [TOC]
 
 `k-ground` runs Linux ground nodes built from the same application and
-services as KFSW-Linux. A node file sets each role's name, address, peer and
+services as KFSW-Linux. A node file sets each role's name, address, routes and
 build options.
 
 ## Roles and addresses
@@ -26,7 +26,7 @@ Each node file sets:
 | --- | --- |
 | `KFSW_ROLE` | Role name; must match the file name |
 | `KFSW_CSP_NODE` | The node's own address. `tools/k-ground` refuses a ground node below 16, and accepts up to 16382 under CSP 2 and 30 under CSP 1 |
-| `KFSW_CSP_PEER` | The node at the other end of the serial link, the one `comms uart test` pings when given no node. It becomes `CONFIG_KFSW_CSP_UART_PEER_ADDRESS` and is not a route |
+| `KFSW_LOCAL_LINK` | Optional ground node (16 or above) for local process pairing. Must differ from this node; never enters firmware configuration |
 | `KFSW_CSP_ROUTES` | The route table, at most 99 characters |
 | `KFSW_CSP_VERSION` | `1` builds for a CSP 1 satellite; unset or `2` otherwise. A CSP 1 node gets its own configuration file and build directory, with a `-csp1` suffix |
 | `KFSW_RADIO_UHF` | `holybro` selects the radio module |
@@ -38,7 +38,7 @@ flight node 2:
 1. Copy `nodes/kfsw-gnd-uhf.env` to `nodes/kfsw-gnd-uhf-bench.env`. Git
    ignores `*-bench.env`, so device paths and bench routes stay on the
    machine they belong to.
-2. Set `KFSW_ROLE=kfsw-gnd-uhf-bench` in it, and the peer and routes the
+2. Set `KFSW_ROLE=kfsw-gnd-uhf-bench` in it, and the routes the
    bench needs.
 3. Run it as `k-ground run kfsw-gnd-uhf-bench`.
 
@@ -60,7 +60,7 @@ A normal Linux image keeps the `kfsw:~$` prompt and `Role: flight`.
 | Layer | Contents | Loaded by |
 | --- | --- | --- |
 | Workspace `.venv` | Python, west and Zephyr tools | Your shell; K-FSW scripts activate it themselves |
-| `ground-station/nodes/*.env` | Role, CSP address, peer and routes | `tools/k-ground` |
+| `ground-station/nodes/*.env` | Role, CSP address, local link and routes | `tools/k-ground` |
 | Holybro bench file | Serial paths and radio settings of one host | Sourced before a hardware test |
 
 From the workspace root:
@@ -149,15 +149,19 @@ Start the UHF gateway and the operator shell in two terminals:
 ./k-fsw/tools/k-ground run kfsw-ops
 ```
 
-When the peer is a ground node (16 or above), `run` joins the KISS PTYs of
-the two peers through a Unix socket in `runtime/` under the build root. The
-options are:
+When `KFSW_LOCAL_LINK` is set, `run` joins the KISS PTYs of the two local
+nodes through a Unix socket in `runtime/` under the build root. The reference
+files pair only kfsw-gnd-uhf (16) and kfsw-ops (19). The options are:
 
 | Option | Effect |
 | --- | --- |
-| `--node N`, `--peer N` | Override the node file's addresses |
+| `--node N` | Override the node's CSP address |
+| `--link N` | Override the optional local ground link node |
 | `--no-local-link` | Leave the PTY unconnected, for a serial bridge |
 | `-- ARGS` | Pass the rest to `zephyr.exe`, for example `--can-if=can0` |
+
+Copied node files need `KFSW_LOCAL_LINK` to retain local process pairing.
+Update host-local copies separately; `k-ground` does not migrate them.
 
 Without a `-flash=` argument, the node keeps its storage in
 `k-ground-storage.bin` in its build directory.

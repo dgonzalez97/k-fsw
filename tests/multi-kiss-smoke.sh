@@ -39,9 +39,12 @@ wait_for_output()
 	local file="$1"
 	local expected="$2"
 	local process_pid="$3"
+	local minimum="${4:-1}"
+	local matches
 
 	for _ in {1..300}; do
-		grep -Fq "$expected" "$file" 2>/dev/null && return 0
+		matches="$(grep -Fc "$expected" "$file" 2>/dev/null || true)"
+		[[ "${matches:-0}" -ge "$minimum" ]] && return 0
 		kill -0 "$process_pid" 2>/dev/null || return 1
 		sleep 0.05
 	done
@@ -133,6 +136,43 @@ wait_for_output "$work_dir/node-a.log" "CSP ping 11: success" "$node_a_pid" || \
 wait_for_output "$work_dir/node-b.log" "CSP ping 10: success" "$node_b_pid" || \
 	fail "node B -> router -> node A transit failed"
 
+# A missing peer must not take the other UART or the local router down.
+kill "$bridge_a_pid" "$node_a_pid"
+wait "$bridge_a_pid" 2>/dev/null || true
+wait "$node_a_pid" 2>/dev/null || true
+bridge_a_pid=""
+node_a_pid=""
+printf '%s\n' 'csp ping 10' 'csp ping 11' >&3
+wait_for_output "$work_dir/router.log" "csp ping: node 10 did not answer" "$router_pid" || \
+	fail "missing node A did not report a bounded timeout"
+wait_for_output "$work_dir/router.log" "CSP ping 11: success" "$router_pid" 2 || \
+	fail "node A failure stopped traffic on KISS_2"
+[[ "$(grep -Fc 'CSP ping 10: success' "$work_dir/router.log")" -eq 1 ]] || \
+	fail "missing node A unexpectedly answered"
+
+: >"$work_dir/node-a.log"
+"$build_root/node-a/zephyr/zephyr.exe" --uart_stdinout --device_id=10 --no-color \
+	-flash="$work_dir/node-a-flash.bin" -flash_erase -flash_rm \
+	<&4 >"$work_dir/node-a.log" 2>&1 &
+node_a_pid=$!
+wait_for_output "$work_dir/node-a.log" "@READY " "$node_a_pid" || \
+	fail "node A did not restart"
+wait_for_output "$work_dir/node-a.log" "uart_1 connected to pseudotty: " "$node_a_pid" || \
+	fail "restarted node A did not expose uart_1"
+node_a_pty="$(sed -n 's/^uart_1 connected to pseudotty: //p' "$work_dir/node-a.log" | head -1)"
+: >"$work_dir/bridge-a.log"
+socat -d -d "$router_pty_1,raw,echo=0" "$node_a_pty,raw,echo=0" \
+	>"$work_dir/bridge-a.log" 2>&1 &
+bridge_a_pid=$!
+wait_for_output "$work_dir/bridge-a.log" "starting data transfer loop" "$bridge_a_pid" || \
+	fail "KISS_1 bridge did not restart"
+printf '%s\n' 'csp ping 10' >&3
+wait_for_output "$work_dir/router.log" "CSP ping 10: success" "$router_pid" 2 || \
+	fail "KISS_1 did not recover after node A restarted"
+printf '%s\n' 'csp ping 11' >&4
+wait_for_output "$work_dir/node-a.log" "CSP ping 11: success" "$node_a_pid" || \
+	fail "restarted node A could not send through the router"
+
 printf '%s\n' 'csp interfaces' 'csp routes' 'comms uart info' >&3
 wait_for_output "$work_dir/router.log" "UART transport: KISS_2" "$router_pid" || \
 	fail "UART diagnostics collapsed the two interfaces"
@@ -152,4 +192,4 @@ grep -Eq "KISS_2 addr=9/$csp_host_bits .*tx=[1-9][0-9]* rx=[1-9][0-9]*" <<<"$kis
 
 echo "$kiss_1_stats"
 echo "$kiss_2_stats"
-echo "MULTI-KISS RESULT: PASS direct_kiss_1=yes direct_kiss_2=yes via=preserved transit=bidirectional"
+echo "MULTI-KISS RESULT: PASS direct_kiss_1=yes direct_kiss_2=yes via=preserved transit=bidirectional peer_restart=recovered other_link=alive"
