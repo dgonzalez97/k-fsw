@@ -46,12 +46,12 @@ manifest:
 
     - name: kfsw-comms
       remote: kfsw
-      revision: c40f89215da20e50d1efb7ffb8ec385c0cdb266b
+      revision: 014906138af85edbc2b77e73c18bdbc3ba61f617
       path: kfsw-comms
 
     - name: kfsw-modules
       remote: kfsw
-      revision: 054e74a161a95b51879c5b9f8549be5658683e3c
+      revision: c91fd955cedfebda33339a59152d617205b4d897
       path: kfsw-modules
 
     - name: libcsp
