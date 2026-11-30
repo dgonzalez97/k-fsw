@@ -53,16 +53,26 @@ Run one suite on one width with `-p`:
 ./k-fsw/tools/ci/unit.sh -s kfsw.services.param_replies -p native_sim/native
 ```
 
+### Ground firmware upload
+
+The clean `tests/k-ground-fwu-lite-smoke.sh` run uses `kfsw-ops` built by
+`tools/k-ground` with no extra Kconfig or overlay. It checks the resolved
+FWU lite and host-file defaults, rejects a missing host image, then sends,
+validates and activates an image on a native receiver with only the lite
+front end enabled. Slot readback must match the source bytes. Loss and contact
+resume runs use shorter reply timeouts and fewer retries. These are hosted
+UART/KISS checks; Golden recovery over physical CAN still requires HIL.
+
 ### CSP 1
 
 `tools/ci/csp-v1.sh` repeats the CSP checks under CSP 1: the NUCLEO builds with
 and without CAN, an address CSP 1 cannot carry fails the build, the CSP and
 multi-KISS smokes pass, and a CSP 2 node gets no answer from a CSP 1 node. It
 also runs the FWU lite and FTP update smokes under CSP 1 on clean and lossy
-links, checking the receiver's CRC32 and byte count, 105 blocks for the
-20017-byte image, and retransmissions after loss. Robot's `fwu` suite has the
-same exchanges tagged `software` and `csp1`, checked on the remote PARAM
-replies the ground received. CSP 1 has five address bits, so the fixtures use
+links, checking the receiver's CRC32 and byte count, 126 lite blocks or 105 FTP
+blocks for the 20017-byte image, and retransmissions after loss. Robot's `fwu`
+suite has the same exchanges tagged `software` and `csp1`, checked on the
+remote PARAM replies the ground received. CSP 1 has five address bits, so the fixtures use
 exact-node routes instead of `/14`, and separate `-csp1` builds. Unit suites that depend on
 the address width have a `.csp1` scenario. CSP 1 is a compatibility option and
 gets less exercise than the default CSP 2.
