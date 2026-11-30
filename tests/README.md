@@ -42,6 +42,12 @@ Run them from the west workspace root:
 persistence but without CSP, and checks list, get, set, defaults, save, load
 and clear.
 
+`tests/multi-kiss-smoke.sh` also stops one native peer, checks its timeout while
+the other UART still carries traffic, and reconnects the restarted peer.
+`tests/config/nucleo-peer-uart.{conf,overlay}` builds the existing interrupt
+backend on USART3 and UART4 PC10/PC11. See `docs/architecture/warm-redundancy.md`
+for the build command and the limits of this software evidence.
+
 ## Robot Framework
 
 Robot runs the system scenarios and wraps the hardware scripts in `tests/hil/`.
