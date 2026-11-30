@@ -145,3 +145,9 @@ that saved parameters come back, and checks `defaults`, `load` and `clear`.
 ```bash
 ./k-fsw/tests/hil/run.sh --include terminal
 ```
+
+`tests/build-warm-roles.sh` builds fixed A/B software role fixtures for
+native_sim and NUCLEO. `tests/warm-roles-smoke.py` checks the peer heartbeats,
+cooperative A-to-B-to-A handoff and suspect-safe behavior after a killed peer.
+Selection is simulated on both targets. See `docs/testing/warm-roles.md` for
+commands, window-watchdog scheduling and the remaining hardware contract.

@@ -1,0 +1,8 @@
+mainmenu "Warm role fixture"
+
+config WARM_CORE_B
+	bool "Fixed core B fixture"
+	help
+	  Fixed identity independent of the simulated selection sense input.
+
+source "Kconfig.zephyr"

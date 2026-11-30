@@ -1,0 +1,10 @@
+tests:
+  kfsw.services.warm:
+    tags: [unit, services, warm]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+  kfsw.services.warm.adapter:
+    tags: [unit, services, warm, csp]
+    extra_conf_files: [adapter.conf]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]

@@ -3,8 +3,9 @@
 [TOC]
 
 Design proposal, 2026-11-30. Use the existing CSP/KISS transport on UART4 for
-the SoM D peer link. The software checks below exercise transport reuse;
-role arbitration, memory handoff and low-power operation are not implemented.
+the SoM D peer link. B224 now has a pure cooperative role policy and fixed A/B
+software fixtures; see @ref warm_roles_tests.
+Physical memory handoff and low-power operation are not implemented.
 HIL: NOT RUN.
 
 ## What exists
@@ -16,7 +17,8 @@ UART neighbour, not the transport or node-to-node communication.
 `comms uart test <node>` checks the effective route and refuses local delivery.
 `kfsw-comms/src/can.c` provides the other existing CSP transport.
 
-There is no redundancy controller. Health checks local software progress;
+The role policy is opt-in and absent from the normal application. Health
+checks local software progress;
 it neither elects an active core nor proves another core stopped executing.
 `kfsw-platform/src/watchdog.c` configures a zero lower window and feeds at
 one third of the timeout. It cannot be used unchanged for the external
