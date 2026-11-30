@@ -95,7 +95,7 @@ done
 [[ -x "$python" ]] || python="python3"
 
 if [[ "$build_image" == yes ]]; then
-echo "HOLYBRO BEACON: building NUCLEO node 2 with peer 16"
+echo "HOLYBRO BEACON: building NUCLEO node 2"
 KFSW_PRISTINE=always \
 	KFSW_BUILD_DIR="$nucleo_build_dir" \
 	KFSW_EXTRA_CONF_FILE="$HOLYBRO_DIR/nucleo_l496zg.conf" \

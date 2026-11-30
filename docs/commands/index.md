@@ -169,7 +169,7 @@ Dictionary lines show `pkg=00000000:<hex> crc32=<hex>`;
 
 `comms uhf status` prints the radio implementation, the expected hardware and serial
 settings, and the link state. With `CONFIG_KFSW_RADIO_UHF_CRYPTO`, `comms uhf connect`
-starts new encrypted sessions with the configured peer.
+starts new encrypted sessions with the configured partner node (`CONFIG_KFSW_RADIO_UHF_CRYPTO_PARTNER`).
 
 ```text
 kfsw-gnd-uhf# comms uhf status
@@ -298,13 +298,13 @@ Each link a composition carries is a subcommand of `comms`.
 | Command | Arguments | Meaning |
 | --- | --- | --- |
 | `comms uart info` | none | Each CSP UART with baud, state, KISS name, address and counters |
-| `comms uart test` | `[node]` | Check that the route uses a UART/KISS link, then ping with a 128-byte payload |
+| `comms uart test` | `<node>` | Check that the route uses a UART/KISS link, then ping with a 128-byte payload |
 | `comms can info` | none | The CSP CAN interface: bitrate, address and counters |
 | `comms can test` | `<node>` | Check that the route uses CAN, then ping with a 64-byte payload |
 | `comms uhf status` | none | See UHF radio, above |
 
 A test refuses this node's own address, whose packets never reach the link.
-Name the node to test one link of several, for example `comms uart test 10`.
+The node is required; its route selects the link, for example `comms uart test 10`.
 On the NUCLEO the commands run on the ST-LINK console and the packets leave on
 USART3.
 

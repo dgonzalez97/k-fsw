@@ -180,9 +180,9 @@ echo "HOLYBRO CSP/KISS: building ground node 16 at ${radio_baud} baud"
 KFSW_PRISTINE=always \
 	KGROUND_BUILD_ROOT="$ground_build_root" \
 	KFSW_EXTRA_DTC_OVERLAY_FILE="$HOLYBRO_DIR/k-ground.overlay" \
-	"$KFSW_REPO_DIR/tools/k-ground" build kfsw-gnd-uhf --peer 2
+	"$KFSW_REPO_DIR/tools/k-ground" build kfsw-gnd-uhf
 
-echo "HOLYBRO CSP/KISS: building NUCLEO node 2 with peer 16"
+echo "HOLYBRO CSP/KISS: building NUCLEO node 2"
 KFSW_PRISTINE=always \
 	KFSW_BUILD_DIR="$nucleo_build_dir" \
 	KFSW_EXTRA_CONF_FILE="$HOLYBRO_DIR/nucleo_l496zg.conf" \
@@ -221,8 +221,6 @@ printf '%s\r\n' 'status' 'comms uhf status' 'comms uart info' 'csp interfaces' '
 	>"$debug_serial"
 wait_for_output "$work_dir/nucleo.log" "CSP node: 2" "$debug_capture_pid" || \
 	fail "NUCLEO did not report CSP node 2"
-wait_for_output "$work_dir/nucleo.log" "CSP peer: 16" "$debug_capture_pid" || \
-	fail "NUCLEO did not report ground peer 16"
 wait_for_output "$work_dir/nucleo.log" "baudrate: 57600" "$debug_capture_pid" || \
 	fail "NUCLEO did not report the Holybro serial rate"
 wait_for_output "$work_dir/nucleo.log" "implementation: holybro-sik" \

@@ -25,7 +25,7 @@ the flight node. The key stays configured afterwards. Logs hide the key, but
 keep the key file private.
 
 To run it without hardware, replace `--serial` and `--radio` with `--flight`
-and a native flight executable configured as node 2, peer 17, with the prompt
+and a native flight executable configured as node 2, crypto partner 17, with the prompt
 `crypto-flight# `.
 
 ## Radio settings
@@ -85,7 +85,7 @@ ls -l /dev/serial/by-id/
 Check the device paths again after every WSL/usbipd reattach.
 
 Build and flash the NUCLEO radio image. It enables the `radio-uhf` module, uses
-node 2 with peer 16 and sets USART3 to 57600 baud:
+node 2 and sets USART3 to 57600 baud:
 
 ```bash
 export KFSW_UHF_NUCLEO_BUILD="$PWD/build/manual/holybro-nucleo"
@@ -106,8 +106,8 @@ output, so use `picocom` to type commands:
 picocom -b 115200 --flow n "$KFSW_DEBUG_SERIAL"
 ```
 
-In a second terminal, start the UHF ground node. `--peer 2` selects the flight
-node, and the overlay sets the native KISS PTY to 57600:
+In a second terminal, start the UHF ground node. The route table selects the
+flight destination, and the overlay sets the native KISS PTY to 57600:
 
 ```bash
 cd /path/to/K-FSW
@@ -115,7 +115,7 @@ cd /path/to/K-FSW
 . ./ground-station/holybro-bench.env
 export KGROUND_BUILD_ROOT="$PWD/build/manual/holybro-ground"
 KFSW_EXTRA_DTC_OVERLAY_FILE="$PWD/k-fsw/tests/hil/radio-uhf/holybro/k-ground.overlay" \
-  ./k-fsw/tools/k-ground run kfsw-gnd-uhf --peer 2 --no-local-link
+  ./k-fsw/tools/k-ground run kfsw-gnd-uhf --no-local-link
 ```
 
 Copy the `/dev/pts/N` path printed after `uart_1 connected to pseudotty:`. In a

@@ -97,7 +97,8 @@ link:
    signing and the build fails without the file.
 2. Add `config/profiles/radio-crypto.conf` to both builds. On the NUCLEO, add
    `nucleo-radio-crypto.overlay` as well, for its hardware RNG.
-3. Set `KFSW_CSP_UART_PEER_ADDRESS` on each node to the other's address.
+3. Set `KFSW_RADIO_UHF_CRYPTO_PARTNER` on each node to the other's address.
+   Crypto builds reject an unset partner (0) or the local node address.
 4. Generate a 256-bit radio key with `openssl rand -hex 32`.
 5. On each node's console, write the same key and check it was accepted:
 
@@ -432,9 +433,10 @@ the table is checked with `csp_rtable_check()`, the interface names, the
 parser's 99-character limit and the table size, and only then loaded. A bad
 table fails initialization.
 
-`KFSW_CSP_PEER` in a ground node file sets the UART peer address
-(`KFSW_CSP_UART_PEER_ADDRESS`), the neighbour on that interface. It does not
-select routes; `KFSW_CSP_ROUTES` does, and `csp routes` shows the result.
+`KFSW_CSP_ROUTES` selects routes, and `csp routes` shows the result.
+`comms uart test <node>` requires the destination and checks that its route
+uses a UART. The optional `KFSW_LOCAL_LINK` in a ground node file connects
+two local processes; it never enters firmware configuration.
 
 With several UARTs, each one is a child of a `kfsw,csp-kiss-uarts` devicetree
 node. Interface names are one to nine characters from `[A-Za-z0-9_-]`, which is
@@ -533,7 +535,7 @@ separate PTY.
 The UART hardware test connects KFSW-Linux node 1 to NUCLEO-L496ZG node 2
 through an FTDI TTL-232R-3V3 on USART3, with the ST-LINK console connected
 too. It flashes the board, checks both serial connections, pings both ways,
-runs `comms uart test`, checks storage, transfers 4 KiB and 16 KiB files, reads a
+runs `comms uart test 1`, checks storage, transfers 4 KiB and 16 KiB files, reads a
 remote parameter and checks the KISS counters.
 
 ## Security

@@ -207,7 +207,7 @@ CONFIG_KFSW_FWU_LITE_BLOCK_RETRIES=8'"
 
 KGROUND_STATION_DIR="$station_dir" \
 	KFSW_EXTRA_DTC_OVERLAY_FILE="$HOLYBRO_DIR/k-ground.overlay" \
-	"$KFSW_REPO_DIR/tools/k-ground" build kfsw-gnd-uhf --peer "$FLIGHT_NODE" \
+	"$KFSW_REPO_DIR/tools/k-ground" build kfsw-gnd-uhf \
 	>"$work_dir/ground-build.log" 2>&1 || fail "the ground station did not build"
 
 ground_executable="$KFSW_ROOT/build/k-ground/kfsw-gnd-uhf-node-$GROUND_NODE/zephyr/zephyr.exe"

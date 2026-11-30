@@ -215,7 +215,7 @@ The scripts build first when the ELF is missing.
 
 The boot test checks that the ST-LINK is there, builds, flashes, captures the
 console and waits for `@BOOT` and `@READY`. The UART/KISS test adds an FTDI
-cable and a KFSW-Linux peer, and checks ping, `comms uart test`, storage, a remote
+cable and a KFSW-Linux peer, and checks ping, `comms uart test 1`, storage, a remote
 parameter, 4 KiB and 16 KiB transfers and the KISS counters; see
 @ref communications. The radio bench profile, `nucleo-testbench.conf` and its
 overlay, sets USART3 to 57600 baud for the Holybro radio.
@@ -254,7 +254,7 @@ there is no B update slot and no rollback to a previous A.
 
 | Profile | Adds |
 | --- | --- |
-| `f746-uart.conf`, `f746-can.conf`, `f746-minimal.conf` | Image A: node 3, peer 1, both CSP links, PARAM and the command service, no shell, no storage |
+| `f746-uart.conf`, `f746-can.conf`, `f746-minimal.conf` | Image A: node 3, both CSP links, PARAM and the command service, no shell, no storage |
 | `f746-golden.conf` | Golden on top of A's profiles: CSP and PARAM, commands and shell off |
 | `f746-golden-upload.conf` | The recovery writer: FWU lite over CSP writes A from Golden, with the command service back for the reboot |
 | `f746-zms-storage.conf` and `.overlay` | LittleFS over the ZMS disk in the file region, with parameter persistence and FTP, for image A |
@@ -313,7 +313,7 @@ off until a report has an interval.
 
 The USB CDC ACM console is separate from CSP, and the shell waits for DTR.
 UART0 uses the board's `uart0_default` pinctrl at 115200 8N1 without flow
-control. The Pico is CSP 2 node 3, with peer 1 and route `0/0 KISS`.
+control. The Pico is CSP 2 node 3, with route `0/0 KISS`.
 
 | Connection | Pico W header | Peer connection |
 | --- | --- | --- |

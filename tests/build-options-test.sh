@@ -101,7 +101,8 @@ mkdir -p "$KGROUND_STATION_DIR/nodes"
 cat > "$KGROUND_STATION_DIR/nodes/kfsw-ops.env" <<'SH'
 KFSW_ROLE=kfsw-ops
 KFSW_CSP_NODE=19
-KFSW_CSP_PEER=16
+KFSW_LOCAL_LINK=16
+KFSW_CSP_ROUTES="16 KISS"
 SH
 run_ground() {
 	bash "$repo_dir/tools/k-ground" build kfsw-ops "$@" > "$work_dir/log" 2>&1
@@ -114,13 +115,31 @@ ground_stamp="$(stat -c %Y "$ground_config")"
 run_ground
 cmp "$ground_config" "$work_dir/ground.conf"
 [[ "$(stat -c %Y "$ground_config")" == "$ground_stamp" ]]
-run_ground --peer 21
-grep -q '^CONFIG_KFSW_CSP_UART_PEER_ADDRESS=21$' "$ground_config"
+sed -i 's/16 KISS/21 KISS/' "$KGROUND_STATION_DIR/nodes/kfsw-ops.env"
+run_ground
+grep -q '^CONFIG_KFSW_CSP_ROUTE_TABLE="21 KISS"$' "$ground_config"
 [[ "$(stat -c %Y "$ground_config")" != "$ground_stamp" ]]
 status=0
 BUILD_OPTIONS_WEST_STATUS=7 run_ground || status=$?
 [[ "$status" == 7 ]]
 
+cp "$ground_config" "$work_dir/ground.conf"
+run_ground --link 21
+cmp "$ground_config" "$work_dir/ground.conf"
+for address in 5 19; do
+	rm -f "$BUILD_OPTIONS_CAPTURE"
+	status=0
+	run_ground --link "$address" || status=$?
+	[[ "$status" == 1 ]]
+	[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
+done
+rm -f "$BUILD_OPTIONS_CAPTURE"
+status=0
+run_ground --peer 21 || status=$?
+[[ "$status" == 1 ]]
+[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
+grep -Fq 'unknown argument: --peer' "$work_dir/log"
+sed -i 's/21 KISS/22 KISS/' "$KGROUND_STATION_DIR/nodes/kfsw-ops.env"
 cp "$ground_config" "$work_dir/ground.conf"
 for tool in cp mv; do
 	cat > "$work_dir/bin/$tool" <<'SH'
@@ -130,7 +149,7 @@ SH
 	chmod +x "$work_dir/bin/$tool"
 	rm -f "$BUILD_OPTIONS_CAPTURE"
 	status=0
-	run_ground --peer 22 || status=$?
+	run_ground || status=$?
 	[[ "$status" == 1 ]]
 	[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
 	cmp "$ground_config" "$work_dir/ground.conf"

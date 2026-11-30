@@ -1,7 +1,7 @@
 # K-FSW reference ground station
 
 An example ground station configuration. Each node file selects a K-FSW Linux
-role, its CSP address and its peer. There are no drivers or services here.
+role, its CSP address and routes. There are no drivers or services here.
 
 | Role | CSP node | Use |
 | --- | --- | --- |
@@ -11,8 +11,11 @@ role, its CSP address and its peer. There are no drivers or services here.
 | `kfsw-ops` | 19 | Operator shell |
 | `kfsw-rotctl` | 20 | Antenna rotator control |
 
-`KFSW_CSP_NODE` is the node's address and `KFSW_CSP_PEER` the node `uart test`
-pings; routes come from `KFSW_CSP_ROUTES`. A bench variant goes in a file
+`KFSW_CSP_NODE` is the node's address; routes come from `KFSW_CSP_ROUTES`.
+`comms uart test <node>` requires a destination. Optional `KFSW_LOCAL_LINK`
+and `--link N` pair local processes, without changing firmware configuration.
+The reference files pair only kfsw-gnd-uhf (16) and kfsw-ops (19).
+A bench variant goes in a file
 ending in `-bench.env`, which git ignores.
 
 ## Yamcs

@@ -224,12 +224,12 @@ printf '%s\n' \
 	'param get 2 test_u32' \
 	'csp info' \
 	'comms uart info' \
-	'comms uart test' >&3
+	'comms uart test 2' >&3
 
 printf '%s\n' \
 	'csp ping 1' \
 	'comms uart info' \
-	'comms uart test' >&4
+	'comms uart test 1' >&4
 
 wait_for_output "$work_dir/node1.log" "CSP ping 2: success" \
     "$node1_pid" || fail "node 1 could not ping CSP node 2"
@@ -325,7 +325,6 @@ node1_expected=(
     "configuration: 8N1, flow control none"
     "ready: yes"
     "CSP interface: KISS"
-    "CSP peer: 2"
     "UART CSP test: PASS"
     # Remote listings show the table number instead of the name.
     "1           0x00  node_id"

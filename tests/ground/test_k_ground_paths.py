@@ -28,7 +28,7 @@ class GroundBuildPathsTest(unittest.TestCase):
             for version in (2, 1):
                 for role in ('kfsw-gnd-can', 'kfsw-gnd-uhf', 'kfsw-gnd-uhf-bench'):
                     (nodes / f'{role}.env').write_text(
-                        f'KFSW_ROLE={role}\nKFSW_CSP_NODE=16\nKFSW_CSP_PEER=2\n'
+                        f'KFSW_ROLE={role}\nKFSW_CSP_NODE=16\n'
                         f'KFSW_CSP_VERSION={version}\n')
                     suffix = '-csp1' if version == 1 else ''
                     for node in (16, 17):
