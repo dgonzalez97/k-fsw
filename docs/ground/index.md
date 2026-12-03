@@ -492,7 +492,7 @@ Only one process opens each physical interface. A serial bridge connects the
 gateway over CSP. See the Holybro fixture below for the bridge command.
 
 ```text
-tests/hil/radio-uhf/
+testbench/radio-uhf/
 `-- holybro/
     |-- raw-peer/
     |-- raw-nucleo-smoke.sh
@@ -511,7 +511,7 @@ writable because the module doesn't use SiK command mode.
   bridges the ground PTY to the USB radio, and checks the interfaces, routes,
   ping in both directions and the counters.
 
-Radio settings and commands are in `tests/hil/radio-uhf/holybro/README.md`.
+Radio settings and commands are in `testbench/radio-uhf/holybro/README.md`.
 
 ## Day to day
 

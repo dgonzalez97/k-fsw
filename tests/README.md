@@ -108,7 +108,7 @@ The Holybro radio has two scripts. The raw one flashes a test peer on the
 NUCLEO and exchanges bytes without CSP. The CSP/KISS one builds the 57600-baud
 NUCLEO and ground images and checks the module status, routes, ping in both
 directions, parameters, error cases and counters. See
-`tests/hil/radio-uhf/holybro/README.md`.
+`testbench/radio-uhf/holybro/README.md`.
 
 The shell-only boards share one script:
 

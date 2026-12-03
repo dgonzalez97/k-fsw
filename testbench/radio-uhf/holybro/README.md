@@ -12,7 +12,7 @@ Create a key file, then run the test against a confirmed flight image:
 ```bash
 umask 077
 openssl rand -hex 32 > /tmp/radio-bench.key
-python k-fsw/tests/hil/radio-uhf/holybro/crypto-smoke.py \
+python k-fsw/testbench/radio-uhf/holybro/crypto-smoke.py \
   --ground "$GROUND_BUILD/zephyr/zephyr.exe" \
   --serial "$KFSW_DEBUG_SERIAL" --radio "$KFSW_RADIO_SERIAL" \
   --key-file /tmp/radio-bench.key --output "$GROUND_BUILD/crypto-run"
@@ -49,7 +49,7 @@ source it from the workspace root. Run `./k-fsw/tools/k-ground init` first if
 `ground-station/` doesn't exist yet:
 
 ```bash
-cp ./k-fsw/tests/hil/radio-uhf/holybro/bench.env.example \
+cp ./k-fsw/testbench/radio-uhf/holybro/bench.env.example \
   ./ground-station/holybro-bench.env
 ${EDITOR:-vi} ./ground-station/holybro-bench.env
 . ./ground-station/holybro-bench.env
@@ -90,8 +90,8 @@ node 2 and sets USART3 to 57600 baud:
 ```bash
 export KFSW_UHF_NUCLEO_BUILD="$PWD/build/manual/holybro-nucleo"
 KFSW_BUILD_DIR="$KFSW_UHF_NUCLEO_BUILD" \
-KFSW_EXTRA_CONF_FILE="$PWD/k-fsw/tests/hil/radio-uhf/holybro/nucleo_l496zg.conf" \
-KFSW_EXTRA_DTC_OVERLAY_FILE="$PWD/k-fsw/tests/hil/radio-uhf/holybro/nucleo_l496zg.overlay" \
+KFSW_EXTRA_CONF_FILE="$PWD/k-fsw/testbench/radio-uhf/holybro/nucleo_l496zg.conf" \
+KFSW_EXTRA_DTC_OVERLAY_FILE="$PWD/k-fsw/testbench/radio-uhf/holybro/nucleo_l496zg.overlay" \
 KFSW_PRISTINE=always \
   ./k-fsw/tools/build.sh nucleo_l496zg
 
@@ -114,7 +114,7 @@ cd /path/to/K-FSW
 . .venv/bin/activate
 . ./ground-station/holybro-bench.env
 export KGROUND_BUILD_ROOT="$PWD/build/manual/holybro-ground"
-KFSW_EXTRA_DTC_OVERLAY_FILE="$PWD/k-fsw/tests/hil/radio-uhf/holybro/k-ground.overlay" \
+KFSW_EXTRA_DTC_OVERLAY_FILE="$PWD/k-fsw/testbench/radio-uhf/holybro/k-ground.overlay" \
   ./k-fsw/tools/k-ground run kfsw-gnd-uhf --no-local-link
 ```
 
@@ -202,8 +202,8 @@ This is only test traffic, not a K-FSW protocol. Run one exchange, then 100.
 exchanges, bad payloads and timeouts:
 
 ```bash
-./k-fsw/tests/hil/radio-uhf/holybro/raw-nucleo-smoke.sh --count 1
-./k-fsw/tests/hil/radio-uhf/holybro/raw-nucleo-smoke.sh --count 100
+./k-fsw/testbench/radio-uhf/holybro/raw-nucleo-smoke.sh --count 1
+./k-fsw/testbench/radio-uhf/holybro/raw-nucleo-smoke.sh --count 100
 ```
 
 The raw peer polls USART3, so at 57600 baud printing or sleeping while bytes
@@ -218,7 +218,7 @@ checks the interfaces, routes, ping in both directions, parameters, error cases
 and counters:
 
 ```bash
-./k-fsw/tests/hil/radio-uhf/holybro/csp-kiss-smoke.sh
+./k-fsw/testbench/radio-uhf/holybro/csp-kiss-smoke.sh
 ```
 
 Use the right logic level for the board and radio, a common ground, crossed
@@ -231,7 +231,7 @@ TX/RX and no hardware flow control. Check the pinouts before powering up.
 the node on its own.
 
 ```bash
-./k-fsw/tests/hil/radio-uhf/holybro/beacon-smoke.sh
+./k-fsw/testbench/radio-uhf/holybro/beacon-smoke.sh
 ```
 
 It also checks that an interval below the minimum is refused, that the counters

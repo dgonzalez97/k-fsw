@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 HOLYBRO_RAW_TOOL="$(readlink -f "${BASH_SOURCE[0]}")"
 HOLYBRO_DIR="$(dirname "$HOLYBRO_RAW_TOOL")"
-KFSW_REPO_DIR="$(dirname "$(dirname "$(dirname "$(dirname "$HOLYBRO_DIR")")")")"
+KFSW_REPO_DIR="$(dirname "$(dirname "$(dirname "$HOLYBRO_DIR")")")"
 KFSW_WORKSPACE_ROOT="$(dirname "$KFSW_REPO_DIR")"
 
 radio_device="${KGROUND_HOLYBRO_DEVICE:-}"

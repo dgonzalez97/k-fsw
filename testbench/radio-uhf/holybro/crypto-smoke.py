@@ -15,7 +15,7 @@ import time
 
 import serial
 
-spec = importlib.util.spec_from_file_location("can_update", Path(__file__).parents[2] / "fwu/can-update.py")
+spec = importlib.util.spec_from_file_location("can_update", Path(__file__).resolve().parents[3] / "tests/hil/fwu/can-update.py")
 bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)
 

@@ -2,6 +2,7 @@
 """Software-only checks for HIL image selection and argument validation."""
 import argparse
 import importlib.util
+import json
 import os
 import pty
 from pathlib import Path
@@ -13,6 +14,72 @@ import unittest
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
+
+
+class RunnerShapes(unittest.TestCase):
+    def setUp(self):
+        self.work = tempfile.TemporaryDirectory(prefix="kfsw-shapes-")
+        self.addCleanup(self.work.cleanup)
+        self.root = Path(self.work.name)
+        self.repo = self.root / "k-fsw"
+        self.hil = self.repo / "tests/hil"
+        self.hil.mkdir(parents=True)
+        for name in ("run.sh", "shapes.sh"):
+            shutil.copy(REPO / "tests/hil" / name, self.hil)
+        terminal = self.repo / "tests/platform/robot-terminal-runner/src"
+        terminal.mkdir(parents=True)
+        (terminal / "tmux_interaction_lib.py").touch()
+        binary = self.root / ".venv/bin"
+        binary.mkdir(parents=True)
+        robot = binary / "robot"
+        robot.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+        robot.chmod(0o755)
+        BootSelection.tool(self.hil / "preflight.sh", "exit 0")
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith("KFSW_")}
+        self.env["KFSW_ROBOT_OUT_DIR"] = str(self.root / "output")
+
+    def run_shape(self, *arguments):
+        return subprocess.run([str(self.hil / "run.sh"), *arguments], env=self.env,
+                              capture_output=True, text=True, timeout=5)
+
+    def test_existing_shape_selections(self):
+        selections = {
+            "software": ["--exclude", "physical"],
+            "terminal": ["--include", "terminal"],
+            "board": ["--include", "physicalANDnucleo", "--exclude", "can",
+                      "--exclude", "uart", "--exclude", "fwu", "--exclude", "holybro"],
+            "board-uart": ["--include", "physicalANDuart", "--include",
+                           "physicalANDdiagnostics", "--include", "physicalANDfirmware-batches",
+                           "--exclude", "holybro", "--exclude", "can"],
+            "board-can": ["--include", "physicalANDcan"],
+            "radio": ["--include", "physicalANDholybro"],
+        }
+        for shape, selection in selections.items():
+            with self.subTest(shape=shape):
+                result = self.run_shape(shape, "--dryrun")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(result.stdout.splitlines()[-1]),
+                                 ["--outputdir", self.env["KFSW_ROBOT_OUT_DIR"],
+                                  *selection, "--dryrun", str(self.hil)])
+
+    def test_robot_options_pass_through(self):
+        result = self.run_shape("--dryrun", "--include", "holybro")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout.splitlines()[-1]),
+                         ["--outputdir", self.env["KFSW_ROBOT_OUT_DIR"],
+                          "--dryrun", "--include", "holybro", str(self.hil)])
+
+    def test_unknown_shape_is_rejected(self):
+        result = self.run_shape("unknown")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("is not a bench shape", result.stderr)
+
+    def test_failed_preflight_does_not_run_robot(self):
+        BootSelection.tool(self.hil / "preflight.sh", "exit 1")
+        result = self.run_shape("radio", "--dryrun")
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("--outputdir", result.stdout)
 
 
 class BootSelection(unittest.TestCase):

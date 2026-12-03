@@ -101,6 +101,8 @@ class Suites(unittest.TestCase):
         paths = {'tests/hil/' + name for name in re.findall(r'\$hil/([\w./-]+)', board)}
         paths.update('tools/' + name for name in
                      re.findall(r'\$KFSW_REPO_DIR/tools/([\w./-]+\.sh)', board))
+        paths.update('testbench/' + name for name in
+                     re.findall(r'\$KFSW_REPO_DIR/testbench/([\w./-]+\.py)', board))
         self.assertTrue({'tests/hil/preflight.sh', 'tests/hil/run.sh',
                          'tests/hil/mcuboot/rollback.sh', 'tools/f746-proof.sh'} <= paths)
         for relative in paths - {'tools/_common.sh'}:
@@ -182,7 +184,7 @@ printf '<robot><suite><test name="case"><status status="%s">fixture reason</stat
         self.assertEqual(result.returncode, 0, result.stdout)
         for name in ('tests/hil/mcuboot/rollback.sh', 'tools/f746-proof.sh',
                      'tests/hil/golden-recovery-smoke.sh', 'tests/hil/limits/released-over-can.sh',
-                     'tests/hil/fwu/can-acceptance.py', 'tests/hil/radio-uhf/holybro/crypto-smoke.py'):
+                     'tests/hil/fwu/can-acceptance.py', 'testbench/radio-uhf/holybro/crypto-smoke.py'):
             self.assertTrue(any(line.startswith(name + ' ') for line in self.trace()))
 
     def test_missing_case_scripts(self):

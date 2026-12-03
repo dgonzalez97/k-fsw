@@ -41,7 +41,7 @@ else
 fi
 
 mapfile -d '' python_sources < <(
-	find "$KFSW_REPO_DIR/tools" "$KFSW_REPO_DIR/tests" \
+	find "$KFSW_REPO_DIR/tools" "$KFSW_REPO_DIR/tests" "$KFSW_REPO_DIR/testbench" \
 		-type f -name '*.py' \
 		! -path '*/third_party/*' \
 		-print0 | sort -z
@@ -65,8 +65,8 @@ format_roots=("$KFSW_REPO_DIR/app/src")
 [[ -d "$KFSW_REPO_DIR/tests/unit" ]] && \
 	format_roots+=("$KFSW_REPO_DIR/tests/unit")
 format_roots+=("$KFSW_REPO_DIR/tests/hil/fwu" "$KFSW_REPO_DIR/tests/warm_roles/src")
-[[ -d "$KFSW_REPO_DIR/tests/hil/radio-uhf/holybro/raw-peer/src" ]] && \
-	format_roots+=("$KFSW_REPO_DIR/tests/hil/radio-uhf/holybro/raw-peer/src")
+[[ -d "$KFSW_REPO_DIR/testbench/radio-uhf/holybro/raw-peer/src" ]] && \
+	format_roots+=("$KFSW_REPO_DIR/testbench/radio-uhf/holybro/raw-peer/src")
 [[ -d "$KFSW_WORKSPACE_ROOT/kfsw-modules" ]] && \
 	format_roots+=("$KFSW_WORKSPACE_ROOT/kfsw-modules")
 for library in kfsw-platform kfsw-services kfsw-comms; do

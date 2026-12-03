@@ -175,8 +175,8 @@ cannot serve is refused with the reason before it starts.
 | CAN firmware upload, slot readback, rollback, confirmation | `tests/hil/fwu/README.md` |
 | Loaded timing, soak, interrupted erase/write | `tests/hil/fwu/can-acceptance.py` |
 | NUCLEO CAN setup | `tests/hil/stm32/nucleo-l496zg/` |
-| Holybro serial and CSP link | `tests/hil/radio-uhf/holybro/` |
-| Encrypted radio, wrong keys, captured-frame replay | `tests/hil/radio-uhf/holybro/crypto-smoke.py` |
+| Holybro serial and CSP link | `testbench/radio-uhf/holybro/` |
+| Encrypted radio, wrong keys, captured-frame replay | `testbench/radio-uhf/holybro/crypto-smoke.py` |
 | Image scrub: a reference across a reset, a changed slot | `tests/hil/scrub/learned-reference.sh` |
 | A procedure over the bus, the queue releasing alone, remote execution | `tests/hil/fbo/pass-plan.sh` |
 | A parameter limit releasing a command on two links at once | `tests/hil/limits/released-on-two-links.sh` |
@@ -221,7 +221,7 @@ they need a person; run them separately (@ref development).
 | Case | Prepare | Supply |
 | --- | --- | --- |
 | CAN acceptance | Install and confirm the probes-enabled baseline in `tests/hil/fwu/README.md`; set `KFSW_FWU_CAN_ACCEPTANCE_READY=1` | `KFSW_FWU_CAN_GROUND`, `KFSW_FWU_CAN_IMAGE`, `KFSW_FWU_CAN_FLASH` (the ground flash holding `/candidate.bin`) |
-| Encrypted radio | Prepare the baseline in `tests/hil/radio-uhf/holybro/README.md`; set `KFSW_RADIO_CRYPTO_READY=1` | `KFSW_RADIO_CRYPTO_GROUND`, `KFSW_RADIO_CRYPTO_KEY_FILE` |
+| Encrypted radio | Prepare the baseline in `testbench/radio-uhf/holybro/README.md`; set `KFSW_RADIO_CRYPTO_READY=1` | `KFSW_RADIO_CRYPTO_GROUND`, `KFSW_RADIO_CRYPTO_KEY_FILE` |
 
 CAN acceptance resets interrupted secondary-slot erases and writes. Encrypted
 radio leaves its key configured. The usual preflight serial and CAN overrides

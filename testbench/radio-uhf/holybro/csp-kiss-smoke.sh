@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 HOLYBRO_CSP_TOOL="$(readlink -f "${BASH_SOURCE[0]}")"
 HOLYBRO_DIR="$(dirname "$HOLYBRO_CSP_TOOL")"
-KFSW_REPO_DIR="$(dirname "$(dirname "$(dirname "$(dirname "$HOLYBRO_DIR")")")")"
+KFSW_REPO_DIR="$(dirname "$(dirname "$(dirname "$HOLYBRO_DIR")")")"
 
 source "$KFSW_REPO_DIR/tools/_common.sh" nucleo_l496zg
 

@@ -675,7 +675,7 @@ list. The list is downloaded one indexed descriptor at a time and checked with
 a table CRC, so a failed download leaves no partial cache.
 `CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS` (10000 ms) limits the download of one
 table's descriptors, and so how long the shell waits for a node that does not
-answer. `config/profiles/nucleo-testbench.conf` raises it to 40000 ms, because
+answer. `testbench/profiles/nucleo-testbench.conf` raises it to 40000 ms, because
 a listing takes about 35 s over that bench's 57600 baud radio.
 
 The cache holds `CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE` descriptors. Value requests

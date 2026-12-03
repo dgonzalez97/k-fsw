@@ -13,7 +13,7 @@ set -euo pipefail
 KFSW_TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../tools" && pwd)"
 source "$KFSW_TOOLS_DIR/_common.sh" nucleo_l496zg
 
-HOLYBRO_DIR="$KFSW_REPO_DIR/tests/hil/radio-uhf/holybro"
+HOLYBRO_DIR="$KFSW_REPO_DIR/testbench/radio-uhf/holybro"
 PROFILES="$KFSW_REPO_DIR/config/profiles"
 
 radio_device="${KGROUND_HOLYBRO_DEVICE:-}"
