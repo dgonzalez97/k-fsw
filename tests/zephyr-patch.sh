@@ -57,6 +57,7 @@ import sys
 from types import SimpleNamespace
 
 repo, work = map(Path, sys.argv[1:])
+sys.path.insert(0, str(repo / "tools"))
 spec = importlib.util.spec_from_file_location("release", repo / "tools/release.py")
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)

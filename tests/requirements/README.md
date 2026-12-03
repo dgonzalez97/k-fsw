@@ -123,3 +123,12 @@ paths, both update paths, trial/confirm/revert where applicable, and separate
 idle/loaded results. Updates need baseline, candidate and post-boot identities.
 Board tests also require observed CAN and UART/KISS results and restoration of
 the saved initial state. Hosted results cannot supply that physical evidence.
+
+## Release tooling requirements
+
+[release/requirements.json](release/requirements.json) records release-tooling
+requirements and test-file references. Its
+[JSON Schema](release/schema.json) is checked by `tools/requirement_trace.py`
+in the quality stage. These records describe verification obligations, while
+the Robot selections above require actual report results. Neither file references
+nor schema validation establish a passing execution result.

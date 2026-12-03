@@ -16,7 +16,7 @@ ICD check, the golden recovery builds (`golden.py`), then `quality.sh`,
 
 | Stage | Also runs |
 | --- | --- |
-| `quality.sh` | `tests/build-options-test.sh` and `tests/ci-suite-test.py` (the build and CI scripts against stubs), the synthetic F746 proof tests, ruff, clang-format, the description and health slot checks, cppcheck |
+| `quality.sh` | `tests/build-options-test.sh` and `tests/ci-suite-test.py` (the build and CI scripts against stubs), the synthetic F746 proof tests, the release evidence tests and requirement schema/reference checks, ruff, clang-format, the description and health slot checks, cppcheck |
 | `unit.sh` | Twister on both native widths over `tests/unit` and `kfsw-modules/tests`, then the FWU recovery guard and restart check |
 
 The exit status of `all.sh` is the verdict. Every stage prints

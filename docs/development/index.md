@@ -321,7 +321,38 @@ python tools/release.py build --output ../build/release-1.0.0
 ```
 
 The output directory must be new. Keep `artifacts/release.json` with the images;
-it records sources, tool versions, public-key fingerprint, and artifact hashes.
+it records sources, compiler and build tool versions, public-key fingerprint,
+and artifact hashes. Install `tools/ci/requirements.txt` in the workspace virtual
+environment before running the release tool.
+
+The bundle has `schema_version: 1`, a `target`, and an overall `status` of
+`PASS` or `FAIL`. `results` records the requirements check, input checks, each
+application build (including signature and trust-key verification), payload
+comparison, and recovery build. Checks that were not reached say `NOT RUN`;
+a target without recovery says `NOT APPLICABLE`. A failure leaves
+`artifacts/release.json` with the failed check and error, then exits nonzero.
+A failed bundle is diagnostic evidence and must not be used for deployment.
+`configuration_sha256` records the app and MCUboot `.config` hashes for both
+builds and, when present, the recovery build. `hil` is always `NOT RUN` because
+this command does not perform physical acceptance.
+
+`tests/requirements/release/requirements.json` maps release-tooling requirements to test
+files and labels each verification as `software` or `hil`. It is an initial
+release-tooling inventory, not a complete flight-system requirements baseline.
+`tools/requirement_trace.py` checks it against `tests/requirements/release/schema.json`,
+rejects duplicate IDs, and requires every test path to name an existing file
+inside the repository's `tests` directory. The quality CI stage runs this
+check and its regression tests. Run it locally with:
+
+```bash
+python tools/requirement_trace.py
+```
+
+The release bundle includes hashed copies named `requirements.json` and
+`requirements.schema.json`. These references describe planned verification;
+they do not assert that the referenced tests ran or passed for the release.
+The release command's `results` covers only the checks it actually runs.
+Keep separate CI and human-observed HIL evidence for release acceptance.
 
 The image to upload is `artifacts/kfsw-<target>-<version>.signed.bin`, for
 example `kfsw-nucleo_l496zg-v1.1.0.signed.bin`, where the version is

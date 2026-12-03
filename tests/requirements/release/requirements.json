@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "requirements": [
+    {
+      "id": "KFSW-RELEASE-001",
+      "description": "Release sources must match the frozen manifest, allowing only the exact approved Zephyr patches.",
+      "verification": [{"kind": "software", "test": "tests/zephyr-patch.sh"}]
+    },
+    {
+      "id": "KFSW-RELEASE-002",
+      "description": "The release bundle must record tool versions, resolved configuration hashes and software check outcomes, and must preserve failed outcomes.",
+      "verification": [{"kind": "software", "test": "tests/release-test.py"}]
+    },
+    {
+      "id": "KFSW-RELEASE-003",
+      "description": "Requirement identifiers must be unique and each requirement must reference an existing test with an explicit verification kind.",
+      "verification": [{"kind": "software", "test": "tests/requirements-test.py"}]
+    }
+  ]
+}

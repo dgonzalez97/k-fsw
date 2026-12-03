@@ -15,6 +15,10 @@ python3 "$KFSW_REPO_DIR/tests/profile-config-test.py"
 
 quality_python="$KFSW_WORKSPACE_ROOT/.venv/bin/python"
 [[ -x "$quality_python" ]] || quality_python=python3
+echo "QUALITY: release evidence and requirement traceability"
+"$quality_python" "$KFSW_REPO_DIR/tools/requirement_trace.py"
+"$quality_python" "$KFSW_REPO_DIR/tests/requirements-test.py"
+"$quality_python" "$KFSW_REPO_DIR/tests/release-test.py"
 echo "QUALITY: CAN load fixture tests"
 "$quality_python" "$KFSW_REPO_DIR/tests/can-acceptance-test.py"
 echo "QUALITY: F746 offline proof tests"

@@ -1,3 +1,4 @@
 # Python checkers tools/ci/quality.sh runs. Pinned, so a new release of a
 # linter cannot fail a push that did not change any Python.
 ruff==0.14.2
+jsonschema==4.25.1
