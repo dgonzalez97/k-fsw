@@ -702,7 +702,7 @@ def render_parameters(sets, arrays):
     out.append("## Parameters")
     out.append("")
     out.append("| Table | Offset | Name | Type | Mode | Unit | Holds |")
-    out.append("| --- | --- | --- | --- | --- | --- | --- |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
     total = 0
     for item in sorted(sets, key=lambda s: (str(s["table"]).zfill(3), s["name"])):
         for entry in arrays.get((item["file"], item["array"]), []):
@@ -787,6 +787,11 @@ def collect_commands(workspace):
                             "help": literal(fields.get("help", "")),
                             "args": (fields.get("arg_count") or "0").rstrip("U"),
                             "mutating": "MUTATING" in (fields.get("flags") or ""),
+                            "authority": (
+                                fields.get("authority", "KFSW_AUTHORITY_IRREVERSIBLE")
+                                .strip().removeprefix("KFSW_AUTHORITY_").lower()
+                                if "IRREVERSIBLE" in (fields.get("flags") or "") else "-"
+                            ),
                             "file": where,
                             "guard": guard_at(text, offset_in_file + position),
                         }
@@ -799,11 +804,14 @@ def render_commands(rows):
     out.append(
         "What a ground station or another node can ask this one to run over CSP. "
         "`Claim` marks a command that changes something and may only be sent by a "
-        "caller that already holds the right to."
+        "caller that already holds the right to. "
+        "`Authority` names the configured ingress policy for an irreversible effect. "
+        "See [command authority](services/index.md#authority-for-irreversible-commands) "
+        "for defaults, refusal telemetry and outcome reconciliation."
     )
     out.append("")
-    out.append("| ID | Command | Args | Claim | What it does | Built when | Defined in |")
-    out.append("| --- | --- | --- | --- | --- | --- | --- |")
+    out.append("| ID | Command | Args | Claim | Authority | What it does | Built when | Defined in |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
 
     def sort_key(row):
         try:
@@ -815,7 +823,7 @@ def render_commands(rows):
         gate = f"`{row['guard']}`" if row["guard"] else "always"
         out.append(
             f"| {row['id']} | `{row['name']}` | {row['args']} "
-            f"| {'yes' if row['mutating'] else '-'} | {cell(row['help']) or '-'} "
+            f"| {'yes' if row['mutating'] else '-'} | {row['authority']} | {cell(row['help']) or '-'} "
             f"| {gate} | `{row['file']}` |"
         )
     out.append("")

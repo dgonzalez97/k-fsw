@@ -1,4 +1,5 @@
 #include <errno.h>
+#include "shell_source.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -99,7 +100,9 @@ static int invoke_remote(const struct shell *sh, uint16_t node, const char *name
 	int outcome = retry ? kfsw_command_invoke_remote_retry(node, name, args, count, result)
 			    : kfsw_command_invoke_remote(node, name, args, count, result);
 
-	if (outcome != 0) {
+	if (outcome != 0 && result->status == KFSW_COMMAND_OUTCOME_UNKNOWN) {
+		shell_error(sh, "%s: outcome-unknown, %s", name, result->detail);
+	} else if (outcome != 0) {
 		(void)kfsw_shell_remote_failed(sh, name, node, outcome);
 	}
 	return outcome;
@@ -138,6 +141,13 @@ int kfsw_shell_run_command(const struct shell *sh, uint16_t node, const char *na
 		shell_error(sh, "%s is not in this build", name);
 		return -ENOENT;
 	}
+	const struct kfsw_command_source source = kfsw_shell_source(sh);
+	if (node != KFSW_SHELL_THIS_NODE && !source.shell &&
+	    (info.flags & KFSW_COMMAND_FLAG_IRREVERSIBLE) != 0U) {
+		(void)kfsw_authority_check(info.authority, info.id, &source);
+		shell_error(sh, "ingress authority refused");
+		return -EACCES;
+	}
 	if (argc != info.arg_count) {
 		shell_error(sh, "%s takes %u argument(s), got %u", name, info.arg_count,
 			    (unsigned int)argc);
@@ -152,20 +162,28 @@ int kfsw_shell_run_command(const struct shell *sh, uint16_t node, const char *na
 
 	if (node == KFSW_SHELL_THIS_NODE) {
 		/* A failed handler reports through the result status. */
-		(void)kfsw_command_invoke(name, args, argc, &result);
+		(void)kfsw_command_invoke_id(info.id, args, argc, &source, &result);
 	} else {
 		outcome = invoke_remote(sh, node, name, args, argc, retry, &result);
 		if (outcome != 0) {
 			return outcome;
 		}
 	}
-	if (result.status != KFSW_COMMAND_OK) {
+	if (node != KFSW_SHELL_THIS_NODE && (info.flags & KFSW_COMMAND_FLAG_IRREVERSIBLE) != 0U) {
+		shell_print(sh, "request: %u ticket: %016llx", result.request_id,
+			    (unsigned long long)result.ticket);
+	}
+	if (result.status != KFSW_COMMAND_OK && result.status != KFSW_COMMAND_ACCEPTED) {
 		shell_error(sh, "%s: %s%s%s", name, kfsw_command_status_name(result.status),
 			    (result.detail[0] != '\0') ? ", " : "", result.detail);
 		return -EIO;
 	}
 	if (node != KFSW_SHELL_THIS_NODE) {
 		shell_print(sh, "node: %u", node);
+	}
+	if ((info.flags & KFSW_COMMAND_FLAG_IRREVERSIBLE) != 0U) {
+		shell_print(sh, "outcome: %s",
+			    result.status == KFSW_COMMAND_ACCEPTED ? "accepted" : "completed");
 	}
 	kfsw_shell_print_fields(sh, result.detail);
 	return 0;

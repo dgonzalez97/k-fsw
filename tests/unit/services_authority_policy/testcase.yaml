@@ -1,0 +1,17 @@
+common:
+  tags: [unit, services, command]
+  platform_allow: [native_sim/native/64]
+  integration_platforms: [native_sim/native/64]
+tests:
+  kfsw.services.authority_policy.bench:
+    extra_configs:
+      - CONFIG_KFSW_AUTHORITY_REBOOT="30@LOOP"
+  kfsw.services.authority_policy.empty:
+    extra_configs:
+      - CONFIG_KFSW_AUTHORITY_REBOOT=""
+  kfsw.services.authority_policy.malformed:
+    extra_configs:
+      - CONFIG_KFSW_AUTHORITY_REBOOT="30@LOOP,broken"
+  kfsw.services.authority_policy.too_many:
+    extra_configs:
+      - CONFIG_KFSW_AUTHORITY_REBOOT="30@LOOP,1@CAN,2@CAN,3@CAN,4@CAN,5@CAN,6@CAN,7@CAN,8@CAN"

@@ -89,7 +89,12 @@ static bool print_ftp_entry(const struct kfsw_ftp_entry *entry, void *context)
 static int print_ftp_error(const struct shell *sh, const char *operation, uint16_t node,
 			   const char *path, int result)
 {
-	if (result == -ENOENT) {
+	if (result == -EINPROGRESS) {
+		shell_error(sh,
+			    "FTP %s %u %s: outcome-unknown; reconcile image and boot status, do "
+			    "not retry",
+			    operation, node, path);
+	} else if (result == -ENOENT) {
 		shell_error(sh, "FTP %s %u %s: not found", operation, node, path);
 	} else if (result == -EINVAL || result == -EBADMSG) {
 		shell_error(sh, "FTP %s %u %s: invalid path/request (%d)", operation, node, path,
@@ -102,8 +107,8 @@ static int print_ftp_error(const struct shell *sh, const char *operation, uint16
 		shell_error(sh, "FTP %s %u: transfers need two nodes; use a remote node", operation,
 			    node);
 	} else if (result == -EACCES) {
-		shell_error(sh, "FTP %s %u %s: service or storage not ready", operation, node,
-			    path);
+		shell_error(sh, "FTP %s %u %s: authority refused or service/storage not ready",
+			    operation, node, path);
 	} else if (kfsw_shell_no_answer(result)) {
 		char what[16];
 

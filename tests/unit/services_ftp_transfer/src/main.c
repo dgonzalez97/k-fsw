@@ -137,6 +137,9 @@ static void reset_transfer(void *fixture)
 	scripted_index = 0U;
 
 	memset(&transfer, 0, sizeof(transfer));
+	link_stub.peer = 16U;
+	link_stub.source =
+		(struct kfsw_command_source){.node = 16U, .via_csp = true, .interface = "KISS"};
 	transfer.link = &link_stub;
 	transfer.workspace = &workspace;
 	transfer.request_id = TEST_REQUEST_ID;
@@ -147,6 +150,29 @@ static void reset_transfer(void *fixture)
 	(void)fs_unlink(TEST_SOURCE_PATH);
 	(void)fs_unlink(TEST_TARGET_PATH);
 	(void)fs_unlink(TEST_NOTE_PATH);
+}
+
+ZTEST(services_ftp_transfer, test_firmware_refuses_untrusted_ingress_before_open)
+{
+	link_stub.peer = 16U;
+	link_stub.source = (struct kfsw_command_source){
+		.node = 16U, .via_csp = true, .interface = "LOOP", .authenticated = true};
+	transfer.total_size = 64U;
+	zassert_equal(kfsw_ftp_transfer_open_firmware_sink(&transfer), -EACCES);
+	zassert_false(transfer.firmware);
+}
+
+ZTEST(services_ftp_transfer, test_changed_ingress_cannot_activate_open_firmware)
+{
+	transfer.total_size = 64U;
+	zassert_ok(kfsw_ftp_transfer_open_firmware_sink(&transfer));
+	link_stub.source.interface = "LOOP";
+	zassert_equal(kfsw_ftp_transfer_finish(&transfer, TEST_TARGET_PATH, TEST_SINK_PATH, 0),
+		      -EACCES);
+	struct kfsw_fwu_status status;
+	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_equal(status.state, KFSW_FWU_IDLE);
+	zassert_false(status.swap_scheduled);
 }
 
 ZTEST_SUITE(services_ftp_transfer, NULL, transfer_setup, reset_transfer, NULL, NULL);
@@ -221,6 +247,9 @@ ZTEST(services_ftp_transfer, test_an_interrupted_upload_is_continued_from_its_pa
 	 * from where the first attempt left it, so the partial is left alone.
 	 */
 	memset(&transfer, 0, sizeof(transfer));
+	link_stub.peer = 16U;
+	link_stub.source =
+		(struct kfsw_command_source){.node = 16U, .via_csp = true, .interface = "KISS"};
 	transfer.link = &link_stub;
 	transfer.workspace = &workspace;
 	transfer.request_id = TEST_REQUEST_ID;
@@ -447,6 +476,8 @@ ZTEST(services_ftp_transfer, test_firmware_uses_peer_owner_and_preserves_normal_
 	uint8_t readback[sizeof(payload[0])];
 
 	link_stub.peer = 16U;
+	link_stub.source = (struct kfsw_command_source){
+		.node = link_stub.peer, .via_csp = true, .interface = "KISS"};
 	transfer.total_size = sizeof(payload[0]);
 	transfer.crc32 = crc32_ieee(payload[0], sizeof(payload[0]));
 	scripted[0] = good_message(0U, 0U, transfer.total_size, transfer.crc32);
@@ -475,6 +506,8 @@ ZTEST(services_ftp_transfer, test_stale_firmware_cleanup_cannot_erase_successor)
 	const struct kfsw_fwu_image image = {.size = sizeof(payload[0])};
 
 	link_stub.peer = owner.peer;
+	link_stub.source = (struct kfsw_command_source){
+		.node = link_stub.peer, .via_csp = true, .interface = "KISS"};
 	transfer.total_size = image.size;
 	zassert_ok(kfsw_ftp_transfer_open_firmware_sink(&transfer));
 	zassert_ok(kfsw_fwu_session_abort(&transfer.firmware_handle, &status));
@@ -510,6 +543,8 @@ ZTEST(services_ftp_transfer, test_firmware_cleanup_errors_retain_failed_peer_and
 	struct kfsw_fwu_status status;
 
 	link_stub.peer = 16U;
+	link_stub.source = (struct kfsw_command_source){
+		.node = link_stub.peer, .via_csp = true, .interface = "KISS"};
 	transfer.total_size = sizeof(payload[0]);
 	zassert_ok(kfsw_ftp_transfer_open_firmware_sink(&transfer));
 	firmware_erase_error = -EIO;
@@ -530,6 +565,8 @@ ZTEST(services_ftp_transfer, test_failed_firmware_begin_retains_owner_if_cleanup
 	struct kfsw_fwu_status status;
 
 	link_stub.peer = 17U;
+	link_stub.source = (struct kfsw_command_source){
+		.node = link_stub.peer, .via_csp = true, .interface = "KISS"};
 	transfer.total_size = sizeof(payload[0]);
 	firmware_erase_error = -EIO;
 	zassert_equal(kfsw_ftp_transfer_open_firmware_sink(&transfer), -EIO);
@@ -549,6 +586,8 @@ ZTEST(services_ftp_transfer, test_next_firmware_request_retries_saved_cleanup)
 	struct kfsw_ftp_transfer next = {0};
 
 	link_stub.peer = 18U;
+	link_stub.source = (struct kfsw_command_source){
+		.node = link_stub.peer, .via_csp = true, .interface = "KISS"};
 	transfer.total_size = sizeof(payload[0]);
 	zassert_ok(kfsw_ftp_transfer_open_firmware_sink(&transfer));
 	firmware_erase_error = -EIO;
@@ -569,6 +608,8 @@ ZTEST(services_ftp_transfer, test_failed_open_cleanup_retry_survives_old_context
 	struct kfsw_ftp_transfer next = {0};
 
 	link_stub.peer = 19U;
+	link_stub.source = (struct kfsw_command_source){
+		.node = link_stub.peer, .via_csp = true, .interface = "KISS"};
 	transfer.total_size = sizeof(payload[0]);
 	firmware_erase_error = -EIO;
 	zassert_equal(kfsw_ftp_transfer_open_firmware_sink(&transfer), -EIO);
@@ -589,6 +630,8 @@ ZTEST(services_ftp_transfer, test_cached_cleanup_cannot_adopt_successor)
 	struct kfsw_ftp_transfer next = {0};
 
 	link_stub.peer = owner.peer;
+	link_stub.source = (struct kfsw_command_source){
+		.node = link_stub.peer, .via_csp = true, .interface = "KISS"};
 	transfer.total_size = image.size;
 	zassert_ok(kfsw_ftp_transfer_open_firmware_sink(&transfer));
 	firmware_erase_error = -EIO;

@@ -54,8 +54,23 @@ static int handler(const struct kfsw_command_arg *args, size_t count,
 	return 0;
 }
 
+/* Reports success the way reboot and golden_install do: scheduled. */
+static int accepting_handler(const struct kfsw_command_arg *args, size_t count,
+			     const struct kfsw_command_source *source,
+			     struct kfsw_command_result *result)
+{
+	ARG_UNUSED(args);
+	ARG_UNUSED(count);
+	ARG_UNUSED(source);
+
+	atomic_inc(&handler_calls);
+	result->status = KFSW_COMMAND_ACCEPTED;
+	return 0;
+}
+
 static const struct kfsw_command_definition definitions[] = {
 	{.id = 1, .name = "count", .handler = handler},
+	{.id = 2, .name = "accept", .handler = accepting_handler},
 };
 
 static const struct kfsw_command_definition_set set = {
@@ -128,6 +143,22 @@ ZTEST(fbo_schedule, test_relative_entry_runs_once_its_deadline_passes)
 	zassert_equal(atomic_get(&handler_calls), 1, "the entry did not run after its deadline");
 	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_COMPLETED,
 		      "the entry did not report completion");
+}
+
+/* An accepted release is a success: marking it failed would invite the
+ * operator to add it again and run the effect twice. */
+ZTEST(fbo_schedule, test_an_accepted_release_completes)
+{
+	uint16_t index = UINT16_MAX;
+	struct kfsw_fbo_schedule_status before_release = read_status();
+
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0U, "accept", &index));
+	advance_ms(10 * MSEC_PER_SEC);
+	zassert_equal(atomic_get(&handler_calls), 1);
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_COMPLETED,
+		      "an accepted command was recorded as failed");
+	zassert_equal(read_entry(index).command_status, KFSW_COMMAND_ACCEPTED);
+	zassert_equal(read_status().failed, before_release.failed);
 }
 
 ZTEST(fbo_schedule, test_absolute_entry_waits_for_a_clock)

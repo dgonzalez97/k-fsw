@@ -187,7 +187,9 @@ void __wrap_csp_send(csp_conn_t *connection, csp_packet_t *packet)
 		zassert_ok(kfsw_fwu_session_verify(&successor, &current));
 		replace_on_start = false;
 	}
-	zassert_ok(kfsw_fwu_lite_handle_peer(peer, &request, &reply, receipt));
+	const struct kfsw_command_source source = {
+		.node = peer, .via_csp = true, .interface = "KISS"};
+	zassert_ok(kfsw_fwu_lite_handle_source(&source, &request, &reply, receipt));
 	zassert_ok(kfsw_fwu_lite_encode(&reply, response, sizeof(response), &response_size));
 	pending = true;
 	if (request.opcode == lose_opcode && request.offset == lose_offset &&
@@ -579,7 +581,7 @@ ZTEST(fwu_lite_client, test_start_bound_to_resolved_generation)
 {
 	send_image();
 	replace_on_start = true;
-	zassert_equal(kfsw_fwu_lite_start_flashing(2U), -ESTALE);
+	zassert_equal(kfsw_fwu_lite_start_flashing(2U), -EINPROGRESS);
 	struct kfsw_fwu_status status;
 	zassert_ok(kfsw_fwu_get_status(&status));
 	zassert_equal(status.state, KFSW_FWU_VERIFIED);
@@ -635,6 +637,21 @@ ZTEST(fwu_lite_client, test_partial_flash_failure_status_and_owned_abort)
 	zassert_true(status.aborted);
 	zassert_equal(status.state, KFSW_FWU_IDLE);
 	zassert_equal(status.committed, 0U);
+}
+
+ZTEST(fwu_lite_client, test_lost_activation_reply_reports_unknown_without_retry)
+{
+	send_image();
+	struct kfsw_fwu_status status;
+	zassert_ok(kfsw_fwu_lite_remote_status(2U, NULL, &status));
+	struct kfsw_fwu_handle handle = status.handle;
+	zassert_ok(kfsw_fwu_lite_remote_verify(2U, &handle, &status));
+	lose_opcode = KFSW_FWU_LITE_OP_START_FLASHING;
+	lose_offset = 0U;
+	zassert_equal(kfsw_fwu_lite_remote_activate(2U, &handle, &status), -EINPROGRESS);
+	zassert_equal(sends[KFSW_FWU_LITE_OP_START_FLASHING], 1U);
+	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_equal(status.state, KFSW_FWU_READY);
 }
 
 ZTEST_SUITE(fwu_lite_client, NULL, NULL, before, after, NULL);

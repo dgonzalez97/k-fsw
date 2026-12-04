@@ -1,4 +1,6 @@
 #include <errno.h>
+#include "shell_source.h"
+#include <kfsw/services/authority.h>
 #include <stdint.h>
 
 #include <zephyr/shell/shell.h>
@@ -62,6 +64,12 @@ static int cmd_table_load(const struct shell *sh, size_t argc, char **argv)
 
 	ARG_UNUSED(argc);
 
+	const struct kfsw_command_source source = kfsw_shell_source(sh);
+	result = kfsw_authority_check(KFSW_AUTHORITY_TABLE, 0U, &source);
+	if (result != 0) {
+		shell_error(sh, "ingress authority refused");
+		return result;
+	}
 	result = kfsw_table_load(argv[1], &report);
 	print_report(sh, &report);
 	if (result != 0) {
@@ -81,6 +89,12 @@ static int cmd_table_revert(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 
+	const struct kfsw_command_source source = kfsw_shell_source(sh);
+	result = kfsw_authority_check(KFSW_AUTHORITY_TABLE, 0U, &source);
+	if (result != 0) {
+		shell_error(sh, "ingress authority refused");
+		return result;
+	}
 	result = kfsw_table_revert();
 	if (result != 0) {
 		shell_error(sh, "Nothing to revert: %d", result);

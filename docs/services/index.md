@@ -1103,8 +1103,66 @@ argument count, command ID, request ID and payload size. Type-length-value
 arguments follow the header. Every length is checked before use, and a message
 always fits one CSP packet.
 
-There is no authentication. The request carries the source node and an
-authentication flag that is always false. See @ref kfsw_services_command.
+The CSP adapter supplies the actual ingress interface, source node and verified
+packet-HMAC flag. Packet authentication, the source address, debug-shell access
+and mission authority are separate facts. GCM radio protection does not set the
+command authentication flag. `KFSW_CSP_HMAC_REQUIRE` remains an independent socket
+requirement; an ingress allowlist does not replace authentication.
+
+### Authority for irreversible commands
+
+Definitions with `KFSW_COMMAND_FLAG_IRREVERSIBLE` require authority before their
+handler runs. Their `authority` field selects reboot, image activation, table
+adoption or the default irreversible class. This also covers future irreversible
+registry commands. Reboot and golden install are marked in the registry.
+The same policy gates FWU-lite START_FLASHING, standard FTP firmware activation,
+shell FWU finish and shell table load/revert. An ordinary FTP file upload does not adopt
+a table. The libcsp reboot service is not bound by this composition.
+
+Each class has a build-time allowlist:
+
+| Kconfig symbol | Effect |
+| --- | --- |
+| `KFSW_AUTHORITY_REBOOT` | Commanded reset |
+| `KFSW_AUTHORITY_ACTIVATION` | FWU swap and golden install trigger |
+| `KFSW_AUTHORITY_TABLE` | Adoption of uploaded parameter tables |
+| `KFSW_AUTHORITY_IRREVERSIBLE` | Other irreversible registry commands |
+
+All default to `shell,ground@CAN,ground@KISS,ground@ZMQ,obc@CAN`.
+`ground` resolves to `KFSW_AUTHORITY_GROUND_NODE`; `obc` resolves to
+`KFSW_AUTHORITY_OBC_NODE`. The node defaults **16 (ground)** and **1 (OBC)** and
+the ground link names **CAN, KISS and ZMQ** are **PROVISIONAL**. Mission profiles
+must set the actual nodes and ingress names. OBC authority is CAN only.
+Unknown ingress, wrong node, wrong link, CSP LOOP, local service calls and
+procedures are refused by default. A call from the actual UART debug-shell instance supplies explicit
+shell provenance. Synthetic remote-execution/capture shells do not; node zero or a local procedure does not acquire shell access.
+
+Rules are comma-separated, without spaces: `shell`, `ground@INTERFACE`,
+`obc@INTERFACE` or a decimal `NODE@INTERFACE`. Names match the incoming interface
+exactly, independently of outgoing routes. The bound is eight rules, 159 bytes
+per class and 15 bytes per interface name. An empty list denies the class.
+Malformed rules deny the whole class; oversized strings fail the build.
+
+A bench exception must be built into an explicit profile, for example:
+
+```kconfig
+CONFIG_KFSW_AUTHORITY_REBOOT="shell,30@LOOP"
+```
+
+This replaces the reboot defaults. There is no PARAM, command or other runtime
+policy override. A shared HMAC key proves possession of that key, not ownership
+of the source-node address; the deployment must protect its trusted links and
+nodes accordingly.
+
+Every authority refusal increments `28:0x1c` (`cmd_auth_refused`, read-only u32,
+modulo 2^32 since boot), emits command event 4 when events are enabled, and writes
+a warning log with class, command ID, node and ingress. The counter includes
+non-registry activation/table checks and ticket PREPARE refusals. It is separate
+from dispatch-only outcome counters. Event 4 carries command ID and node as
+big-endian u16, DENIED at byte 4, class at 5 (other/reboot/activation/table =
+0/1/2/3), provenance flags at 6 (CSP/HMAC/shell = bits 0/1/2), then nine bytes of
+the ingress name, truncated or zero padded. Non-registry operations use command
+ID zero. Existing PARAM offsets are unchanged.
 
 A handler runs to completion and returns a status and an optional short text.
 Legacy requests are not deduplicated, so check the node state before sending
@@ -1119,11 +1177,12 @@ final status, whether or not a handler ran.
 | Parameter | Description in the table |
 | --- | --- |
 | `cmd_invoked` | Recorded dispatch outcomes since boot; wraps at 2^32 |
-| `cmd_failed` | Outcomes other than OK, UNKNOWN, DENIED; wraps at 2^32 |
+| `cmd_failed` | Other than OK, ACCEPTED, UNKNOWN, DENIED; wraps at 2^32 |
 | `cmd_unknown` | UNKNOWN outcomes since boot; wraps at 2^32 |
 | `cmd_rejected` | DENIED outcomes since boot; wraps at 2^32 |
 | `cmd_registered` | Commands in the frozen registry |
 | `cmd_timeout_ms` | Timeout for new remote invocations |
+| `cmd_auth_refused` | Ingress authority refusals, including non-registry operations |
 
 ### Ticketed retries
 
@@ -1131,13 +1190,37 @@ final status, whether or not a handler ran.
 `csp reboot 2 0000 --retry`.
 It is enabled in the Linux image. Both peers must support it and have working
 entropy. An invocation first reserves a ticket, then executes it;
-up to three attempts per phase reuse the same request bytes. An unsupported
+up to three PREPARE attempts reuse the same request bytes. Irreversible EXECUTE
+is sent once; other EXECUTE requests may use up to three attempts. An unsupported
 peer causes the call to fail. There is no fallback to the legacy protocol.
 
-Typing the command again starts a new operation. If all result attempts fail,
-or a handler resets the node, the outcome can remain unknown; inspect the
-node before starting another operation. A request without `--retry` keeps its
-one-shot behaviour.
+Typing the command again starts a new operation. Never automatically retry an
+unknown irreversible outcome. Reconcile boot count/reset cause, running image,
+FWU state and relevant device feedback before deciding on a new operation.
+A request without `--retry` keeps its one-shot behaviour.
+
+| Outcome | Meaning and operator action |
+| --- | --- |
+| `accepted` (7) | Reboot or golden restart was scheduled. This does not prove a new boot completed. |
+| completed (`OK`, 0) | The synchronous handler completed its reported effect. FWU READY proves activation preparation, not that the image has booted. |
+| `failed` (5) | The handler reported failure; inspect its detail and target state. A refusal is `denied` (3). |
+| `outcome-unknown` (8) | Execution was interrupted, the ticket expired/was lost, or an irreversible reply was lost. Reconcile; do not retry automatically. |
+
+Responses echo command ID and request ID; v2 also echoes the server ticket.
+The command retry machinery has no separate boot-epoch field. Tickets are
+volatile and confined to the server boot that issued them. Client results retain request ID and ticket; the shell prints them for irreversible
+operations. Unknown transport outcomes also include them in their detail. Reset clears
+the cache; replaying an absent EXECUTE ticket returns outcome-unknown and never
+runs the handler. Durable exactly-once execution across reset is out of scope.
+
+FWU-lite keeps its existing request ID, transfer ID and generation identity.
+A stale/missing activation generation reports wire status 11 (`outcome-unknown`).
+The client reports `-EINPROGRESS` on that response or a lost activation reply,
+with no activation resend. Its warning log carries the request, transfer and
+generation. A successful activation response means accepted preparation; check
+image and boot feedback for completion. Standard FTP firmware PUT also reports
+`-EINPROGRESS` if its final receipt is lost. FTP wire status 15 means authority
+denied. Uploading the same image again is a new operation, not reconciliation.
 
 The node keeps `CONFIG_KFSW_COMMAND_RETRY_SLOTS` tickets (8) for
 `CONFIG_KFSW_COMMAND_RETRY_WINDOW_MS` (60000) by default. A new call gets BUSY

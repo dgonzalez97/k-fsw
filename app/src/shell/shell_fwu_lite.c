@@ -140,11 +140,16 @@ static int cmd_flash(const struct shell *sh, size_t argc, char **argv)
 
 		result = kfsw_fwu_lite_remote_activate(node, &handle, &status);
 	}
+	if (result == -EINPROGRESS) {
+		shell_error(sh, "Image activation outcome-unknown; reconcile image and boot "
+				"status, do not retry");
+		return result;
+	}
 	if (result != 0) {
 		shell_error(sh, "Image activation failed (%d)", result);
 		return result;
 	}
-	shell_print(sh, "Node %u image ready; swap scheduled: %s", node,
+	shell_print(sh, "Node %u activation accepted; swap scheduled: %s", node,
 		    status.swap_scheduled ? "yes" : "no");
 	shell_print(sh, "No reset requested; check target boot behavior before resetting");
 	return 0;

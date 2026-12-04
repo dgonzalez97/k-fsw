@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <zephyr/fff.h>
+#include <zephyr/fs/fs.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/ztest.h>
 
@@ -283,4 +284,50 @@ ZTEST(services_ftp_client, test_a_stat_answer_carrying_a_body_is_refused)
 
 	zassert_equal(kfsw_ftp_stat(REMOTE_NODE, TEST_PATH, &info), -EBADMSG,
 		      "a stat answer carries its values in the header, not a body");
+}
+
+static int lose_put_receipt(struct kfsw_ftp_link *link, struct kfsw_ftp_link_frame *frame)
+{
+	ARG_UNUSED(link);
+	if (__wrap_kfsw_ftp_link_receive_fake.call_count > 1U) {
+		return -ETIMEDOUT;
+	}
+	memset(frame, 0, sizeof(*frame));
+	frame->message.opcode = KFSW_FTP_OP_PUT_READY;
+	frame->message.request_id = sent_request.request_id;
+	return 0;
+}
+
+static void lost_put_result(const char *remote_path, int expected)
+{
+	struct fs_file_t file;
+	const uint8_t bytes[] = {1U, 2U, 3U, 4U};
+	struct kfsw_ftp_transfer_result result;
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, KFSW_FTP_ROOT_PATH "/authority-source.bin",
+			   FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC));
+	zassert_equal(fs_write(&file, bytes, sizeof(bytes)), sizeof(bytes));
+	zassert_ok(fs_close(&file));
+	__wrap_kfsw_ftp_link_receive_fake.custom_fake = lose_put_receipt;
+	zassert_equal(kfsw_ftp_put(REMOTE_NODE, "authority-source.bin", remote_path, &result),
+		      expected);
+	zassert_equal(__wrap_kfsw_ftp_link_connect_fake.call_count, 1U);
+	zassert_equal(__wrap_kfsw_ftp_link_send_fake.call_count, 2U);
+	zassert_ok(fs_unlink(KFSW_FTP_ROOT_PATH "/authority-source.bin"));
+}
+
+ZTEST(services_ftp_client, test_lost_firmware_put_receipt_is_unknown_without_retry)
+{
+	lost_put_result(CONFIG_KFSW_FTP_FIRMWARE_PATH, -EINPROGRESS);
+}
+
+ZTEST(services_ftp_client, test_lost_file_put_receipt_remains_timeout)
+{
+	lost_put_result("ordinary.bin", -ETIMEDOUT);
+}
+
+ZTEST(services_ftp_client, test_authority_denial_wire_status_is_distinct)
+{
+	zassert_equal(kfsw_ftp_errno_to_wire_status(-EACCES), KFSW_FTP_STATUS_DENIED);
+	zassert_equal(kfsw_ftp_wire_status_to_errno(KFSW_FTP_STATUS_DENIED), -EACCES);
 }

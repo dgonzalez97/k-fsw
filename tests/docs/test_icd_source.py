@@ -24,6 +24,15 @@ class IcdSource(unittest.TestCase):
                 self.assertIn("| yes |", ICD.render_commands([commands[name]]))
         self.assertFalse(commands["info"]["mutating"])
 
+    def test_irreversible_commands_publish_authority_classes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            (workspace / "k-fsw").symlink_to(ROOT, target_is_directory=True)
+            commands = {row["name"]: row for row in ICD.collect_commands(workspace)}
+        self.assertEqual(commands["reboot"]["authority"], "reboot")
+        self.assertEqual(commands["golden_install"]["authority"], "activation")
+        self.assertEqual(commands["info"]["authority"], "-")
+
     def test_parameter_callbacks_imply_live_mode(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)

@@ -117,14 +117,16 @@ static int cmd_fbo_sched_list(const struct shell *sh, size_t argc, char **argv)
 		if (kfsw_fbo_schedule_get_entry(index, &entry) != 0) {
 			continue;
 		}
+		/* cmd= (last, so existing matches on "node=N status line" hold) is the
+		 * command's own status: an accepted release reads apart from a refused one. */
 		if (entry.kind == KFSW_FBO_TIME_ABSOLUTE) {
-			shell_print(sh, "%u @%lld node=%u %s %s", entry.index,
+			shell_print(sh, "%u @%lld node=%u %s %s cmd=%u", entry.index,
 				    (long long)entry.due_utc, entry.node,
-				    entry_status(entry.status), entry.line);
+				    entry_status(entry.status), entry.line, entry.command_status);
 		} else {
-			shell_print(sh, "%u +%us in=%us node=%u %s %s", entry.index, entry.delay_s,
-				    entry.remaining_s, entry.node, entry_status(entry.status),
-				    entry.line);
+			shell_print(sh, "%u +%us in=%us node=%u %s %s cmd=%u", entry.index,
+				    entry.delay_s, entry.remaining_s, entry.node,
+				    entry_status(entry.status), entry.line, entry.command_status);
 		}
 		shown++;
 	}

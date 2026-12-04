@@ -93,7 +93,9 @@ static void before(void *unused)
 
 static void dispatch(uint16_t source, uint64_t fresh, int64_t now)
 {
-	kfsw_command_retry_dispatch(&cache, source, &request, fresh, now, &ticket, &result);
+	const struct kfsw_command_source origin = {
+		.node = source, .via_csp = true, .interface = "KISS"};
+	kfsw_command_retry_dispatch(&cache, &origin, &request, fresh, now, &ticket, &result);
 }
 
 static void prepare(void)
@@ -184,7 +186,7 @@ ZTEST(command_retry, test_prepare_retry_keeps_ticket_and_deadline)
 	request.opcode = KFSW_COMMAND_OP_EXECUTE;
 	request.token = ticket;
 	dispatch(30, 0, 1000);
-	zassert_equal(result.status, KFSW_COMMAND_UNAVAILABLE);
+	zassert_equal(result.status, KFSW_COMMAND_OUTCOME_UNKNOWN);
 	zassert_equal(invoked, 0);
 }
 
@@ -193,7 +195,7 @@ ZTEST(command_retry, test_expired_completed_ticket_never_runs_again)
 	prepare();
 	dispatch(30, 0, 1);
 	dispatch(30, 0, 1000);
-	zassert_equal(result.status, KFSW_COMMAND_UNAVAILABLE);
+	zassert_equal(result.status, KFSW_COMMAND_OUTCOME_UNKNOWN);
 	zassert_equal(invoked, 1);
 }
 
@@ -203,7 +205,7 @@ ZTEST(command_retry, test_restart_refuses_old_ticket)
 	dispatch(30, 0, 1);
 	memset(&cache, 0, sizeof(cache));
 	dispatch(30, 0, 0);
-	zassert_equal(result.status, KFSW_COMMAND_UNAVAILABLE);
+	zassert_equal(result.status, KFSW_COMMAND_OUTCOME_UNKNOWN);
 	zassert_equal(invoked, 1);
 }
 
@@ -213,7 +215,7 @@ ZTEST(command_retry, test_changed_body_and_wrong_peer_do_not_execute)
 
 	prepare();
 	dispatch(31, 0, 1);
-	zassert_equal(result.status, KFSW_COMMAND_UNAVAILABLE);
+	zassert_equal(result.status, KFSW_COMMAND_OUTCOME_UNKNOWN);
 	memcpy(changed, body, sizeof(body));
 	changed[6] = 8;
 	request.payload = changed;

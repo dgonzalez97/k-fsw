@@ -146,7 +146,7 @@ static int command_golden_install(const struct kfsw_command_arg *args, size_t ar
 		return -EBUSY;
 	}
 	kfsw_log_warning("Recovery image requested by node %u", source->node);
-	result->status = KFSW_COMMAND_OK;
+	result->status = KFSW_COMMAND_ACCEPTED;
 	(void)snprintf(result->detail, sizeof(result->detail), "rebooting in %u ms",
 		       KFSW_COMMAND_REBOOT_DELAY_MS);
 	return 0;
@@ -181,7 +181,7 @@ static int command_reboot(const struct kfsw_command_arg *args, size_t arg_count,
 		return -EBUSY;
 	}
 	kfsw_log_warning("Reboot requested by node %u", source->node);
-	result->status = KFSW_COMMAND_OK;
+	result->status = KFSW_COMMAND_ACCEPTED;
 	(void)snprintf(result->detail, sizeof(result->detail), "rebooting in %u ms",
 		       KFSW_COMMAND_REBOOT_DELAY_MS);
 	return 0;
@@ -598,7 +598,8 @@ static const struct kfsw_command_definition app_commands[] = {
 		.id = KFSW_COMMAND_ID_GOLDEN_INSTALL,
 		.name = "golden_install",
 		.help = "Install the recovery image and restart: golden_install <pin>.",
-		.flags = KFSW_COMMAND_FLAG_MUTATING,
+		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		.authority = KFSW_AUTHORITY_ACTIVATION,
 		.arg_count = 1U,
 		.arg_types = reboot_arg_types,
 		.handler = command_golden_install,
@@ -609,7 +610,8 @@ static const struct kfsw_command_definition app_commands[] = {
 		.id = KFSW_COMMAND_ID_REBOOT,
 		.name = "reboot",
 		.help = "Reset this node after a short delay: reboot <pin>.",
-		.flags = KFSW_COMMAND_FLAG_MUTATING,
+		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		.authority = KFSW_AUTHORITY_REBOOT,
 		.arg_count = 1U,
 		.arg_types = reboot_arg_types,
 		.handler = command_reboot,

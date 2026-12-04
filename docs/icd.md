@@ -164,34 +164,34 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 
 ## Command registry
 
-What a ground station or another node can ask this one to run over CSP. `Claim` marks a command that changes something and may only be sent by a caller that already holds the right to.
+What a ground station or another node can ask this one to run over CSP. `Claim` marks a command that changes something and may only be sent by a caller that already holds the right to. `Authority` names the configured ingress policy for an irreversible effect. See [command authority](services/index.md#authority-for-irreversible-commands) for defaults, refusal telemetry and outcome reconciliation.
 
-| ID | Command | Args | Claim | What it does | Built when | Defined in |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | `noop` | 0 | - | Round trip with no effect. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 2 | `info` | 0 | - | Report uptime and storage state. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 3 | `reboot` | 1 | yes | Reset this node after a short delay: reboot &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 4 | `event_stats` | 0 | - | Report event record counters. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 5 | `event_tail` | 1 | - | Read one recorded event by age, newest is 0. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 6 | `hk_define` | 2 | yes | Name what a report collects: &lt;report&gt; "[class=N] [node:]table:offset ...". | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 7 | `hk_period` | 2 | yes | Collect repeatedly: hk_period &lt;report&gt; &lt;ms&gt;, 0 to stop. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 8 | `hk_clear` | 1 | yes | Forget a report: hk_clear &lt;report&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 9 | `journal_stats` | 0 | - | Read persistent journal status. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 10 | `journal_tail` | 1 | - | Read a journal event by age, newest is 0. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 11 | `journal_time` | 1 | - | Read a journal event's sequence and time by age. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 12 | `journal_admission` | 0 | - | Read journal admission losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 13 | `journal_retention` | 0 | - | Read journal rotation losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 16 | `ground_wtd` | 1 | yes | Ground watchdog: get, or KFSWWSFK to feed over CSP. | always | `kfsw-services/src/gndwdt/gndwdt.c` |
-| 20 | `fbo_run` | 1 | yes | Carry out a procedure: fbo_run &lt;name&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
-| 21 | `fbo_sched_add` | 3 | yes | Release a command later: fbo_sched_add &lt;+s\|&#64;utc&gt; &lt;node&gt; "&lt;command&gt;". | always | `kfsw-services/src/fbo/fbo_commands.c` |
-| 22 | `fbo_sched_cancel` | 1 | yes | Cancel a scheduled entry: fbo_sched_cancel &lt;index&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
-| 23 | `fbo_sched_clear` | 0 | yes | Empty the queue; a release in flight finishes. | always | `kfsw-services/src/fbo/fbo_commands.c` |
-| 24 | `golden_install` | 1 | yes | Install the recovery image and restart: golden_install &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 40 | `gpredict_select` | 1 | yes | Judge the next bearing by a profile: gpredict_select &lt;index&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
-| 41 | `gpredict_enable` | 2 | yes | Allow or forbid selecting a profile: gpredict_enable &lt;index&gt; &lt;1\|0&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
-| 42 | `gpredict_park` | 0 | yes | Send the antenna to its park position now. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
-| 43 | `gpredict_clear` | 0 | yes | Clear a tracker fault and park. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
-| 64 | `temp_clear` | 0 | yes | Zero the temperature read, failure and alarm counters. | always | `kfsw-modules/temperature-sensor-example/src/temperature_sensor_example_commands.c` |
+| ID | Command | Args | Claim | Authority | What it does | Built when | Defined in |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `noop` | 0 | - | - | Round trip with no effect. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 2 | `info` | 0 | - | - | Report uptime and storage state. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 3 | `reboot` | 1 | yes | reboot | Reset this node after a short delay: reboot &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 4 | `event_stats` | 0 | - | - | Report event record counters. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 5 | `event_tail` | 1 | - | - | Read one recorded event by age, newest is 0. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 6 | `hk_define` | 2 | yes | - | Name what a report collects: &lt;report&gt; "[class=N] [node:]table:offset ...". | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 7 | `hk_period` | 2 | yes | - | Collect repeatedly: hk_period &lt;report&gt; &lt;ms&gt;, 0 to stop. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 8 | `hk_clear` | 1 | yes | - | Forget a report: hk_clear &lt;report&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 9 | `journal_stats` | 0 | - | - | Read persistent journal status. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 10 | `journal_tail` | 1 | - | - | Read a journal event by age, newest is 0. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 11 | `journal_time` | 1 | - | - | Read a journal event's sequence and time by age. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 12 | `journal_admission` | 0 | - | - | Read journal admission losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 13 | `journal_retention` | 0 | - | - | Read journal rotation losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 16 | `ground_wtd` | 1 | yes | - | Ground watchdog: get, or KFSWWSFK to feed over CSP. | always | `kfsw-services/src/gndwdt/gndwdt.c` |
+| 20 | `fbo_run` | 1 | yes | - | Carry out a procedure: fbo_run &lt;name&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
+| 21 | `fbo_sched_add` | 3 | yes | - | Release a command later: fbo_sched_add &lt;+s\|&#64;utc&gt; &lt;node&gt; "&lt;command&gt;". | always | `kfsw-services/src/fbo/fbo_commands.c` |
+| 22 | `fbo_sched_cancel` | 1 | yes | - | Cancel a scheduled entry: fbo_sched_cancel &lt;index&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
+| 23 | `fbo_sched_clear` | 0 | yes | - | Empty the queue; a release in flight finishes. | always | `kfsw-services/src/fbo/fbo_commands.c` |
+| 24 | `golden_install` | 1 | yes | activation | Install the recovery image and restart: golden_install &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 40 | `gpredict_select` | 1 | yes | - | Judge the next bearing by a profile: gpredict_select &lt;index&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
+| 41 | `gpredict_enable` | 2 | yes | - | Allow or forbid selecting a profile: gpredict_enable &lt;index&gt; &lt;1\|0&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
+| 42 | `gpredict_park` | 0 | yes | - | Send the antenna to its park position now. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
+| 43 | `gpredict_clear` | 0 | yes | - | Clear a tracker fault and park. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
+| 64 | `temp_clear` | 0 | yes | - | Zero the temperature read, failure and alarm counters. | always | `kfsw-modules/temperature-sensor-example/src/temperature_sensor_example_commands.c` |
 
 ## Parameter tables
 
@@ -206,7 +206,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 25 | `log` | 9 | Log levels, colour and counters | always | `kfsw-services/src/log.c` |
 | 26 | `param` | 11 | Parameter counts and snapshot saves | always | `kfsw-services/src/param-parameters/param_table.c` |
 | 27 | `event` | 6 | Event record counters | always | `kfsw-services/src/event-parameters/event_table.c` |
-| 28 | `command` | 7 | Command counters, timeout and echo | always | `kfsw-services/src/command-parameters/command_table.c` |
+| 28 | `command` | 8 | Command counters, timeout and echo | always | `kfsw-services/src/command-parameters/command_table.c` |
 | 29 | `ftp` | 7 | File transfers and limits | always | `kfsw-services/src/ftp-parameters/ftp_table.c` |
 | 30 | `fwu` | 13 | Firmware update state and checks | always | `kfsw-services/src/fwu-parameters/fwu_table.c` |
 | 31 | `health` | 17 | Health monitor and watchdog feeds | always | `kfsw-services/src/health-parameters/health_table.c` |
@@ -227,7 +227,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 ## Parameters
 
 | Table | Offset | Name | Type | Mode | Unit | Holds |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- | --- | --- |
 | `board` | 0x00 | `node_id` | u16 | ri | - | CSP address this node is running as |
 | `board` | 0x10 | `uid` | str | ri | - | Unit identity, as reported by csp ident |
 | `board` | 0x40 | `hw_id` | str | ri | - | Identifier this unit's silicon was manufactured with |
@@ -303,12 +303,13 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `event` | 0x0e | `events_capacity` | u16 | r | - | Ring capacity |
 | `event` | 0x10 | `events_protected_lost` | u32 | r | - | Protected events replaced by newer evidence |
 | `command` | 0x00 | `cmd_invoked` | u32 | r | - | Recorded dispatch outcomes since boot; wraps at 2^32 |
-| `command` | 0x04 | `cmd_failed` | u32 | r | - | Outcomes other than OK, UNKNOWN, DENIED; wraps at 2^32 |
+| `command` | 0x04 | `cmd_failed` | u32 | r | - | Other than OK, ACCEPTED, UNKNOWN, DENIED; wraps at 2^32 |
 | `command` | 0x08 | `cmd_unknown` | u32 | r | - | UNKNOWN outcomes since boot; wraps at 2^32 |
 | `command` | 0x0c | `cmd_rejected` | u32 | r | - | DENIED outcomes since boot; wraps at 2^32 |
 | `command` | 0x10 | `cmd_registered` | u16 | r | - | Commands in the frozen registry |
 | `command` | 0x14 | `cmd_timeout_ms` | u32 | wcl | ms | Timeout for new remote invocations |
 | `command` | 0x18 | `echo_enabled` | u8 | wcl | - | Console repeats what is typed at it |
+| `command` | 0x1c | `cmd_auth_refused` | u32 | r | - | Ingress authority refusals since boot; wraps at 2^32 |
 | `ftp` | 0x00 | `ftp_transfers` | u32 | r | - | Transfers that committed, in either direction |
 | `ftp` | 0x04 | `ftp_failures` | u32 | r | - | Transfers that failed or were abandoned |
 | `ftp` | 0x08 | `ftp_bytes` | u32 | r | B | Bytes moved by transfers that committed |
