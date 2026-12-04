@@ -10,7 +10,7 @@ Run the checks that cover the change. From the workspace root:
 
 Before a commit, run `./k-fsw/tools/ci/all.sh`. It defaults to
 `--suite software`: the Zephyr patch check, the manifest, the CI builds, the
-ICD check, the golden recovery builds (`golden.py`), then `quality.sh`,
+metrics report, the ICD check, the golden recovery builds (`golden.py`), then `quality.sh`,
 `unit.sh`, `coverage.sh`, `integration.sh`, `csp-v1.sh`, `valgrind.sh`,
 `robot.sh` and `docs.sh`.
 
@@ -31,6 +31,37 @@ For a focused native suite:
 ```bash
 ./k-fsw/tools/ci/unit.sh -s kfsw.services.fwu
 ```
+
+### Published software metrics
+
+`tools/ci/metrics.sh` builds Linux, runs startup, `status` and one `resmon sample`
+for two simulated seconds, and writes `build/metrics/metrics.json`. The Linux CI
+build uploads this directory as `software-metrics`, including the raw log,
+resolved configuration and image/configuration hashes. `all.sh` runs it too.
+`tests/metrics-test.py` checks the report in the quality stage.
+
+Each metric carries a numerator, denominator, unit and status. Unknown values
+are JSON `null` with `not measured` and a reason, never zero. The report includes:
+
+- Tightest simulator stack margin as unused bytes / allocated stack bytes,
+  plus readable stacks / all enumerated threads. Native threads run on host
+  stacks: MCU stack margins remain `not measured` and need physical evidence.
+- Source thread declarations and create sites, with names and locations.
+  These cover all configurations, including disabled code. Threads that ran /
+  enumerated threads remains `not measured`: stack enumeration cannot prove
+  execution and does not provide a per-thread runtime inventory.
+- Lizard cyclomatic complexity sum / C function count, maximum complexity and
+  per-function locations. Missing Lizard or no recognized functions is reported
+  as `not measured`. Install the pinned `tools/ci/requirements.txt` for CI parity.
+- Lexical allocator call sites / scanned C and header files, with the explicit
+  API list and locations. This excludes comments and strings. It is not a
+  preprocessed, linked-image or runtime heap audit; indirect calls and APIs
+  outside the list are not measured.
+
+Source metrics cover first-party code in the five repositories, excluding tests,
+third-party and build directories. Every scanned file has a SHA-256 digest.
+They describe source across configurations, not the set compiled into Linux.
+There is no complexity or allocation acceptance threshold in this report.
 
 ### Both native widths
 

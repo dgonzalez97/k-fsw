@@ -30,12 +30,26 @@ jobs:
 
       - name: Set up the workspace
         uses: ./k-fsw/.github/actions/workspace
+        with:
+          requirements: k-fsw/tools/ci/requirements.txt
 
       - name: Validate west manifest
         run: west manifest --validate
 
       - name: Build supported target
         run: ./k-fsw/tools/ci/build.sh "${{ matrix.target }}"
+
+      - name: Generate resource and source metrics
+        if: matrix.target == 'linux'
+        run: ./k-fsw/tools/ci/metrics.sh
+
+      - name: Upload resource and source metrics
+        if: always() && matrix.target == 'linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: software-metrics
+          path: build/metrics/
+          if-no-files-found: error
 
       - name: Check the CSP-disabled application composition
         if: matrix.target == 'linux'

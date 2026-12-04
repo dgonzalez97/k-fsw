@@ -28,6 +28,7 @@ fi
 "$KFSW_REPO_DIR/tests/zephyr-patch.sh"
 west manifest --validate
 "$KFSW_CI_DIR/build.sh"
+"$KFSW_CI_DIR/metrics.sh"
 # Read from the sources, so it describes an interface a configuration switches
 # off as well. The workflow checks this too; having it only there is how two
 # releases went out with a stale icd.md.
