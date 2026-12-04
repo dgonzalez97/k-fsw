@@ -179,8 +179,12 @@ expected_output=(
     "get: parameter 'missing' not found"
     'uid = "kfsw-1"'
     # Runtime writes are rejected; the compiled route remains active.
-    "set: parameter 'route_table' is read-only"
-    'route_table = "0/0 KISS"'
+    # Routes are stored for the next boot (B051); the live table is unchanged
+    # and malformed text is refused before it is stored.
+    'route_table = "9/9 KISS"'
+    'stored; takes effect after reboot'
+    '0/0 -> KISS direct'
+    "set: parameter 'route_table' failed (-22)"
     '0/0 -> KISS direct'
     "1/$csp_host_bits -> LOOP direct"
     'CSP ping 1: success'

@@ -122,8 +122,8 @@ printf '\n=== Modes ===\n'
 expect 'uptime_s                          u32     r'
 expect 'boot_delay_ms                     u16     wpb'
 expect 'app_report_ms                     u16     wp'
-# Routes are selected by the build before the router starts.
-expect 'route_table                       string  r'
+# Routes are stored and take effect at the next boot (Golden: read-only).
+expect 'route_table                       string  wpb'
 # Off by default: the shell repeats every input byte, so a scripted session
 # would show each command twice.
 expect 'echo_enabled                      u8      w     0'
