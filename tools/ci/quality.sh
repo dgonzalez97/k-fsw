@@ -13,6 +13,7 @@ python3 "$KFSW_REPO_DIR/tests/ci-suite-test.py"
 python3 "$KFSW_REPO_DIR/tests/docs/test_icd_source.py"
 python3 "$KFSW_REPO_DIR/tests/profile-config-test.py"
 python3 "$KFSW_REPO_DIR/tests/metrics-test.py"
+python3 "$KFSW_REPO_DIR/tests/ids-test.py"
 
 quality_python="$KFSW_WORKSPACE_ROOT/.venv/bin/python"
 [[ -x "$quality_python" ]] || quality_python=python3
@@ -116,6 +117,7 @@ fi
 
 python3 "$KFSW_CI_DIR/descriptions.py"
 python3 "$KFSW_CI_DIR/health-slots.py"
+python3 "$KFSW_CI_DIR/ids.py"
 
 # Checked after the formatter has run, so a missing analyser doesn't hide
 # formatting errors.
