@@ -479,6 +479,36 @@ The NUCLEO swap composition uses two recovery mechanisms in this order:
    activation. Golden runs the lite front end, so the image it installs starts
    with a full budget.
 
+`boot_golden_blocked` is a read-only u8 at table 32, offset `0x3e`:
+
+```text
+param get boot_golden_blocked
+boot_golden_blocked = 1
+```
+
+Values are `0` eligible, `1` awaiting successful Golden confirmation, and `255`
+when storage is unavailable or the state is not established. Sampling reads a
+cache and performs no flash I/O. FWU persists pending after admission checks,
+before the first installation erase. A failed destructive attempt stays blocked;
+subsequent requests return `-EALREADY` without installation, cleanup, activation
+or reboot. An explicit abort of the owned session can clean it up but cannot
+rearm Golden. A pending revert or other pre-admission refusal consumes no guard.
+
+Only successful confirmation by an executing Golden clears pending. Application
+confirmation, stable runs, FWU budget refills, limit changes, defaults and
+snapshots never clear it. Acknowledgement failure is logged without changing the
+successful MCUboot confirmation result. Update the provisioned Golden to include
+acknowledgement before relying on rearming; older Golden images cannot rearm it.
+
+Damaged early-store mounts are refused without formatting, leaving budget and
+guard unavailable until authorized repair. A malformed guard also refuses
+installation; successful Golden confirmation can replace it if the store mounts
+and accepts the write. Fresh or legacy stores with no guard remain compatible.
+Complete out-of-band erasure or arbitrary loss of all metadata cannot be
+recognized as prior pending history. This guard does not repair an unbootable
+primary or failures before the early boot check, authenticate Golden in the
+application, or prove sustained health or physical transport availability.
+
 `boot_attempts_left` (table 32, offset `0x2b`) and `boot_attempts_max`
 (offset `0x3c`) are readable and writable u8 parameters. The compiled maximum
 is `CONFIG_KFSW_BOOT_ATTEMPTS_MAX=3`; accepted maxima are 3, 5 and 10. Raising

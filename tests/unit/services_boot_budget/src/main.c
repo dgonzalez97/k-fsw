@@ -9,6 +9,7 @@
 #include <bootutil/image.h>
 #include <zephyr/dfu/mcuboot.h>
 #include <zephyr/drivers/hwinfo.h>
+#include <zephyr/drivers/flash/flash_simulator.h>
 #include <zephyr/kvss/nvs.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/byteorder.h>
@@ -25,6 +26,11 @@
 
 static bool hosted;
 static bool bad_note_crc;
+static uint32_t guard_cut;
+static bool cut_after_claim;
+static bool cut_during_erase;
+static uint32_t flash_events;
+static unsigned int store_erases;
 
 static void add_hosted_option(void)
 {
@@ -34,6 +40,20 @@ static void add_hosted_option(void)
 		 .is_switch = true,
 		 .dest = &hosted,
 		 .descript = "Inspect the budget across process restarts"},
+		{.option = "guard_cut",
+		 .type = 'u',
+		 .dest = &guard_cut,
+		 .descript = "Interrupt before this early-store byte write"},
+		{.option = "guard_claim_committed",
+		 .type = 'b',
+		 .is_switch = true,
+		 .dest = &cut_after_claim,
+		 .descript = "Exit immediately after a committed claim"},
+		{.option = "guard_erase_cut",
+		 .type = 'b',
+		 .is_switch = true,
+		 .dest = &cut_during_erase,
+		 .descript = "Exit during the first NVS sector erase"},
 		ARG_TABLE_ENDMARKER,
 	};
 	native_add_command_line_opts(options);
@@ -70,18 +90,80 @@ int boot_request_upgrade(int permanent)
 
 static bool fail_write;
 static bool fail_read;
+static unsigned int store_reads;
+static bool malformed_guard;
 static uint8_t image[DT_REG_SIZE(DT_CHOSEN(kfsw_golden_partition))];
 
 ssize_t __real_nvs_write(struct nvs_fs *fs, uint16_t id, const void *data, size_t size);
 ssize_t __wrap_nvs_write(struct nvs_fs *fs, uint16_t id, const void *data, size_t size)
 {
-	return fail_write ? -EIO : __real_nvs_write(fs, id, data, size);
+	ssize_t result = fail_write ? -EIO : __real_nvs_write(fs, id, data, size);
+
+	if (id == 2U && result >= 0 && cut_after_claim && ((const uint8_t *)data)[2] == 1U) {
+		printk("GUARD CUT: committed claim\n");
+		posix_exit(0);
+	}
+	return result;
 }
 
 ssize_t __real_nvs_read(struct nvs_fs *fs, uint16_t id, void *data, size_t size);
 ssize_t __wrap_nvs_read(struct nvs_fs *fs, uint16_t id, void *data, size_t size)
 {
-	return fail_read ? -EIO : __real_nvs_read(fs, id, data, size);
+	store_reads++;
+	ssize_t result = fail_read ? -EIO : __real_nvs_read(fs, id, data, size);
+
+	if (id == 2U && malformed_guard && result == 8) {
+		((uint8_t *)data)[0] = 0U;
+	}
+	return result;
+}
+
+#define BUDGET_NODE DT_CHOSEN(kfsw_boot_budget_partition)
+
+static bool in_store(off_t offset)
+{
+	return offset >= DT_REG_ADDR(BUDGET_NODE) &&
+	       offset < DT_REG_ADDR(BUDGET_NODE) + DT_REG_SIZE(BUDGET_NODE);
+}
+
+static int guard_write_byte(const struct device *device, off_t offset, uint8_t value)
+{
+	ARG_UNUSED(device);
+	if (in_store(offset) && ++flash_events == guard_cut) {
+		printk("GUARD CUT: byte %u\n", flash_events);
+		posix_exit(0);
+	}
+	return value;
+}
+
+static int guard_erase_unit(const struct device *device, off_t offset)
+{
+	size_t size;
+	uint8_t *memory = flash_simulator_get_memory(device, &size);
+	const struct flash_simulator_params *params = flash_simulator_get_params(device);
+
+	zassert_true(offset >= 0 && offset + params->erase_unit <= size);
+	if (in_store(offset)) {
+		store_erases++;
+		if (cut_during_erase) {
+			memset(memory + offset, params->erase_value, params->erase_unit / 2U);
+			printk("GUARD CUT: partial sector erase\n");
+			posix_exit(0);
+		}
+	}
+	memset(memory + offset, params->erase_value, params->erase_unit);
+	return 0;
+}
+
+static const struct flash_simulator_cb guard_callbacks = {
+	.write_byte = guard_write_byte,
+	.erase_unit = guard_erase_unit,
+};
+
+static void watch_store(void)
+{
+	flash_simulator_set_callbacks(DEVICE_DT_GET(DT_MTD_FROM_FIXED_PARTITION(BUDGET_NODE)),
+				      &guard_callbacks);
 }
 
 static uint8_t remaining(void)
@@ -100,9 +182,83 @@ static void before(void *fixture)
 	}
 	fail_write = false;
 	fail_read = false;
+	malformed_guard = false;
+	zassert_ok(kfsw_boot_budget_golden_acknowledge());
 	swap_type = BOOT_SWAP_TYPE_NONE;
 	zassert_ok(kfsw_boot_budget_set_max(3U));
 	zassert_ok(kfsw_boot_budget_refill());
+}
+
+ZTEST(boot_budget, test_guard_failures_and_budget_operations)
+{
+	zassert_ok(kfsw_boot_budget_golden_check());
+	fail_write = true;
+	zassert_equal(kfsw_boot_budget_golden_claim(), -EIO);
+	zassert_equal(kfsw_boot_budget_golden_blocked(), UINT8_MAX);
+	fail_write = false;
+	zassert_ok(kfsw_boot_budget_golden_claim());
+	zassert_equal(kfsw_boot_budget_golden_claim(), -EALREADY);
+	zassert_ok(kfsw_boot_budget_start(false));
+	zassert_ok(kfsw_boot_budget_mark_stable());
+	zassert_ok(kfsw_boot_budget_refill());
+	zassert_ok(kfsw_boot_budget_set_left(0U));
+	zassert_ok(kfsw_boot_budget_set_max(10U));
+	zassert_equal(kfsw_boot_budget_golden_check(), -EALREADY);
+	fail_read = true;
+	zassert_equal(kfsw_boot_budget_golden_check(), -EIO);
+	zassert_equal(kfsw_boot_budget_golden_blocked(), UINT8_MAX);
+	fail_read = false;
+	malformed_guard = true;
+	zassert_equal(kfsw_boot_budget_golden_check(), -EBADMSG);
+	zassert_equal(kfsw_boot_budget_golden_blocked(), UINT8_MAX);
+	zassert_ok(kfsw_boot_budget_golden_acknowledge());
+	malformed_guard = false;
+	zassert_ok(kfsw_boot_budget_golden_check());
+	zassert_ok(kfsw_boot_budget_golden_claim());
+	fail_write = true;
+	zassert_equal(kfsw_boot_budget_golden_acknowledge(), -EIO);
+	zassert_equal(kfsw_boot_budget_golden_blocked(), UINT8_MAX);
+	fail_write = false;
+	zassert_equal(kfsw_boot_budget_golden_check(), -EALREADY);
+}
+
+ZTEST(boot_budget, test_guard_parameter_samples_cache_only)
+{
+	const struct kfsw_param_definition_set *sets[] = {&kfsw_boot_param_definitions};
+	struct kfsw_param_value value;
+
+	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
+	zassert_equal(kfsw_boot_param_definitions.table, 32U);
+	bool found = false;
+
+	for (size_t i = 0; i < kfsw_boot_param_definitions.count; i++) {
+		const struct kfsw_param_definition *definition =
+			&kfsw_boot_param_definitions.definitions[i];
+
+		if (strcmp(definition->name, "boot_golden_blocked") == 0) {
+			zassert_equal(definition->offset, 0x3eU);
+			zassert_equal(definition->flags, KFSW_PARAM_FLAG_READ_ONLY);
+			found = true;
+		}
+	}
+	zassert_true(found);
+	zassert_ok(kfsw_param_get("boot_golden_blocked", &value));
+	zassert_equal(value.type, KFSW_PARAM_U8);
+	zassert_equal(value.scalar.u8, 0U);
+	zassert_equal(kfsw_param_set("boot_golden_blocked", &value), -EACCES);
+	zassert_ok(kfsw_boot_budget_golden_claim());
+	unsigned int reads = store_reads;
+
+	fail_read = true;
+	zassert_ok(kfsw_param_get("boot_golden_blocked", &value));
+	zassert_equal(value.scalar.u8, 1U);
+	zassert_equal(store_reads, reads);
+	zassert_equal(kfsw_boot_budget_golden_check(), -EIO);
+	reads = store_reads;
+	zassert_ok(kfsw_param_get("boot_golden_blocked", &value));
+	zassert_equal(value.scalar.u8, UINT8_MAX);
+	zassert_equal(store_reads, reads);
+	fail_read = false;
 }
 
 ZTEST(boot_budget, test_restart_sequence_and_healthy_boot_never_refills)
@@ -134,6 +290,7 @@ ZTEST(boot_budget, test_ground_parameter_refills_and_limits)
 	const struct kfsw_param_definition_set *sets[] = {&kfsw_boot_param_definitions};
 	struct kfsw_param_value value = {.type = KFSW_PARAM_U8, .size = 1U, .scalar.u8 = 3U};
 	zassert_ok(kfsw_boot_budget_start(false));
+	zassert_ok(kfsw_boot_budget_golden_claim());
 	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
 	zassert_equal(remaining(), 2U);
 	zassert_ok(kfsw_param_set("boot_attempts_left", &value));
@@ -156,6 +313,7 @@ ZTEST(boot_budget, test_ground_parameter_refills_and_limits)
 	zassert_equal(remaining(), 1U, "snapshot must not refill early consumption");
 	zassert_ok(kfsw_param_restore_defaults());
 	zassert_equal(remaining(), 1U, "RAM defaults must not refill the flash record");
+	zassert_equal(kfsw_boot_budget_golden_check(), -EALREADY);
 }
 
 ZTEST(boot_budget, test_nucleo_commanded_evidence_and_watchdog)
@@ -220,6 +378,7 @@ ZTEST(boot_budget, test_mcuboot_revert_precedes_golden_and_does_not_refill)
 	zassert_equal(kfsw_golden_check(&outcome), -EBUSY);
 	zassert_equal(outcome, KFSW_GOLDEN_NOT_NEEDED);
 	zassert_equal(remaining(), 0U);
+	zassert_ok(kfsw_boot_budget_golden_check());
 	/* MCUboot has reverted before the old application next executes. */
 	swap_type = BOOT_SWAP_TYPE_NONE;
 	zassert_ok(kfsw_boot_budget_start(false));
@@ -259,6 +418,7 @@ ZTEST(boot_budget, test_hosted_prepare)
 	zassert_ok(flash_area_write(area, 0U, image, sizeof(image)));
 	flash_area_close(area);
 	zassert_ok(kfsw_boot_budget_refill());
+	zassert_ok(kfsw_boot_budget_golden_acknowledge());
 	printk("BOOT BUDGET: prepared left=%u\n", remaining());
 }
 
@@ -267,7 +427,8 @@ ZTEST(boot_budget, test_hosted_inspect)
 	if (!hosted) {
 		ztest_test_skip();
 	}
-	printk("BOOT BUDGET: application left=%u\n", remaining());
+	printk("BOOT BUDGET: application left=%u guard=%u\n", remaining(),
+	       kfsw_boot_budget_golden_blocked());
 }
 
 ZTEST(boot_budget, test_hosted_golden)
@@ -279,6 +440,7 @@ ZTEST(boot_budget, test_hosted_golden)
 	}
 	zassert_true(IS_ENABLED(CONFIG_KFSW_GOLDEN_IMAGE));
 	zassert_false(IS_ENABLED(CONFIG_KFSW_BOOT_BUDGET));
+	zassert_equal(kfsw_boot_budget_golden_check(), -EALREADY);
 	zassert_equal(kfsw_golden_install(), -ENODEV);
 	zassert_ok(kfsw_boot_store_open());
 	zassert_ok(kfsw_boot_store_read(&left, &maximum));
@@ -296,6 +458,64 @@ ZTEST(boot_budget, test_hosted_golden)
 	zassert_equal(left, 1U);
 	zassert_ok(kfsw_boot_budget_refill());
 	printk("BOOT BUDGET: Golden up; no budget consumed; self-install refused\n");
+}
+
+ZTEST(boot_budget, test_hosted_claim)
+{
+	if (!hosted) {
+		ztest_test_skip();
+	}
+	watch_store();
+	zassert_ok(kfsw_golden_install());
+	printk("GUARD: installation completed\n");
+}
+
+ZTEST(boot_budget, test_hosted_guard_check)
+{
+	if (!hosted) {
+		ztest_test_skip();
+	}
+	int result = kfsw_boot_budget_golden_check();
+
+	zassert_true(result == 0 || result == -EALREADY);
+	printk("GUARD: recovered state=%u\n", kfsw_boot_budget_golden_blocked());
+}
+
+ZTEST(boot_budget, test_hosted_compact)
+{
+	if (!hosted) {
+		ztest_test_skip();
+	}
+	zassert_equal(kfsw_boot_budget_golden_check(), -EALREADY);
+	watch_store();
+	for (unsigned int i = 0; i < 600U; i++) {
+		zassert_ok(kfsw_boot_budget_set_left((uint8_t)(i % 3U)));
+	}
+	zassert_true(store_erases > 0U);
+	zassert_equal(kfsw_boot_budget_golden_check(), -EALREADY);
+	printk("GUARD: compaction writes=%u erases=%u\n", flash_events, store_erases);
+}
+
+ZTEST(boot_budget, test_hosted_unavailable)
+{
+	if (!hosted) {
+		ztest_test_skip();
+	}
+	zassert_true(kfsw_boot_budget_golden_check() < 0);
+	zassert_equal(kfsw_boot_budget_golden_blocked(), UINT8_MAX);
+	zassert_true(kfsw_golden_install() < 0);
+	printk("GUARD: damaged store refused\n");
+}
+
+ZTEST(boot_budget, test_hosted_blocked)
+{
+	if (!hosted) {
+		ztest_test_skip();
+	}
+	zassert_equal(kfsw_boot_budget_golden_check(), -EALREADY);
+	zassert_equal(kfsw_golden_install(), -EALREADY);
+	zassert_ok(kfsw_boot_budget_set_left(0U));
+	printk("BOOT BUDGET: persistent guard blocks recovery\n");
 }
 
 /* Leave the record empty for the next run of this image. The install that

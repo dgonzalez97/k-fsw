@@ -20,6 +20,7 @@ set(CSP_USE_PROMISC OFF CACHE BOOL "" FORCE)
 # Reuse the existing persistence fixture without defining another flash layout.
 set(DTC_OVERLAY_FILE
     "${CMAKE_CURRENT_LIST_DIR}/../services_param_persistence/boards/native_sim_native_64.overlay"
+    "${CMAKE_CURRENT_LIST_DIR}/app.overlay"
 )
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
@@ -32,3 +33,11 @@ target_include_directories(app PRIVATE
     ../../support/include
 )
 target_link_libraries(app PRIVATE kfsw::services)
+
+if(CONFIRMATION_TEST)
+    target_compile_definitions(app PRIVATE CONFIRMATION_TEST=1)
+    target_compile_definitions(kfsw_services PRIVATE
+        CONFIG_BOOTLOADER_MCUBOOT=1 CONFIG_MCUBOOT_IMG_MANAGER=1)
+    target_link_libraries(kfsw_services PRIVATE MCUBOOT_BOOTUTIL)
+    zephyr_link_libraries(-Wl,--wrap=nvs_write -Wl,--wrap=nvs_read)
+endif()

@@ -12,4 +12,4 @@ target_sources(app PRIVATE src/main.c "${KFSW_WORKSPACE_ROOT}/kfsw-services/src/
 set_source_files_properties("${KFSW_WORKSPACE_ROOT}/kfsw-services/src/golden/golden.c"
     PROPERTIES COMPILE_DEFINITIONS CONFIG_KFSW_GOLDEN=1)
 target_link_libraries(app PRIVATE kfsw::services MCUBOOT_BOOTUTIL)
-zephyr_link_libraries(-Wl,--wrap=flash_area_flatten)
+zephyr_link_libraries(-Wl,--wrap=flash_area_flatten -Wl,--wrap=nvs_write)

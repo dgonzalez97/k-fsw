@@ -104,6 +104,21 @@ bootloader has had the chance to revert an unconfirmed update. A run that
 stays healthy for `CONFIG_KFSW_BOOT_BUDGET_STABLE_S` refills the count, so
 only startups that never became stable add up.
 
+A durable installation guard prevents repeated attempts with a wrongly signed
+Golden. After admission checks and before the first secondary-slot erase, FWU
+persists pending. Each later install request returns `-EALREADY` before copying,
+cleanup erases, activation or a reboot request. A failed destructive attempt
+consumes eligibility. Only successful image confirmation by the running Golden
+clears it; application confirmation, refills, defaults and parameter snapshots
+do not. A failed acknowledgement is logged and leaves the guard unavailable.
+
+Read `boot_golden_blocked` in table 32: `0` means eligible, `1` means awaiting
+successful Golden confirmation, and `255` means unavailable. Damaged early-store
+mounts are refused without formatting; startup continues with automatic Golden
+recovery unavailable until authorized repair. Deploy an updated Golden with
+acknowledgement support before relying on rearming. Complete out-of-band erasure
+or arbitrary loss of all store metadata is outside this guard's guarantee.
+
 A refused Golden ends the chain. The install checks the recovery image's own
 SHA-256 before it erases the secondary slot, so a damaged one is refused with
 the slot untouched; `tests/unit/services_golden` covers that case as

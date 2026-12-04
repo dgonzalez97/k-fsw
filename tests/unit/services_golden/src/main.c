@@ -2,6 +2,9 @@
 #include <string.h>
 #include <bootutil/image.h>
 #include <kfsw/services/fwu.h>
+#include <kfsw/services/boot_budget.h>
+#include <kfsw/platform/boot_store.h>
+#include <zephyr/kvss/nvs.h>
 #include <kfsw/services/golden.h>
 #include <zephyr/drivers/flash/flash_simulator.h>
 #include <zephyr/storage/flash_map.h>
@@ -19,11 +22,25 @@ static int erase_error;
 static unsigned int fail_erase_at;
 static unsigned int erase_calls;
 static bool fail_write;
+static bool fail_claim;
+static bool watch_claim;
+
+ssize_t __real_nvs_write(struct nvs_fs *fs, uint16_t id, const void *data, size_t size);
+ssize_t __wrap_nvs_write(struct nvs_fs *fs, uint16_t id, const void *data, size_t size)
+{
+	return fail_claim && id == 2U ? -EIO : __real_nvs_write(fs, id, data, size);
+}
 
 int __real_flash_area_flatten(const struct flash_area *area, off_t offset, size_t size);
 int __wrap_flash_area_flatten(const struct flash_area *area, off_t offset, size_t size)
 {
 	if (area->fa_id == DT_FIXED_PARTITION_ID(TARGET)) {
+		if (watch_claim) {
+			bool pending = false;
+
+			zassert_ok(kfsw_boot_store_read_golden_pending(&pending));
+			zassert_true(pending, "claim must be durable before target erase");
+		}
 		erase_calls++;
 		if (erase_error != 0 || (fail_erase_at != 0U && erase_calls >= fail_erase_at)) {
 			return erase_error != 0 ? erase_error : -EIO;
@@ -96,6 +113,9 @@ static void before(void *fixture)
 	erase_error = 0;
 	fail_erase_at = erase_calls = 0U;
 	fail_write = false;
+	fail_claim = false;
+	watch_claim = false;
+	zassert_ok(kfsw_boot_budget_golden_acknowledge());
 	flash_simulator_set_callbacks(DEVICE_DT_GET(DT_MTD_FROM_FIXED_PARTITION(TARGET)),
 				      &callbacks);
 	zassert_ok(kfsw_fwu_get_status(&status));
@@ -108,38 +128,20 @@ static void before(void *fixture)
 	zassert_ok(flash_area_write(area, 0, image, sizeof(image)));
 	flash_area_close(area);
 	erase_calls = 0U;
+	watch_claim = true;
 }
 
-ZTEST(golden, test_failed_begin_cleanup_retried_on_next_install)
-{
-	struct kfsw_fwu_status first;
-	struct kfsw_fwu_status after;
-
-	erase_error = -EIO;
-	zassert_equal(kfsw_golden_install(), -EIO);
-	zassert_ok(kfsw_fwu_get_status(&first));
-	zassert_equal(first.state, KFSW_FWU_FAILED);
-	zassert_equal(kfsw_golden_install(), -EIO);
-	zassert_ok(kfsw_fwu_get_status(&after));
-	zassert_equal(after.handle.generation, first.handle.generation);
-	erase_error = 0;
-	zassert_ok(kfsw_golden_install());
-	zassert_ok(kfsw_fwu_get_status(&after));
-	zassert_equal(after.state, KFSW_FWU_READY);
-	zassert_true(after.handle.generation > first.handle.generation);
-}
-
-ZTEST(golden, test_failed_copy_cleanup_retried_on_next_install)
+ZTEST(golden, test_successful_copy_blocks_repeated_install)
 {
 	const struct flash_area *area;
 	uint8_t readback[64];
 
-	fail_write = true;
-	fail_erase_at = 2U;
-	zassert_equal(kfsw_golden_install(), -EIO);
-	fail_write = false;
-	fail_erase_at = 0U;
 	zassert_ok(kfsw_golden_install());
+	zassert_equal(kfsw_boot_budget_golden_blocked(), 1U);
+	unsigned int calls = erase_calls;
+
+	zassert_equal(kfsw_golden_install(), -EALREADY);
+	zassert_equal(erase_calls, calls);
 	zassert_ok(flash_area_open(DT_FIXED_PARTITION_ID(TARGET), &area));
 	for (size_t offset = 0; offset < sizeof(image); offset += sizeof(readback)) {
 		zassert_ok(flash_area_read(area, kfsw_fwu_slot_write_offset() + offset, readback,
@@ -149,8 +151,59 @@ ZTEST(golden, test_failed_copy_cleanup_retried_on_next_install)
 	flash_area_close(area);
 }
 
+ZTEST(golden, test_failed_begin_never_retries_cleanup)
+{
+	struct kfsw_fwu_status first;
+	struct kfsw_fwu_status after;
+
+	erase_error = -EIO;
+	zassert_equal(kfsw_golden_install(), -EIO);
+	zassert_ok(kfsw_fwu_get_status(&first));
+	zassert_equal(first.state, KFSW_FWU_FAILED);
+	unsigned int calls = erase_calls;
+
+	zassert_equal(kfsw_golden_install(), -EALREADY);
+	erase_error = 0;
+	zassert_equal(kfsw_golden_install(), -EALREADY);
+	zassert_equal(erase_calls, calls);
+	zassert_ok(kfsw_fwu_get_status(&after));
+	zassert_equal(after.handle.generation, first.handle.generation);
+	zassert_ok(kfsw_fwu_session_abort(&first.handle, &after));
+	zassert_equal(kfsw_boot_budget_golden_check(), -EALREADY);
+}
+
+ZTEST(golden, test_failed_copy_never_retries_cleanup)
+{
+	fail_write = true;
+	fail_erase_at = 2U;
+	zassert_equal(kfsw_golden_install(), -EIO);
+	unsigned int calls = erase_calls;
+
+	fail_write = false;
+	fail_erase_at = 0U;
+	zassert_equal(kfsw_golden_install(), -EALREADY);
+	zassert_equal(erase_calls, calls);
+}
+
+ZTEST(golden, test_failed_claim_assigns_no_session_and_erases_nothing)
+{
+	struct kfsw_fwu_status before_status;
+	struct kfsw_fwu_status after;
+
+	zassert_ok(kfsw_fwu_get_status(&before_status));
+	fail_claim = true;
+	zassert_equal(kfsw_golden_install(), -EIO);
+	zassert_equal(erase_calls, 0U);
+	zassert_equal(kfsw_boot_budget_golden_blocked(), UINT8_MAX);
+	zassert_ok(kfsw_fwu_get_status(&after));
+	zassert_equal(after.handle.generation, before_status.handle.generation);
+	fail_claim = false;
+	zassert_ok(kfsw_boot_budget_golden_check());
+}
+
 ZTEST(golden, test_cached_cleanup_cannot_adopt_successor)
 {
+	const struct kfsw_fwu_owner owner = {.kind = KFSW_FWU_OWNER_LOCAL, .peer = 0U};
 	const struct kfsw_fwu_image description = {.size = sizeof(image)};
 	struct kfsw_fwu_status status;
 	struct kfsw_fwu_handle next;
@@ -160,8 +213,11 @@ ZTEST(golden, test_cached_cleanup_cannot_adopt_successor)
 	zassert_ok(kfsw_fwu_get_status(&status));
 	erase_error = 0;
 	zassert_ok(kfsw_fwu_session_abort(&status.handle, &status));
-	zassert_ok(kfsw_fwu_session_begin(&status.handle.owner, &description, 0U, &next, &status));
-	zassert_equal(kfsw_golden_install(), -EBUSY);
+	zassert_ok(kfsw_fwu_session_begin(&owner, &description, 0U, &next, &status));
+	unsigned int calls = erase_calls;
+
+	zassert_equal(kfsw_golden_install(), -EALREADY);
+	zassert_equal(erase_calls, calls);
 	zassert_ok(kfsw_fwu_session_status(&next, &status));
 	zassert_equal(status.state, KFSW_FWU_RECEIVING);
 	zassert_false(status.aborted);
