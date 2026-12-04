@@ -420,7 +420,18 @@ ZTEST(app_param_tables, test_a_string_reports_its_capacity)
 	zassert_true(info.array_size <= KFSW_PARAM_STRING_MAX);
 }
 
-ZTEST(app_param_tables, test_the_route_table_starts_from_the_composed_one)
+static void set_routes(const char *text, int expected)
+{
+	struct kfsw_param_value value;
+
+	memset(&value, 0, sizeof(value));
+	value.type = KFSW_PARAM_STRING;
+	value.size = strlen(text) + 1U;
+	strcpy(value.text, text);
+	zassert_equal(kfsw_param_set("route_table", &value), expected, "%s", text);
+}
+
+ZTEST(app_param_tables, test_the_route_table_is_stored_for_the_next_boot)
 {
 	struct kfsw_param_info info;
 	struct kfsw_param_value value;
@@ -428,15 +439,40 @@ ZTEST(app_param_tables, test_the_route_table_starts_from_the_composed_one)
 	zassert_ok(kfsw_param_get_info("route_table", &info));
 	zassert_equal(info.table, KFSW_PARAM_TABLE_CSP);
 	zassert_equal(info.type, KFSW_PARAM_STRING);
-	zassert_true(info.read_only);
-	zassert_str_equal(kfsw_param_mode_name(info.flags), "r");
-	memset(&value, 0, sizeof(value));
-	value.type = KFSW_PARAM_STRING;
-	strcpy(value.text, "0/0 LOOP");
-	zassert_equal(kfsw_param_set("route_table", &value), -EACCES);
+	zassert_false(info.read_only);
+	zassert_str_equal(kfsw_param_mode_name(info.flags), "wpb");
 
 	zassert_ok(kfsw_param_get("route_table", &value));
 	zassert_str_equal(value.text, CONFIG_KFSW_CSP_ROUTE_TABLE);
+
+	/* Accepted text is stored; malformed text is refused and leaves it alone. */
+	set_routes("5 LOOP,0/0 LOOP", 0);
+	set_routes("0/-1 LOOP", -EINVAL);
+	set_routes("5 LOOP junk", -EINVAL);
+	zassert_ok(kfsw_param_get("route_table", &value));
+	zassert_str_equal(value.text, "5 LOOP,0/0 LOOP");
+
+	set_routes(CONFIG_KFSW_CSP_ROUTE_TABLE, 0);
+}
+
+ZTEST(app_param_tables, test_stored_routes_apply_at_boot_or_fall_back_to_compiled)
+{
+	struct kfsw_param_value value;
+	struct kfsw_csp_route_info route;
+
+	/* Valid stored routes take effect when applied before the router starts. */
+	set_routes("5 LOOP,0/0 LOOP", 0);
+	zassert_ok(kfsw_csp_parameters_apply_routes());
+	zassert_ok(kfsw_csp_route_lookup(5U, &route));
+	zassert_equal(route.prefix_length, KFSW_CSP_HOST_BITS);
+
+	/* Good syntax but an unknown interface: compiled routes and stored value back. */
+	set_routes("5 NOPE", 0);
+	zassert_ok(kfsw_csp_parameters_apply_routes());
+	zassert_ok(kfsw_param_get("route_table", &value));
+	zassert_str_equal(value.text, CONFIG_KFSW_CSP_ROUTE_TABLE);
+	zassert_ok(kfsw_csp_route_lookup(5U, &route));
+	zassert_equal(route.prefix_length, 0U, "only the compiled default route is left");
 }
 
 /* -------------------------------------------------------- service tables */

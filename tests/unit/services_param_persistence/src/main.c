@@ -15,6 +15,8 @@
 #include <kfsw/services/parameter.h>
 #include <kfsw/testing/parameter_definitions.h>
 
+#include "parameter_internal.h"
+
 #define STORAGE_PARTITION_NODE DT_CHOSEN(kfsw_storage_partition)
 #define STORAGE_PARTITION_ID DT_FIXED_PARTITION_ID(STORAGE_PARTITION_NODE)
 #define SNAPSHOT_DIRECTORY KFSW_STORAGE_MOUNT_POINT "/params"
@@ -612,3 +614,43 @@ ZTEST(param_persistence, test_one_value_does_not_decide_the_whole_snapshot)
 }
 
 ZTEST_SUITE(param_persistence, NULL, persistence_setup, persistence_before, NULL, NULL);
+
+static bool find_volatile_writable(const struct kfsw_param_info *info, void *context)
+{
+	uint16_t *id = context;
+
+	if (((info->flags & (KFSW_PARAM_FLAG_PERSISTENT | KFSW_PARAM_FLAG_READ_ONLY)) == 0U) &&
+	    (info->node == 0U)) {
+		*id = info->id;
+		return false;
+	}
+	return true;
+}
+
+/*
+ * A ground (remote) write is accepted inside the CSP server under the table
+ * lock and skipped the local setter's autosave, so a persistent value written
+ * from the ground was lost at the next reset. The server now takes this report
+ * after releasing the lock and saves like a local write.
+ */
+ZTEST(param_persistence, test_a_remote_persistent_write_is_reported_for_saving)
+{
+	struct kfsw_param_info info;
+	uint16_t volatile_id = 0U;
+
+	(void)kfsw_param_take_persistent_accepted();
+
+	zassert_ok(kfsw_param_get_info("log_level", &info));
+	zassert_true((info.flags & KFSW_PARAM_FLAG_PERSISTENT) != 0U);
+	kfsw_param_value_accepted(info.id);
+	zassert_true(kfsw_param_take_persistent_accepted(),
+		     "a remote write of a persistent value was not reported for saving");
+	zassert_false(kfsw_param_take_persistent_accepted(), "the report was not cleared");
+
+	(void)kfsw_param_visit(find_volatile_writable, &volatile_id);
+	if (volatile_id != 0U) {
+		kfsw_param_value_accepted(volatile_id);
+		zassert_false(kfsw_param_take_persistent_accepted(),
+			      "a value that is not persistent was reported for saving");
+	}
+}

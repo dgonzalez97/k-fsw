@@ -55,6 +55,29 @@ ZTEST(comms_routing, test_native_table_check_rejects_bad_input_without_mutation)
 	zassert_equal(after, before);
 }
 
+ZTEST(comms_routing, test_strict_syntax_rejects_what_libcsp_would_let_through)
+{
+	size_t entries = 0U;
+
+	/* libcsp's sscanf parser accepts each of these. */
+	zassert_equal(kfsw_csp_route_table_check("0/-1 KISS_1", NULL), CSP_ERR_INVAL);
+	zassert_equal(kfsw_csp_route_table_check("11 KISS_2 99999", NULL), CSP_ERR_INVAL);
+	zassert_equal(kfsw_csp_route_table_check("10 KISS_1 junk", NULL), CSP_ERR_INVAL);
+	zassert_equal(kfsw_csp_route_table_check("10 KISS_1 11 12", NULL), CSP_ERR_INVAL);
+	zassert_equal(kfsw_csp_route_table_check("+10 KISS_1", NULL), CSP_ERR_INVAL);
+	zassert_equal(kfsw_csp_route_table_check("10/99 KISS_1", NULL), CSP_ERR_INVAL);
+	zassert_equal(kfsw_csp_route_table_check("10  KISS_1", NULL), CSP_ERR_INVAL);
+	zassert_equal(kfsw_csp_route_table_check("10 KISS_1,", NULL), CSP_ERR_INVAL);
+	zassert_equal(kfsw_csp_route_table_check("4294967306 KISS_1", NULL), CSP_ERR_INVAL);
+	zassert_equal(kfsw_csp_route_table_check("", NULL), CSP_ERR_INVAL);
+
+	/* Every form the configs use is still accepted. */
+	zassert_equal(kfsw_csp_route_table_syntax_check("0/0 KISS_1", &entries), CSP_ERR_NONE);
+	zassert_equal(entries, 1U);
+	zassert_equal(kfsw_csp_route_table_check("10 KISS_1,11 KISS_2 11", &entries), CSP_ERR_NONE);
+	zassert_equal(entries, 2U);
+}
+
 ZTEST(comms_routing, test_longest_prefix_and_via_follow_pinned_libcsp_semantics)
 {
 	csp_route_t *route;

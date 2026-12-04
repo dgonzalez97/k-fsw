@@ -550,8 +550,10 @@ static int cmd_param_set(const struct shell *sh, size_t argc, char **argv)
 	if (node == THIS_NODE) {
 		struct kfsw_param_info info;
 
+		/* Writable and not live: "wb" and "wpb" both apply at the next boot. */
 		if ((kfsw_param_get_info(name, &info) == 0) &&
-		    (strcmp(kfsw_param_mode_name(info.flags), "b") == 0)) {
+		    ((info.flags & KFSW_PARAM_FLAG_READ_ONLY) == 0U) &&
+		    ((info.flags & KFSW_PARAM_FLAG_LIVE) == 0U)) {
 			shell_print(sh, "stored; takes effect after reboot");
 		}
 	}

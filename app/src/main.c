@@ -382,6 +382,14 @@ int main(void)
 	} else {
 		kfsw_log_info("CSP initialized as node %d", CONFIG_KFSW_CSP_ADDRESS);
 
+#if CONFIG_KFSW_PARAM
+		/* Stored routes take effect here, before the router starts. */
+		result = kfsw_csp_parameters_apply_routes();
+		if (result != 0) {
+			startup_failures++;
+		}
+#endif
+
 #if CONFIG_KFSW_CSP_KISS_UART
 		struct kfsw_uart_info uart_info;
 

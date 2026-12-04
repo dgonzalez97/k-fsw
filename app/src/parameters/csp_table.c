@@ -1,6 +1,8 @@
 #include <errno.h>
 #include <stdint.h>
+#include <string.h>
 
+#include <csp/csp_error.h>
 #include <zephyr/sys/util.h>
 
 #include <kfsw/comms/csp.h>
@@ -28,8 +30,60 @@ static uint32_t csp_dropped;
 static uint8_t csp_interfaces;
 static uint8_t csp_router_running;
 
-/* Read-only: libcsp's active CIDR table cannot be replaced while routing. */
+/*
+ * Routes. libcsp's active CIDR table cannot be replaced while routing, so a write
+ * is stored and takes effect at the next boot (kfsw_csp_parameters_apply_routes()).
+ * Golden keeps the compiled routes only: the value is read-only there.
+ */
 static char csp_route_table[KFSW_CSP_ROUTE_TABLE_MAX_LENGTH + 1U] = CONFIG_KFSW_CSP_ROUTE_TABLE;
+
+#if !CONFIG_KFSW_GOLDEN_IMAGE
+static const char *compiled_routes(void)
+{
+	return (CONFIG_KFSW_CSP_ROUTE_TABLE[0] == '\0') ? "0/0 LOOP" : CONFIG_KFSW_CSP_ROUTE_TABLE;
+}
+
+/* Syntax only: interfaces are resolved when the routes are applied at boot. */
+static int validate_route_table(const char *text)
+{
+	if (text[0] == '\0') {
+		return 0; /* empty selects the compiled routes */
+	}
+	return kfsw_csp_route_table_syntax_check(text, NULL) == CSP_ERR_NONE ? 0 : -EINVAL;
+}
+#endif
+
+int kfsw_csp_parameters_apply_routes(void)
+{
+#if CONFIG_KFSW_GOLDEN_IMAGE
+	return 0; /* kfsw_csp_init() already loaded the compiled routes */
+#else
+	struct kfsw_param_value value = {.type = KFSW_PARAM_STRING};
+	int result;
+
+	if (csp_route_table[0] == '\0' || strcmp(csp_route_table, compiled_routes()) == 0) {
+		return 0;
+	}
+	result = kfsw_csp_route_table_apply(csp_route_table);
+	if (result == CSP_ERR_NONE) {
+		kfsw_log_info("Stored routes applied: %s", csp_route_table);
+		return 0;
+	}
+	kfsw_log_error("Stored routes rejected (%d); using compiled routes %s", result,
+		       compiled_routes());
+	result = kfsw_csp_route_table_apply(compiled_routes());
+	if (result != CSP_ERR_NONE) {
+		kfsw_log_error("Compiled routes could not be applied: %d", result);
+		return -EIO;
+	}
+	/* Put the stored value back to the compiled one, so the pending value says
+	   what is in effect; a persistent write is saved by the usual autosave. */
+	value.size = strlen(CONFIG_KFSW_CSP_ROUTE_TABLE) + 1U;
+	memcpy(value.text, CONFIG_KFSW_CSP_ROUTE_TABLE, value.size);
+	(void)kfsw_param_set("route_table", &value);
+	return 0;
+#endif
+}
 
 static bool accumulate_interface(const struct kfsw_csp_interface_info *info, void *context)
 {
@@ -365,9 +419,16 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x20U,
 		.type = KFSW_PARAM_STRING,
 		.capacity = KFSW_CSP_ROUTE_TABLE_MAX_LENGTH + 1U,
+#if !CONFIG_KFSW_GOLDEN_IMAGE
+		.flags = KFSW_PARAM_FLAG_CONFIGURATION | KFSW_PARAM_FLAG_PERSISTENT,
+		.description = "Routes in libcsp CIDR syntax; stored, applied at the next boot "
+			       "(read-only in Golden)",
+		.validate_text = validate_route_table,
+#else
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "route_table",
 		.description = "Compiled routes in libcsp CIDR syntax",
+#endif
+		.name = "route_table",
 		.value = csp_route_table,
 		.default_text = CONFIG_KFSW_CSP_ROUTE_TABLE,
 	},

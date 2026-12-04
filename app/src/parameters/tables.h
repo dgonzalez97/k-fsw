@@ -23,6 +23,14 @@
 #define KFSW_PARAM_TABLE_TELEMETRY 3U
 #define KFSW_PARAM_TABLE_TELEMETRY_NAME "telemetry"
 
+/**
+ * Apply the stored route_table after kfsw_csp_init() and before the router starts.
+ * Rejected routes leave the compiled ones in effect, are reported, and the stored
+ * value is reset to the compiled one. Golden keeps its compiled routes. Returns 0
+ * when usable routes are in effect.
+ */
+int kfsw_csp_parameters_apply_routes(void);
+
 /** Table 4: CSP router and interface totals. */
 #define KFSW_PARAM_TABLE_CSP 4U
 #define KFSW_PARAM_TABLE_CSP_NAME "csp"

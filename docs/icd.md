@@ -258,7 +258,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `csp` | 0x1c | `last_can_error` | u8 | r | - | Code of the last CAN framing error |
 | `csp` | 0x1d | `rdp_trace` | u8 | wcl | - | RDP detail: 0 off, 1 errors, 2 with the protocol |
 | `csp` | 0x1e | `packet_trace` | u8 | wcl | - | Packet dump: 0 off, 1 on |
-| `csp` | 0x20 | `route_table` | str | r | - | Compiled routes in libcsp CIDR syntax |
+| `csp` | 0x20 | `route_table` | str | wpbc | - | Routes in libcsp CIDR syntax; stored, applied at the next boot (read-only in Golden) |
 | `csp` | 0x15 | `router_running` | u8 | r | - | Whether the CSP router thread is running |
 | `storage` | 0x00 | `total_kb` | u32 | r | kB | Filesystem capacity, or zero while unmounted |
 | `storage` | 0x04 | `free_kb` | u32 | r | kB | Filesystem space available, or zero while unmounted |
