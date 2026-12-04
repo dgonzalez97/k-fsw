@@ -103,6 +103,10 @@ static int print_ftp_error(const struct shell *sh, const char *operation, uint16
 		shell_error(sh, "FTP %s %u %s: not enough free space", operation, node, path);
 	} else if (result == -EBUSY) {
 		shell_error(sh, "FTP %s %u %s: server busy", operation, node, path);
+	} else if ((result == -ENOTSUP) && (node == CONFIG_KFSW_CSP_ADDRESS)) {
+		/* A transfer to this node itself, not a capability gap. */
+		shell_error(sh, "FTP %s %u: transfers need two nodes; use a remote node", operation,
+			    node);
 	} else if (result == -ENOTSUP) {
 		shell_error(sh, "FTP %s %u: operation unsupported by this node or peer", operation,
 			    node);
@@ -335,12 +339,14 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD_ARG(generate, NULL,
 		      "Create deterministic local data: generate <path> <bytes 0..32768>",
 		      cmd_ftp_generate, 3, 0),
-	SHELL_CMD_ARG(get, NULL, "get <node> <remote> <local> [gap_ms [offset length]]",
+	SHELL_CMD_ARG(get, NULL,
+		      "Download from a remote node: get <node> <remote> <local> "
+		      "[gap_ms [offset length]]",
 		      cmd_ftp_get, 4, 3),
 	SHELL_CMD_ARG(ls, NULL, "List a directory: ls [node] [path]", cmd_ftp_ls, 1, 2),
 	SHELL_CMD_ARG(mkdir, NULL, "Create a directory: mkdir [node] <path>", cmd_ftp_mkdir, 2,
 		      1),
-	SHELL_CMD_ARG(put, NULL, "put <node> <local> <remote> [gap_ms]",
+	SHELL_CMD_ARG(put, NULL, "Upload to a remote node: put <node> <local> <remote> [gap_ms]",
 		      cmd_ftp_put, 4, 1),
 	SHELL_CMD_ARG(rm, NULL, "Remove a file or empty directory: rm [node] <path>", cmd_ftp_rm,
 		      2, 1),
