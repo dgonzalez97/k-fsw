@@ -29,6 +29,14 @@ static bool print_uart_info(const struct kfsw_uart_info *info, void *context)
 		    info->rx_packets, info->tx_errors, info->rx_errors, info->dropped_packets,
 		    info->frame_errors);
 
+#if CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT
+	shell_print(sh, "UART TX admitted=%u completed=%u rejected=%u failed=%u last_error=%d",
+		    info->tx_admitted, info->tx_completed, info->tx_rejected, info->tx_failed,
+		    info->tx_last_error);
+	shell_print(sh, "UART RX last_error=%d irq_max_us=%u irq_over_budget=%u",
+		    info->rx_last_error, info->rx_irq_max_us, info->rx_irq_over_budget);
+#endif
+
 	return true;
 }
 

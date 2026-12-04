@@ -1,0 +1,16 @@
+common:
+  tags: [unit, comms, csp, uart]
+  platform_allow: [native_sim/native/64]
+  integration_platforms: [native_sim/native/64]
+tests:
+  kfsw.comms.uart_irq: {}
+  kfsw.comms.uart_irq.csp1:
+    extra_configs:
+      - CONFIG_KFSW_CSP_VERSION_1=y
+  kfsw.comms.uart_irq.single:
+    extra_configs:
+      - CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH=1
+      - CONFIG_KFSW_CSP_UART_TX_CALLER_WAIT_MS=2
+  kfsw.comms.uart_irq.codec:
+    extra_configs:
+      - CONFIG_KFSW_CSP_UART_CODEC=y

@@ -1,0 +1,643 @@
+#include <errno.h>
+#include <string.h>
+#include <zephyr/drivers/uart.h>
+#include <zephyr/irq_offload.h>
+#include <zephyr/ztest.h>
+#include <csp/csp.h>
+#include <csp/csp_buffer.h>
+#include <csp/csp_id.h>
+#include "uart_irq.h"
+
+struct fake_uart {
+	uart_irq_callback_user_data_t callback;
+	void *callback_data;
+	bool tx_enabled;
+	bool synchronous_tx;
+	bool fifo_full;
+	unsigned int enable_callbacks;
+	bool rx_enabled;
+	bool wire_idle;
+	int fill_limit;
+	int complete_error;
+	int poll_error;
+	int rx_error;
+	unsigned int poll_out_calls;
+	unsigned int fifo_read_calls;
+	unsigned int rx_ready_calls;
+	unsigned int poll_in_calls;
+	unsigned int fifo_fill_calls;
+	uint8_t wire[8192];
+	size_t wire_length;
+	uint8_t input[2048];
+	size_t input_length;
+	size_t input_offset;
+};
+
+static struct fake_uart hardware[2];
+static struct kfsw_uart_irq transports[2];
+static csp_iface_t interfaces[2];
+static csp_kiss_interface_data_t kiss[2];
+static uint8_t reference[8192];
+static size_t reference_length;
+static uint8_t received[4096];
+static size_t received_length;
+static size_t largest_rx_batch;
+static struct k_work_sync work_sync;
+static bool parse_received;
+static size_t decoded_packets;
+static size_t decoded_length;
+static K_SEM_DEFINE(encoder_held, 0, 1);
+static K_SEM_DEFINE(encoder_release, 0, 1);
+static K_THREAD_STACK_DEFINE(locker_stack, 1024);
+static struct k_thread locker_thread;
+static int interrupt_send_result;
+
+static struct fake_uart *fake(const struct device *device)
+{
+	return device->data;
+}
+
+static int poll_in(const struct device *device, uint8_t *byte)
+{
+	struct fake_uart *state = fake(device);
+
+	zassert_false(k_is_in_isr());
+	state->poll_in_calls++;
+	if (state->poll_error != 0) {
+		return state->poll_error;
+	}
+	if (state->input_offset == state->input_length) {
+		return -1;
+	}
+	*byte = state->input[state->input_offset++];
+	return 0;
+}
+
+static void poll_out(const struct device *device, uint8_t byte)
+{
+	ARG_UNUSED(byte);
+	fake(device)->poll_out_calls++;
+}
+
+static int fifo_read(const struct device *device, uint8_t *bytes, int size)
+{
+	ARG_UNUSED(bytes);
+	ARG_UNUSED(size);
+	fake(device)->fifo_read_calls++;
+	return 0;
+}
+
+static int fifo_fill(const struct device *device, const uint8_t *bytes, int size)
+{
+	struct fake_uart *state = fake(device);
+	int count = MIN(size, state->fill_limit);
+
+	zassert_true(k_is_in_isr() || state->synchronous_tx);
+	state->fifo_fill_calls++;
+	if (count > 0) {
+		zassert_true(state->wire_length + count <= sizeof(state->wire));
+		memcpy(&state->wire[state->wire_length], bytes, (size_t)count);
+		state->wire_length += (size_t)count;
+	}
+	return count;
+}
+
+static void tx_enable(const struct device *device)
+{
+	struct fake_uart *state = fake(device);
+
+	state->tx_enabled = true;
+	if (state->synchronous_tx) {
+		unsigned int key = irq_lock();
+		unsigned int calls = 0U;
+
+		/* PL011 holds its callback spinlock for each synchronous invocation. */
+		while (state->tx_enabled) {
+			zassert_true(++calls <= 1024U, "TX enable never disabled TX");
+			state->enable_callbacks++;
+			state->callback(device, state->callback_data);
+		}
+		irq_unlock(key);
+	}
+}
+static void tx_disable(const struct device *device)
+{
+	fake(device)->tx_enabled = false;
+}
+static void rx_enable(const struct device *device)
+{
+	fake(device)->rx_enabled = true;
+}
+static void rx_disable(const struct device *device)
+{
+	fake(device)->rx_enabled = false;
+}
+static int irq_update(const struct device *device)
+{
+	ARG_UNUSED(device);
+	return 1;
+}
+static int tx_ready(const struct device *device)
+{
+	return fake(device)->tx_enabled && !fake(device)->fifo_full;
+}
+static int rx_ready(const struct device *device)
+{
+	fake(device)->rx_ready_calls++;
+	return 1;
+}
+static int tx_complete(const struct device *device)
+{
+	return fake(device)->complete_error ?: fake(device)->wire_idle;
+}
+static int error_check(const struct device *device)
+{
+	int error = fake(device)->rx_error;
+	fake(device)->rx_error = 0;
+	return error;
+}
+static void set_callback(const struct device *device, uart_irq_callback_user_data_t callback,
+			 void *data)
+{
+	fake(device)->callback = callback;
+	fake(device)->callback_data = data;
+}
+
+static DEVICE_API(uart, fake_api) = {
+	.poll_in = poll_in,
+	.poll_out = poll_out,
+	.err_check = error_check,
+	.fifo_fill = fifo_fill,
+	.fifo_read = fifo_read,
+	.irq_tx_enable = tx_enable,
+	.irq_tx_disable = tx_disable,
+	.irq_tx_ready = tx_ready,
+	.irq_tx_complete = tx_complete,
+	.irq_rx_enable = rx_enable,
+	.irq_rx_disable = rx_disable,
+	.irq_rx_ready = rx_ready,
+	.irq_update = irq_update,
+	.irq_callback_set = set_callback,
+};
+static const struct device devices[2] = {
+	{.name = "fake-a", .api = &fake_api, .data = &hardware[0]},
+	{.name = "fake-b", .api = &fake_api, .data = &hardware[1]},
+};
+
+extern void __real_csp_kiss_rx(csp_iface_t *iface, const uint8_t *data, size_t length, void *woken);
+
+void __wrap_csp_qfifo_write(csp_packet_t *out, csp_iface_t *iface, void *woken)
+{
+	ARG_UNUSED(iface);
+	zassert_false(k_is_in_isr());
+	zassert_is_null(woken);
+	zassert_equal(out->id.dst, 8);
+	decoded_packets++;
+	decoded_length = out->length;
+	for (size_t i = 0; i < out->length; i++) {
+		zassert_equal(out->data[i], i % 2U == 0U ? 0xc0U : 0xdbU);
+	}
+	csp_buffer_free(out);
+}
+
+void __wrap_csp_kiss_rx(csp_iface_t *iface, const uint8_t *data, size_t length, void *woken)
+{
+	ARG_UNUSED(iface);
+	zassert_false(k_is_in_isr());
+	zassert_is_null(woken);
+	zassert_true(length <= CONFIG_KFSW_CSP_UART_RX_BATCH_SIZE);
+	zassert_true(received_length + length <= sizeof(received));
+	memcpy(&received[received_length], data, length);
+	received_length += length;
+	largest_rx_batch = MAX(largest_rx_batch, length);
+	if (parse_received) {
+		__real_csp_kiss_rx(iface, data, length, woken);
+	}
+}
+
+static void invoke_irq(const void *argument)
+{
+	const struct device *device = argument;
+	fake(device)->callback(device, fake(device)->callback_data);
+}
+
+static void interrupt(size_t link)
+{
+	irq_offload(invoke_irq, &devices[link]);
+}
+
+static void flush_rx(size_t link)
+{
+	k_work_flush(&transports[link].rx_work, &work_sync);
+}
+
+static csp_packet_t *packet(size_t length)
+{
+	csp_packet_t *result = csp_buffer_get(0);
+
+	zassert_not_null(result);
+	result->id = (csp_id_t){.src = 7, .dst = 8, .dport = 1, .sport = 2};
+	result->length = (uint16_t)length;
+	for (size_t i = 0; i < length; i++) {
+		result->data[i] = i % 2U == 0U ? 0xc0U : 0xdbU;
+	}
+	return result;
+}
+
+static int send(size_t link, size_t length)
+{
+	csp_packet_t *out = packet(length);
+	int result = interfaces[link].nexthop(&interfaces[link], 8, out, 1);
+
+	if (result != CSP_ERR_NONE) {
+		csp_buffer_free(out);
+	}
+	return result;
+}
+
+static int reference_tx(void *driver, const uint8_t *data, size_t length)
+{
+	ARG_UNUSED(driver);
+	zassert_true(reference_length + length <= sizeof(reference));
+	memcpy(&reference[reference_length], data, length);
+	reference_length += length;
+	return CSP_ERR_NONE;
+}
+
+static void drain(size_t link)
+{
+	hardware[link].wire_idle = true;
+	for (size_t i = 0; i < 8192 && hardware[link].tx_enabled; i++) {
+		interrupt(link);
+	}
+	zassert_false(hardware[link].tx_enabled);
+	flush_rx(link);
+}
+
+ZTEST(comms_uart_irq, test_whole_frame_matches_libcsp_and_completes_only_at_idle)
+{
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+	int free_before = csp_buffer_remaining();
+	const size_t length = CSP_BUFFER_SIZE - 4U;
+
+	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(length), 1));
+	zassert_ok(send(0, length));
+	zassert_equal(csp_buffer_remaining(), free_before);
+	zassert_equal(hardware[0].wire_length, 0U);
+	zassert_equal(atomic_get(&transports[0].admitted), 1);
+	while (hardware[0].wire_length < reference_length) {
+		interrupt(0);
+	}
+	interrupt(0);
+	zassert_equal(atomic_get(&transports[0].completed), 0);
+	zassert_false(transports[0].retry_tx);
+	zassert_true(hardware[0].tx_enabled);
+	zassert_mem_equal(hardware[0].wire, reference, reference_length);
+	hardware[0].wire_idle = true;
+	interrupt(0);
+	zassert_equal(atomic_get(&transports[0].completed), 1);
+	zassert_false(hardware[0].tx_enabled);
+	zassert_equal(hardware[0].poll_out_calls, 0);
+}
+
+ZTEST(comms_uart_irq, test_pl011_busy_beyond_rx_fifo_time_allows_rx_and_completion)
+{
+	struct fake_uart *state = &hardware[0];
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+
+	state->synchronous_tx = true;
+	state->fill_limit = 32;
+	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(CSP_BUFFER_SIZE - 4U), 1));
+	zassert_ok(send(0, CSP_BUFFER_SIZE - 4U));
+	zassert_equal(state->enable_callbacks, 1U);
+	zassert_false(state->tx_enabled);
+	zassert_equal(state->wire_length, 32U);
+	state->fifo_full = true;
+	/* A 32-byte RX FIFO fills in 2.8 ms at 115200 baud, 8N1. */
+	for (size_t i = 0; i < 10U; i++) {
+		state->input[state->input_length++] = (uint8_t)i;
+		interrupt(0);
+		k_sleep(K_MSEC(1));
+		flush_rx(0);
+		zassert_equal(received_length, i + 1U);
+		zassert_true(state->rx_enabled);
+	}
+	zassert_equal(atomic_get(&transports[0].completed), 0);
+	zassert_equal(atomic_get(&transports[0].failed), 0);
+	state->fifo_full = false;
+	for (int i = 0; i < 40 && state->wire_length < reference_length; i++) {
+		k_sleep(K_MSEC(1));
+	}
+	zassert_equal(state->wire_length, reference_length);
+	zassert_mem_equal(state->wire, reference, reference_length);
+	k_sleep(K_MSEC(10));
+	zassert_equal(atomic_get(&transports[0].completed), 0);
+	state->wire_idle = true;
+	k_sleep(K_MSEC(5));
+	zassert_equal(atomic_get(&transports[0].completed), 1);
+	zassert_false(state->tx_enabled);
+}
+
+ZTEST(comms_uart_irq, test_pl011_rx_interrupts_do_not_postpone_tx_retries)
+{
+	hardware[0].synchronous_tx = true;
+	hardware[0].fill_limit = 32;
+	hardware[0].wire_idle = true;
+	zassert_ok(send(0, CSP_BUFFER_SIZE - 4U));
+	for (int i = 0; i < 500 && atomic_get(&transports[0].completed) == 0; i++) {
+		interrupt(0);
+		k_sleep(K_USEC(100));
+	}
+	zassert_equal(atomic_get(&transports[0].completed), 1);
+	zassert_equal(atomic_get(&transports[0].failed), 0);
+}
+
+ZTEST(comms_uart_irq, test_pl011_stuck_busy_deadline_still_runs)
+{
+	hardware[0].synchronous_tx = true;
+	hardware[0].fill_limit = 32;
+	for (size_t i = 0; i < CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH; i++) {
+		zassert_ok(send(0, 8));
+	}
+	k_sleep(K_MSEC(CONFIG_KFSW_CSP_UART_TX_DEADLINE_MS + 10));
+	zassert_equal(atomic_get(&transports[0].failed), CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH);
+	zassert_equal(atomic_get(&transports[0].last_error), -ETIMEDOUT);
+	zassert_false(hardware[0].tx_enabled);
+	unsigned int calls = hardware[0].enable_callbacks;
+
+	k_sleep(K_MSEC(5));
+	zassert_equal(hardware[0].enable_callbacks, calls);
+	zassert_equal(send(0, 8), CSP_ERR_TX);
+}
+
+ZTEST(comms_uart_irq, test_full_queue_refuses_whole_frame_and_preserves_ownership)
+{
+	int free_before = csp_buffer_remaining();
+	int64_t start;
+
+	for (size_t i = 0; i < CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH; i++) {
+		zassert_ok(send(0, 8));
+	}
+	start = k_uptime_get();
+	zassert_equal(send(0, 8), CSP_ERR_TX);
+	zassert_true(k_uptime_get() - start < 20);
+	zassert_equal(atomic_get(&transports[0].rejected), 1);
+	zassert_equal(hardware[0].wire_length, 0U);
+	zassert_equal(csp_buffer_remaining(), free_before);
+	drain(0);
+	zassert_equal(atomic_get(&transports[0].completed), CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH);
+}
+
+ZTEST(comms_uart_irq, test_invalid_size_is_rejected)
+{
+	csp_packet_t *out = packet(0);
+
+	out->length = CSP_BUFFER_SIZE + 1U;
+	zassert_equal(kfsw_uart_irq_send(&interfaces[0], 8, out, 1), CSP_ERR_INVAL);
+	csp_buffer_free(out);
+	zassert_equal(atomic_get(&transports[0].rejected), 1);
+	zassert_equal(hardware[0].wire_length, 0U);
+}
+
+static void hold_encoder(void *unused1, void *unused2, void *unused3)
+{
+	ARG_UNUSED(unused1);
+	ARG_UNUSED(unused2);
+	ARG_UNUSED(unused3);
+	zassert_ok(k_mutex_lock(&transports[0].encoder_lock, K_FOREVER));
+	k_sem_give(&encoder_held);
+	zassert_ok(k_sem_take(&encoder_release, K_SECONDS(1)));
+	k_mutex_unlock(&transports[0].encoder_lock);
+}
+
+ZTEST(comms_uart_irq, test_encoder_contention_has_a_bounded_wait_and_other_link_progresses)
+{
+	k_thread_create(&locker_thread, locker_stack, K_THREAD_STACK_SIZEOF(locker_stack),
+			hold_encoder, NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
+	zassert_ok(k_sem_take(&encoder_held, K_SECONDS(1)));
+	int64_t start = k_uptime_get();
+	int result = send(0, 8);
+	int64_t elapsed = k_uptime_get() - start;
+
+	k_sem_give(&encoder_release);
+	zassert_ok(k_thread_join(&locker_thread, K_SECONDS(1)));
+	zassert_equal(result, CSP_ERR_TX);
+	zassert_true(elapsed <=
+		     k_ticks_to_ms_ceil64(
+			     k_ms_to_ticks_ceil32(CONFIG_KFSW_CSP_UART_TX_CALLER_WAIT_MS) + 1U));
+	zassert_equal(atomic_get(&transports[0].rejected), 1);
+	zassert_ok(send(1, 8));
+	drain(1);
+	zassert_equal(atomic_get(&transports[1].completed), 1);
+}
+
+static void send_from_interrupt(const void *argument)
+{
+	interrupt_send_result = kfsw_uart_irq_send(&interfaces[0], 8, (csp_packet_t *)argument, 1);
+}
+
+ZTEST(comms_uart_irq, test_interrupt_caller_is_rejected_without_consuming_packet)
+{
+	int free_before = csp_buffer_remaining();
+	csp_packet_t *out = packet(8);
+
+	irq_offload(send_from_interrupt, out);
+	zassert_equal(interrupt_send_result, CSP_ERR_TX);
+	zassert_equal(csp_buffer_remaining(), free_before - 1);
+	csp_buffer_free(out);
+	zassert_equal(atomic_get(&transports[0].rejected), 1);
+	zassert_false(hardware[0].tx_enabled);
+}
+
+ZTEST(comms_uart_irq, test_queued_frames_keep_fifo_order)
+{
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+
+	for (size_t i = 0; i < CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH; i++) {
+		zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(i + 1U), 1));
+		zassert_ok(send(0, i + 1U));
+	}
+	drain(0);
+	zassert_equal(hardware[0].wire_length, reference_length);
+	zassert_mem_equal(hardware[0].wire, reference, reference_length);
+	zassert_equal(atomic_get(&transports[0].completed), CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH);
+}
+
+ZTEST(comms_uart_irq, test_zero_fifo_progress_is_a_counted_error)
+{
+	zassert_ok(send(0, 8));
+	hardware[0].fill_limit = 0;
+	interrupt(0);
+	zassert_equal(atomic_get(&transports[0].failed), 1);
+	zassert_equal(atomic_get(&transports[0].last_error), -EIO);
+	zassert_false(hardware[0].tx_enabled);
+}
+
+ZTEST(comms_uart_irq, test_deadline_fails_queue_and_late_irq_cannot_restart_tx)
+{
+	for (size_t i = 0; i < CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH; i++) {
+		zassert_ok(send(0, 8));
+	}
+	interrupt(0);
+	zassert_equal(atomic_get(&transports[0].completed), 0);
+	k_sleep(K_MSEC(CONFIG_KFSW_CSP_UART_TX_DEADLINE_MS + 10));
+	zassert_equal(atomic_get(&transports[0].failed), CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH);
+	zassert_equal(atomic_get(&transports[0].last_error), -ETIMEDOUT);
+	zassert_false(hardware[0].tx_enabled);
+	hardware[0].wire_idle = true;
+	interrupt(0);
+	zassert_equal(atomic_get(&transports[0].completed), 0);
+	zassert_equal(send(0, 8), CSP_ERR_TX);
+	zassert_equal(atomic_get(&transports[0].rejected), 1);
+	zassert_ok(send(1, 8));
+	drain(1);
+	zassert_equal(atomic_get(&transports[1].completed), 1);
+}
+
+ZTEST(comms_uart_irq, test_fifo_error_fails_all_queued_frames)
+{
+	for (size_t i = 0; i < CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH; i++) {
+		zassert_ok(send(0, 8));
+	}
+	hardware[0].fill_limit = -EIO;
+	interrupt(0);
+	zassert_equal(atomic_get(&transports[0].failed), CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH);
+	zassert_equal(atomic_get(&transports[0].last_error), -EIO);
+	zassert_false(hardware[0].tx_enabled);
+	zassert_equal(send(0, 8), CSP_ERR_TX);
+}
+
+ZTEST(comms_uart_irq, test_missing_completion_api_is_reported)
+{
+	zassert_ok(send(0, 1));
+	hardware[0].fill_limit = sizeof(hardware[0].wire);
+	interrupt(0);
+	hardware[0].complete_error = -ENOSYS;
+	interrupt(0);
+	zassert_equal(atomic_get(&transports[0].failed), 1);
+	zassert_equal(atomic_get(&transports[0].last_error), -ENOSYS);
+}
+
+ZTEST(comms_uart_irq, test_rx_masks_interrupts_and_drains_in_bounded_worker_batches)
+{
+	struct fake_uart *state = &hardware[0];
+
+	state->input_length = 3U * CONFIG_KFSW_CSP_UART_RX_BATCH_SIZE + 7U;
+	for (size_t i = 0; i < state->input_length; i++) {
+		state->input[i] = (uint8_t)i;
+	}
+	state->rx_error = UART_ERROR_OVERRUN;
+	interrupt(0);
+	for (int i = 0; i < 20 && received_length < state->input_length; i++) {
+		k_sleep(K_MSEC(1));
+	}
+	flush_rx(0);
+	zassert_equal(received_length, state->input_length);
+	zassert_mem_equal(received, state->input, received_length);
+	zassert_equal(largest_rx_batch, CONFIG_KFSW_CSP_UART_RX_BATCH_SIZE);
+	zassert_true(state->rx_enabled);
+	zassert_equal(atomic_get(&transports[0].rx_errors), 1);
+	zassert_equal(state->fifo_read_calls, 0);
+	zassert_equal(state->rx_ready_calls, 0);
+}
+
+ZTEST(comms_uart_irq, test_deferred_parser_decodes_maximum_frame_across_worker_batches)
+{
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+	int free_before = csp_buffer_remaining();
+
+	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(CSP_BUFFER_SIZE - 4U), 1));
+	memcpy(hardware[0].input, reference, reference_length);
+	hardware[0].input_length = reference_length;
+	parse_received = true;
+	interrupt(0);
+	for (int i = 0; i < 50 && decoded_packets == 0U; i++) {
+		k_sleep(K_MSEC(1));
+	}
+	flush_rx(0);
+	zassert_equal(decoded_packets, 1);
+	zassert_equal(decoded_length, CSP_BUFFER_SIZE - 4U);
+	zassert_equal(csp_buffer_remaining(), free_before);
+	zassert_equal(interfaces[0].frame, 0);
+}
+
+ZTEST(comms_uart_irq, test_deferred_parser_rejects_a_frame_beyond_packet_capacity)
+{
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+
+	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(CSP_BUFFER_SIZE - 4U), 1));
+	memcpy(hardware[0].input, reference, reference_length - 1U);
+	hardware[0].input[reference_length - 1U] = 0x55U;
+	hardware[0].input[reference_length] = 0xc0U;
+	hardware[0].input_length = reference_length + 1U;
+	parse_received = true;
+	interrupt(0);
+	for (int i = 0; i < 50 && received_length < hardware[0].input_length; i++) {
+		k_sleep(K_MSEC(1));
+	}
+	flush_rx(0);
+	zassert_equal(received_length, hardware[0].input_length);
+	zassert_equal(decoded_packets, 0);
+	zassert_equal(interfaces[0].rx_error, 1);
+}
+
+ZTEST(comms_uart_irq, test_polling_error_keeps_rx_masked_and_reports_failure)
+{
+	hardware[0].poll_error = -ENOTSUP;
+	interrupt(0);
+	flush_rx(0);
+	zassert_false(hardware[0].rx_enabled);
+	zassert_equal(atomic_get(&transports[0].rx_errors), 1);
+	zassert_equal(atomic_get(&transports[0].rx_last_error), -ENOTSUP);
+	interrupt(0);
+	flush_rx(0);
+	zassert_equal(atomic_get(&transports[0].rx_errors), 1);
+}
+
+static void before(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	memset(hardware, 0, sizeof(hardware));
+	memset(transports, 0, sizeof(transports));
+	memset(interfaces, 0, sizeof(interfaces));
+	memset(kiss, 0, sizeof(kiss));
+	reference_length = 0U;
+	received_length = 0U;
+	largest_rx_batch = 0U;
+	parse_received = false;
+	decoded_packets = 0U;
+	decoded_length = 0U;
+	for (size_t i = 0; i < ARRAY_SIZE(devices); i++) {
+		hardware[i].fill_limit = 3;
+		hardware[i].rx_enabled = true;
+		interfaces[i].interface_data = &kiss[i];
+		zassert_ok(kfsw_uart_irq_open(&transports[i], &devices[i], &interfaces[i]));
+	}
+}
+
+static void after(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	for (size_t i = 0; i < ARRAY_SIZE(devices); i++) {
+		k_timer_stop(&transports[i].deadline_timer);
+		flush_rx(i);
+		if (kiss[i].rx_packet != NULL) {
+			csp_buffer_free(kiss[i].rx_packet);
+			kiss[i].rx_packet = NULL;
+		}
+	}
+}
+
+static void *setup(void)
+{
+	csp_conf.version = CONFIG_KFSW_CSP_VERSION;
+	csp_init();
+	return NULL;
+}
+
+ZTEST_SUITE(comms_uart_irq, NULL, setup, before, after, NULL);

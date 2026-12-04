@@ -187,6 +187,83 @@ pseudo-terminal, and a CAN interface is a SocketCAN device named at run time
 with `--can-if`, `vcan0` for tests or `can0` for an adapter. K-FSW has no ZMQ
 interface; two Linux nodes talk through a PTY pair or a virtual CAN bus.
 
+## Interrupt UART transport
+
+`CONFIG_KFSW_CSP_UART_INTERRUPT_DRIVEN` enables whole-frame TX admission in
+kfsw-comms. The caller encodes one KISS frame into static storage, including
+the same CRC and escaping as libcsp. A successful send means the complete
+frame was admitted, and the CSP packet is released. Admission failure keeps
+packet ownership with the caller. No UART byte is polled out by that caller.
+The UART callback fills the hardware FIFO using the count returned by
+`uart_fifo_fill()`. A frame completes only when `uart_irq_tx_complete()`
+reports hardware idle; filling the FIFO is not completion.
+
+PL011 calls the callback synchronously from `uart_irq_tx_enable()` until TX
+is disabled. The transport calls that API without its queue spinlock held and
+disables TX after one callback. The deadline timer retries FIFO service and
+completion checks at a **PROVISIONAL 1 ms** interval (rounded up to a kernel tick), with
+interrupts enabled between callbacks. The caller returns after that first
+bounded service pass even if the shifter stays busy. STM32 continues to use
+its hardware TC interrupt without timed TX retries.
+
+Every link has its own queue, encoder lock and deadline timer. A full queue
+rejects the entire frame. An error from the TX FIFO or completion API, or a
+missed deadline, fails every admitted frame on that link and disables its TX
+until reboot. The portable Zephyr interrupt API cannot abort or purge a
+partially transmitted frame, so automatic retries could join two frames on
+the wire. Other links keep operating. The timer runs independently of the
+system workqueue, so a stalled RX worker does not hold TX resources forever.
+
+RX interrupts mask RX and schedule system work. The ISR deliberately does not
+sample `uart_irq_rx_ready()` or read the FIFO: Zephyr requires an uninterrupted
+drain to a short read after that readiness check, with no portable upper bound
+under sustained input. Instead the worker drains through `uart_poll_in()`,
+which is defined in thread context. KISS parsing runs there too. A full byte
+batch resubmits work with RX still masked; an empty poll reenables interrupts.
+The device must support interrupt TX and polling RX. An unsupported or failed
+poll leaves RX masked until reboot and records the error.
+
+This trades ISR duration for worker scheduling latency. Hardware retains RX
+bytes while work is pending; a shallow FIFO can overrun if worker latency
+exceeds the byte interval. Board verification must measure this at the intended
+baud and concurrent system load. Native PTY compositions keep libcsp's polling
+backend and are unaffected by these interrupt-transport limits.
+
+All operational defaults below are **PROVISIONAL, pending owner approval**:
+
+| Kconfig suffix (`KFSW_CSP_UART_`) | Default | Meaning |
+| --- | --- | --- |
+| `TX_QUEUE_DEPTH` | 4 frames | Includes the active frame, per link |
+| `TX_CALLER_WAIT_MS` | 0 ms | Maximum blocking on the encoder lock; capacity never waits |
+| `TX_DEADLINE_MS` | 1000 ms | Admission through final wire completion, including queue time |
+| `RX_BATCH_SIZE` | 256 bytes | Static deferred RX storage and maximum reads per work invocation |
+| `RX_ISR_BUDGET_US` | 100 us | RX notification target, excluding simultaneous TX service |
+| `THROUGHPUT_TOLERANCE_PERCENT` | 5% | Maximum sustained goodput regression against the prior transport |
+
+`comms uart info` reports TX `admitted`, `completed`, `rejected`, `failed`,
+and `last_error` (negative errno for the last asynchronous failure). These
+counters report transport outcomes independently of libcsp's send result.
+`txerr` includes CSP interface errors plus asynchronous failed frames;
+`rejected` reports admission refusals independently of CSP error propagation. CSP's TX
+packet counter alone does not establish wire completion. RX `last_error`
+identifies a fatal polling error; `irq_max_us` and `irq_over_budget` measure
+RX notification time. These timing measurements exclude TX service and their
+own final accounting. `rx_passes` counts deferred RX batches on this backend.
+Counters wrap at 32 bits and diagnostic snapshots are not transactional.
+Nonzero encoder lock waits use Zephyr timeouts, including tick rounding and
+scheduler latency; the provisional zero-wait default avoids blocking.
+
+Board verification has **NOT RUN** for this change. With the existing dedicated
+UART wiring, record `comms uart info` before and after bidirectional
+`comms uart test <peer>`, the existing UART/KISS functional smoke test, maximum
+escaped frames, queue overload, and a disconnected or stalled transmitter.
+Confirm no partial-frame admission, continued RX after load, bounded ISR timing,
+and visible timeout/error counters. Compare sustained goodput with the prior
+transport at the same baud, payload size, escaping, routes and offered load;
+the provisional acceptance threshold is a regression of at most 5%. Include
+worker scheduling stress and hardware FIFO overrun counters. No hardware
+acceptance or throughput claim follows from native unit tests.
+
 ## Packet path
 
 ```text
