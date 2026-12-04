@@ -19,9 +19,12 @@ static int write_result = -1;
 static int corrupt_field = -1;
 static ssize_t record_length = 8;
 
+static struct nvs_fs *mounted;
+
 int __real_nvs_mount(struct nvs_fs *fs);
 int __wrap_nvs_mount(struct nvs_fs *fs)
 {
+	mounted = fs;
 	mount_calls++;
 	return mount_error != 0 ? mount_error : __real_nvs_mount(fs);
 }
@@ -130,6 +133,49 @@ ZTEST(boot_store, test_mount_refusal_and_guard_records)
 	zassert_equal(mount_calls, 3U);
 	zassert_ok(kfsw_boot_store_read_golden_pending(&pending));
 	zassert_true(pending);
+}
+
+/* A budget record as written at reset, with a valid or damaged CRC. */
+static void write_budget_raw(uint8_t left, uint8_t maximum, bool damaged)
+{
+	uint8_t record[8] = {'B', 1U, left, maximum};
+
+	sys_put_le32(crc32_ieee(record, 4U) ^ (damaged ? 1U : 0U), &record[4]);
+	zassert_equal(__real_nvs_write(mounted, 1U, record, sizeof(record)), sizeof(record));
+}
+
+/* B204: a damaged newest record continues from the last good one in history. */
+ZTEST(boot_store, test_with_history_a_damaged_budget_record_continues)
+{
+	uint8_t left = UINT8_MAX;
+	uint8_t maximum = UINT8_MAX;
+
+	zassert_ok(kfsw_boot_store_open());
+	zassert_not_null(mounted);
+
+	zassert_ok(kfsw_boot_store_write(3U, 5U));
+	zassert_ok(kfsw_boot_store_write(2U, 5U));
+	write_budget_raw(5U, 5U, true);
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_equal(left, 2U, "the damaged record granted a fresh budget");
+	zassert_equal(maximum, 5U);
+
+	/* A CRC-valid record that makes no sense is passed over the same way. */
+	write_budget_raw(9U, 5U, false);
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_equal(left, 2U);
+
+	/* A good write is read back again. */
+	zassert_ok(kfsw_boot_store_write(1U, 5U));
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_equal(left, 1U);
+
+	/* Nothing good left in the kept history: the caller restarts from max. */
+	/* Distinct bytes each time: NVS does not store an identical write. */
+	for (unsigned int i = 0U; i <= CONFIG_KFSW_BOOT_STORE_HISTORY_MAX; i++) {
+		write_budget_raw((uint8_t)(i % 6U), 5U, true);
+	}
+	zassert_equal(kfsw_boot_store_read(&left, &maximum), -EBADMSG);
 }
 
 ZTEST_SUITE(boot_store, NULL, NULL, NULL, NULL, NULL);

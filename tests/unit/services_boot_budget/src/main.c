@@ -118,6 +118,14 @@ ssize_t __wrap_nvs_read(struct nvs_fs *fs, uint16_t id, void *data, size_t size)
 	return result;
 }
 
+/* The budget record is read through its NVS history (B204). */
+ssize_t __real_nvs_read_hist(struct nvs_fs *fs, uint16_t id, void *data, size_t size, uint16_t cnt);
+ssize_t __wrap_nvs_read_hist(struct nvs_fs *fs, uint16_t id, void *data, size_t size, uint16_t cnt)
+{
+	store_reads++;
+	return fail_read ? -EIO : __real_nvs_read_hist(fs, id, data, size, cnt);
+}
+
 #define BUDGET_NODE DT_CHOSEN(kfsw_boot_budget_partition)
 
 static bool in_store(off_t offset)
@@ -573,20 +581,23 @@ ZTEST(boot_budget, test_empty_golden_keeps_application_behavior)
 	zassert_equal(outcome, KFSW_GOLDEN_NOT_NEEDED);
 }
 
-ZTEST(boot_budget, test_invalid_record_restarts_from_the_compiled_maximum)
+/* B204 (owner 2026-11-22): an invalid record continues from the last good
+ * count in NVS history, so it cannot grant a failing image a fresh budget. */
+ZTEST(boot_budget, test_invalid_record_continues_from_the_last_good_count)
 {
+	zassert_ok(kfsw_boot_store_write(3U, 3U));
+	zassert_ok(kfsw_boot_budget_start(false));
+	zassert_equal(remaining(), 2U);
+	/* Out of range for its maximum, then an unsupported maximum. */
 	zassert_ok(kfsw_boot_store_write(7U, 3U));
 	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), CONFIG_KFSW_BOOT_ATTEMPTS_MAX - 1U);
-	zassert_ok(kfsw_boot_store_write(1U, 4U));
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), CONFIG_KFSW_BOOT_ATTEMPTS_MAX - 1U);
-	zassert_ok(kfsw_boot_store_write(9U, 3U));
+	zassert_equal(remaining(), 1U, "an invalid record granted a fresh budget");
+	zassert_ok(kfsw_boot_store_write(2U, 4U));
 	zassert_ok(kfsw_boot_budget_start(true));
-	zassert_equal(remaining(), CONFIG_KFSW_BOOT_ATTEMPTS_MAX);
-	zassert_ok(kfsw_boot_budget_set_left(1U), "the ground must be able to repair it");
+	zassert_equal(remaining(), 1U);
+	zassert_ok(kfsw_boot_budget_set_left(3U), "the ground must be able to repair it");
 	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 0U);
+	zassert_equal(remaining(), 2U);
 }
 
 ZTEST(boot_budget, test_maximum_changes_never_refill)

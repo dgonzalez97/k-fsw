@@ -501,7 +501,11 @@ successful MCUboot confirmation result. Update the provisioned Golden to include
 acknowledgement before relying on rearming; older Golden images cannot rearm it.
 
 Damaged early-store mounts are refused without formatting, leaving budget and
-guard unavailable until authorized repair. A malformed guard also refuses
+guard unavailable until authorized repair. A damaged budget record in a store
+that mounts continues from the newest good count still in NVS history
+(`CONFIG_KFSW_BOOT_STORE_HISTORY_MAX` older records are tried); only when none
+is left does the budget restart from `CONFIG_KFSW_BOOT_ATTEMPTS_MAX`, so a
+damaged record cannot grant a failing image a fresh budget. A malformed guard also refuses
 installation; successful Golden confirmation can replace it if the store mounts
 and accepts the write. Fresh or legacy stores with no guard remain compatible.
 Complete out-of-band erasure or arbitrary loss of all metadata cannot be
