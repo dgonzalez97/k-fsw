@@ -23,6 +23,7 @@ flowchart TB
     HKDEF["/kfsw/hk: HK report definitions"]
     TRIAL["/kfsw/boot-trial.dat"]
     TABLES["/kfsw/tables: table files"]
+    SCHED["/kfsw/fbo-schedule.dat: time-tagged queue"]
     JOURNAL["/kfsw/journal.bin"]
     FTPROOT["/kfsw/ftp: uploads, procedures, limits"]
     BOOTFILES["/kfsw/boot: the slots as read-only files"]
@@ -36,6 +37,7 @@ flowchart TB
     SNAP --> HKDEF
     SNAP --> TRIAL
     SNAP --> TABLES
+    SNAP --> SCHED
     LFS --> JOURNAL
     LFS --> FTPROOT
     SLOTS --> BOOTFILES
@@ -66,8 +68,9 @@ version or the new one, never half of each. `kfsw_snapshot_write()`
 renames it over the old one. LittleFS makes the rename atomic, so a power cut
 at any point leaves one complete copy.
 
-Four services use it: the parameter snapshot, the HK report definitions, the
-boot trial record and the table files. Each record has the same shape: a magic
+Five services use it: the parameter snapshot, the HK report definitions, the
+boot trial record, the table files and the time-tagged command queue
+(`/kfsw/fbo-schedule.dat`). Each record has the same shape: a magic
 or version, big-endian fixed-width fields, and a trailing CRC32 that the
 loader checks before applying anything. A record that fails the check is
 reported and the compiled defaults stay. Boot trial records are the exception:

@@ -24,6 +24,8 @@ static const char *entry_status(uint8_t status)
 		return "overdue";
 	case KFSW_FBO_ENTRY_CANCELLED:
 		return "cancelled";
+	case KFSW_FBO_ENTRY_DROPPED:
+		return "dropped";
 	default:
 		return "unknown";
 	}
@@ -156,6 +158,7 @@ static int cmd_fbo_sched_status(const struct shell *sh, size_t argc, char **argv
 	shell_print(sh, "failed: %u", status.failed);
 	shell_print(sh, "overdue: %u", status.overdue);
 	shell_print(sh, "cancelled: %u", status.cancelled);
+	shell_print(sh, "dropped: %u", status.dropped);
 	shell_print(sh, "clock set: %s", status.clock_set ? "yes" : "no");
 	shell_print(sh, "latency: %u s", status.latency_s);
 	shell_print(sh, "next relative: %u s", status.next_due_s);
@@ -164,6 +167,7 @@ static int cmd_fbo_sched_status(const struct shell *sh, size_t argc, char **argv
 	shell_print(sh, "refusals: %u", status.refusals);
 	shell_print(sh, "overdues: %u", status.overdues);
 	shell_print(sh, "clock steps: %u", status.clock_steps);
+	shell_print(sh, "save failures: %u", status.save_failures);
 	shell_print(sh, "queue: 0x%08x", status.hash);
 	shell_print(sh, "last error: %d", status.last_error);
 	return 0;

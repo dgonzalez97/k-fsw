@@ -150,6 +150,9 @@ invoked() {
 }
 invoked 0
 
+# The queue survives a reset; start from an empty one.
+board 'fbo sched clear' 'fbo_sched_clear: ok' || fail 'the queue would not clear'
+
 # A dwell of two: the first sweep past the bound counts, it does not release.
 board 'param set boot_delay_ms 2000' 'boot_delay_ms = 2000' || fail 'the crossing failed'
 board 'limits sweep' 'Evaluated 1 rules' || fail 'the first sweep failed'

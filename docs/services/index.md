@@ -284,8 +284,38 @@ the service refuses a value below the command reply timeout.
 releases, so a forward clock step does not release everything at once.
 
 The queue is a fixed array of `CONFIG_KFSW_FBO_SCHEDULE_ENTRIES` slots (8 by
-default) and does not survive a reset. A full queue refuses with `-ENOSPC`.
-Cancelling an entry that has already run returns `-EALREADY`.
+default). A full queue refuses with `-ENOSPC`. Cancelling an entry that has
+already run returns `-EALREADY`.
+
+With `CONFIG_KFSW_FBO_SCHEDULE_PERSIST` (on by default) the queue survives a
+reset. Every change is saved to `/kfsw/fbo-schedule.dat` before it takes
+effect: an add, a cancel, a clear, and each release, both when it starts and
+when it ends. Nothing else writes the file, so writes are bounded by what the
+ground asks for. The record is versioned, big-endian, and ends in a CRC32; it
+is written to a temporary file and renamed over the old one, so a power cut
+leaves either the old schedule or the new one. Only an absolute entry is ever
+released from a saved record, so only absolute entries depend on the save: an
+add, cancel or clear of one that cannot be saved is refused with the storage
+error and changes nothing, and a release whose start cannot be saved does not
+run and reports `failed`, because after a reset it could otherwise be released
+a second time. Relative entries keep working in RAM when storage fails; the
+failure is logged and counted.
+
+At boot the record is read back, and this policy (provisional) decides what
+happened to each entry while the node was down:
+
+| Saved as | After the reset |
+| --- | --- |
+| scheduled, relative | `dropped`, reported, never released: its clock did not survive the reset |
+| scheduled, absolute | waits as before. Once the clock is set it runs if it is no more than `fbo_sched_latency_s` late, and reports `overdue` otherwise |
+| running | `failed` with outcome unknown: the command may have taken effect, so it is never released again |
+| completed, failed, overdue, cancelled | unchanged, until cleared |
+
+A damaged, truncated or unknown record is ignored with a warning and the queue
+starts empty. Event 8 of the fbo source reports a dropped entry, event 9 a
+release cut by a reset, and event 10 an ignored record. `fbo sched status`
+shows `dropped` and `save failures`. Without persistence the queue is RAM
+only and a reset clears it.
 
 Table 34 carries the queue state: `fbo_sched_entries`, `fbo_sched_scheduled`, `fbo_sched_overdue`,
 `fbo_sched_clock_set`, `fbo_sched_next_due_s`, `fbo_sched_next_due_utc`,
