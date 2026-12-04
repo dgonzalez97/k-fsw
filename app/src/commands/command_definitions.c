@@ -53,6 +53,8 @@
 #define KFSW_COMMAND_ID_JOURNAL_STATS 9U
 #define KFSW_COMMAND_ID_JOURNAL_TAIL 10U
 #define KFSW_COMMAND_ID_JOURNAL_TIME 11U
+#define KFSW_COMMAND_ID_JOURNAL_ADMISSION 12U
+#define KFSW_COMMAND_ID_JOURNAL_RETENTION 13U
 
 /* Give the reply time to leave before the reset takes the link down. */
 #define KFSW_COMMAND_REBOOT_DELAY_MS 500U
@@ -199,8 +201,9 @@ static int command_event_stats(const struct kfsw_command_arg *args, size_t arg_c
 
 	kfsw_event_get_stats(&stats);
 	(void)snprintf(result->detail, sizeof(result->detail),
-		       "held=%u/%u recorded=%u overwritten=%u rejected=%u", stats.held,
-		       stats.capacity, stats.recorded, stats.overwritten, stats.rejected);
+		       "held=%u/%u rec=%u old=%u bad=%u prot=%u", stats.held, stats.capacity,
+		       stats.recorded, stats.overwritten, stats.rejected,
+		       stats.protected_overwritten);
 	result->status = KFSW_COMMAND_OK;
 	return 0;
 }
@@ -407,6 +410,38 @@ static int command_journal_stats(const struct kfsw_command_arg *args, size_t cou
 	return 0;
 }
 
+static int command_journal_admission(const struct kfsw_command_arg *args, size_t count,
+				     const struct kfsw_command_source *source,
+				     struct kfsw_command_result *result)
+{
+	struct kfsw_journal_stats stats;
+	ARG_UNUSED(args);
+	ARG_UNUSED(count);
+	ARG_UNUSED(source);
+	kfsw_journal_get_stats(&stats);
+	result->status = KFSW_COMMAND_OK;
+	(void)snprintf(result->detail, sizeof(result->detail),
+		       "invalid=%u filter=%u full=%u protected_full=%u", stats.invalid,
+		       stats.filtered, stats.refused, stats.protected_refused);
+	return 0;
+}
+
+static int command_journal_retention(const struct kfsw_command_arg *args, size_t count,
+				     const struct kfsw_command_source *source,
+				     struct kfsw_command_result *result)
+{
+	struct kfsw_journal_stats stats;
+	ARG_UNUSED(args);
+	ARG_UNUSED(count);
+	ARG_UNUSED(source);
+	kfsw_journal_get_stats(&stats);
+	result->status = KFSW_COMMAND_OK;
+	(void)snprintf(result->detail, sizeof(result->detail),
+		       "overwritten=%u protected_overwritten=%u", stats.overwritten,
+		       stats.protected_overwritten);
+	return 0;
+}
+
 static int journal_record(const struct kfsw_command_arg *args, struct kfsw_journal_record *record,
 			  struct kfsw_command_result *result)
 {
@@ -475,6 +510,14 @@ static const enum kfsw_command_type journal_age[] = {KFSW_COMMAND_TYPE_U32};
 
 static const struct kfsw_command_definition app_commands[] = {
 #if CONFIG_KFSW_JOURNAL
+	{.id = KFSW_COMMAND_ID_JOURNAL_ADMISSION,
+	 .name = "journal_admission",
+	 .help = "Read journal admission losses.",
+	 .handler = command_journal_admission},
+	{.id = KFSW_COMMAND_ID_JOURNAL_RETENTION,
+	 .name = "journal_retention",
+	 .help = "Read journal rotation losses.",
+	 .handler = command_journal_retention},
 	{.id = KFSW_COMMAND_ID_JOURNAL_STATS,
 	 .name = "journal_stats",
 	 .help = "Read persistent journal status.",

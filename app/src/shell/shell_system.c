@@ -187,7 +187,9 @@ static int cmd_log_history(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "Log history: first=%llu end=%llu overwritten=%llu",
 		    (unsigned long long)window.first, (unsigned long long)window.end,
 		    (unsigned long long)window.overwritten);
-	for (uint64_t sequence = window.first; sequence < window.end; sequence++) {
+	shell_print(sh, "protected_overwritten=%u", window.protected_overwritten);
+	for (uint16_t i = 0; i < window.count; i++) {
+		uint64_t sequence = window.sequences[i];
 		int result = kfsw_log_history_get(sequence, &record);
 
 		if (result != 0) {

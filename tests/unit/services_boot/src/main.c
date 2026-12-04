@@ -15,6 +15,9 @@
 #include <kfsw/platform/hardware.h>
 #include <kfsw/platform/reset.h>
 #include <kfsw/services/boot.h>
+#include <kfsw/services/event.h>
+#include <kfsw/services/log.h>
+#include <kfsw/services/log_history.h>
 
 ZTEST(boot, test_image_version_and_revisions_are_reported)
 {
@@ -82,5 +85,36 @@ ZTEST(boot, test_lastwords_are_exposed_after_capture)
 	zassert_true(note->reason <= KFSW_LASTWORDS_UNKNOWN);
 }
 #endif
+
+ZTEST(boot, test_reset_evidence_survives_saturation)
+{
+	struct kfsw_event_record original, record;
+	struct kfsw_event_stats stats;
+	struct kfsw_log_history_window window;
+	struct kfsw_log_record marker, retained;
+	uint64_t sequence = 0;
+	kfsw_event_clear();
+	kfsw_boot_service_start();
+	zassert_ok(kfsw_event_get(0, &original));
+	zassert_ok(kfsw_log_history_window(KFSW_LOG_HISTORY_MAX_READ, &window));
+	for (uint16_t i = 0; i < window.count; i++) {
+		zassert_ok(kfsw_log_history_get(window.sequences[i], &marker));
+		if (strncmp(marker.text, "@BOOT ", 6) == 0) {
+			sequence = marker.sequence;
+			break;
+		}
+	}
+	zassert_not_equal(sequence, 0);
+	for (uint16_t i = 0; i < 128; i++) {
+		kfsw_event_emit(KFSW_EVENT_SOURCE_APP, i, KFSW_EVENT_INFO, NULL, 0);
+		kfsw_log_debug("flood %u", i);
+	}
+	kfsw_event_get_stats(&stats);
+	zassert_ok(kfsw_event_get(stats.held - 1U, &record));
+	zassert_equal(record.source, KFSW_EVENT_SOURCE_BOOT);
+	zassert_mem_equal(record.payload, original.payload, original.payload_size);
+	zassert_ok(kfsw_log_history_get(sequence, &retained));
+	zassert_str_equal(retained.text, marker.text);
+}
 
 ZTEST_SUITE(boot, NULL, NULL, NULL, NULL, NULL);

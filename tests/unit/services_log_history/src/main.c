@@ -30,10 +30,14 @@ static struct kfsw_log_history_window window(void)
 	return result;
 }
 
+static void restart_clean(void);
+
 static void before(void *fixture)
 {
 	ARG_UNUSED(fixture);
 	force_overwrite = false;
+	struct kfsw_log_retained_header empty = {0};
+	kfsw_log_history_install_retained(&empty);
 #if CONFIG_KFSW_LOG_REMOTE
 	zassert_ok(kfsw_log_remote_set_format(KFSW_LOG_REMOTE_TEXT));
 #endif
@@ -145,13 +149,15 @@ ZTEST(log_history, test_ring_wrap_and_stale_sequence)
 	}
 	after = window();
 	zassert_equal(after.end, before.end + 20U);
-	zassert_equal(after.end - after.first, 8U);
-	zassert_equal(after.overwritten, after.end - 9U);
+	zassert_equal(after.count, CONFIG_KFSW_LOG_HISTORY_DEPTH);
+	zassert_equal(after.overwritten, after.end - 1U - CONFIG_KFSW_LOG_HISTORY_DEPTH);
 	zassert_equal(kfsw_log_history_get(before.end, &record), -ENOENT);
 	zassert_ok(kfsw_log_history_window(2U, &after));
-	zassert_equal(after.end - after.first, 2U);
+	zassert_equal(after.count, MIN(2U, CONFIG_KFSW_LOG_HISTORY_DEPTH));
 	zassert_ok(kfsw_log_history_get(after.first, &record));
-	zassert_equal(strcmp(record.text, "message 18"), 0);
+	zassert_equal(strcmp(record.text,
+			     CONFIG_KFSW_LOG_HISTORY_DEPTH == 1 ? "message 19" : "message 18"),
+		      0);
 }
 
 static K_THREAD_STACK_DEFINE(writer_stack, 2048);
@@ -426,6 +432,8 @@ ZTEST(log_history, test_remote_overwrite_reported)
 	zassert_equal(kfsw_log_remote_read(7U, KFSW_LOG_REMOTE_LOG, 1U, 0U, &collector, &collected),
 		      -EIO);
 	force_overwrite = false;
+	struct kfsw_log_retained_header empty = {0};
+	kfsw_log_history_install_retained(&empty);
 }
 
 ZTEST(log_history, test_remote_rejects_invalid_requests)
@@ -488,7 +496,7 @@ static struct kfsw_log_retained_header retained(uint64_t next_sequence)
 	struct kfsw_log_retained_header header = {
 		.magic = KFSW_LOG_RETAINED_MAGIC,
 		.version = KFSW_LOG_RETAINED_VERSION,
-		.depth = CONFIG_KFSW_LOG_HISTORY_DEPTH,
+		.depth = CONFIG_KFSW_LOG_HISTORY_DEPTH + 2 + CONFIG_KFSW_LOG_HISTORY_EVIDENCE_DEPTH,
 		.record_size = sizeof(struct kfsw_log_encoded),
 		.image = kfsw_log_history_image(),
 		.next_sequence = next_sequence,
@@ -543,7 +551,8 @@ ZTEST(log_history, test_retained_ring_that_does_not_belong_starts_clean)
 	rejected[1] = retained(window().end);
 	rejected[1].version = KFSW_LOG_RETAINED_VERSION + 1U;
 	rejected[2] = retained(window().end);
-	rejected[2].depth = CONFIG_KFSW_LOG_HISTORY_DEPTH + 1U;
+	rejected[2].depth =
+		CONFIG_KFSW_LOG_HISTORY_DEPTH + 3U + CONFIG_KFSW_LOG_HISTORY_EVIDENCE_DEPTH;
 	rejected[3] = retained(window().end);
 	rejected[3].record_size = sizeof(struct kfsw_log_encoded) - 1U;
 	rejected[4] = retained(0U);
@@ -568,28 +577,72 @@ ZTEST(log_history, test_retained_ring_that_does_not_belong_starts_clean)
 	restart_clean();
 }
 
-ZTEST(log_history, test_retained_slot_that_disagrees_is_not_served)
+ZTEST(log_history, test_old_retained_layout_starts_clean)
 {
-	struct kfsw_log_history_window bounds;
-	struct kfsw_log_record record;
-	struct kfsw_log_retained_header header;
-
-	kfsw_log_warning("before the reset");
-	bounds = window();
-
-	/* The header survived a further run whose records did not. */
-	header = retained(bounds.end + CONFIG_KFSW_LOG_HISTORY_DEPTH);
+	struct kfsw_log_retained_header header = retained(window().end);
+	header.version = 2U;
+	header.crc = kfsw_log_history_header_crc(&header);
 	kfsw_log_history_install_retained(&header);
-	bounds = window();
-	zassert_equal(bounds.end - bounds.first, CONFIG_KFSW_LOG_HISTORY_DEPTH);
-	for (uint64_t sequence = bounds.first; sequence < bounds.end; sequence++) {
-		zassert_equal(kfsw_log_history_get(sequence, &record), -ENOENT);
-	}
+	zassert_equal(window().count, 0);
+	zassert_equal(window().end, 1);
+	restart_clean();
+}
 
-	/* A fresh record is served from the same ring. */
-	kfsw_log_warning("after the reset");
-	zassert_ok(kfsw_log_history_get(bounds.end, &record));
-	zassert_equal(strcmp(record.text, "after the reset"), 0);
+ZTEST(log_history, test_retention_parameters_are_read_only)
+{
+	struct kfsw_param_value value;
+	struct kfsw_param_info info;
+	for (unsigned int i = 0; i < CONFIG_KFSW_LOG_HISTORY_DEPTH + 3U; i++) {
+		kfsw_log_debug("loss %u", i);
+	}
+	zassert_ok(kfsw_param_get("log_history_lost", &value));
+	zassert_equal(value.scalar.u32, 3);
+	zassert_equal(kfsw_param_set("log_history_lost", &value), -EACCES);
+	zassert_ok(kfsw_param_get("log_evidence_lost", &value));
+	zassert_equal(value.scalar.u32, 0);
+	zassert_equal(kfsw_param_set("log_evidence_lost", &value), -EACCES);
+	zassert_ok(kfsw_param_get_info("log_dropped", &info));
+	zassert_equal(info.offset, 0x08U);
+}
+
+ZTEST(log_history, test_explicit_evidence_survives_debug_and_fault_floods)
+{
+	struct kfsw_log_history_window before = window(), after;
+	struct kfsw_log_record record;
+	const uint64_t boot_sequence = before.end;
+	bool found = false;
+	kfsw_log_write_evidence(KFSW_LOG_MODULE_BOOT, 1, KFSW_LOG_RESET, "@BOOT reset=0x12345678");
+	kfsw_log_write_evidence(KFSW_LOG_MODULE_BOOT, 2, KFSW_LOG_LASTWORDS, "lastwords detail=%u",
+				123U);
+	for (unsigned int i = 0; i < 40; i++) {
+		kfsw_log_debug("routine %u", i);
+		kfsw_log_write_evidence(KFSW_LOG_MODULE_SCRUB, 3, KFSW_LOG_FAULT, "fault %u", i);
+	}
+	after = window();
+	zassert_ok(kfsw_log_history_get(boot_sequence, &record));
+	zassert_str_equal(record.text, "@BOOT reset=0x12345678");
+	zassert_ok(kfsw_log_history_get(boot_sequence + 1U, &record));
+	zassert_str_equal(record.text, "lastwords detail=123");
+	zassert_equal(after.protected_overwritten - before.protected_overwritten,
+		      40U - CONFIG_KFSW_LOG_HISTORY_EVIDENCE_DEPTH);
+	for (uint16_t i = 0; i < after.count; i++) {
+		if (i > 0) {
+			zassert_true(after.sequences[i] > after.sequences[i - 1]);
+		}
+		if (after.sequences[i] == boot_sequence) {
+			found = true;
+		}
+	}
+	zassert_true(found);
+#if CONFIG_KFSW_LOG_REMOTE
+	for (uint8_t format = 0; format < 2; format++) {
+		struct collected collected = {0};
+		zassert_ok(kfsw_log_remote_set_format(format));
+		zassert_ok(kfsw_log_remote_read(7, KFSW_LOG_REMOTE_LOG, KFSW_LOG_HISTORY_MAX_READ,
+						0, &collector, &collected));
+		zassert_equal(collected.messages, after.count);
+	}
+#endif
 	restart_clean();
 }
 

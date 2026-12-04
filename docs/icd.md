@@ -179,6 +179,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 9 | `journal_stats` | 0 | - | Read persistent journal status. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 10 | `journal_tail` | 1 | - | Read a journal event by age, newest is 0. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 11 | `journal_time` | 1 | - | Read a journal event's sequence and time by age. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 12 | `journal_admission` | 0 | - | Read journal admission losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 13 | `journal_retention` | 0 | - | Read journal rotation losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 16 | `ground_wtd` | 1 | yes | Ground watchdog: get, or KFSWWSFK to feed over CSP. | always | `kfsw-services/src/gndwdt/gndwdt.c` |
 | 20 | `fbo_run` | 1 | yes | Carry out a procedure: fbo_run &lt;name&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 21 | `fbo_sched_add` | 3 | yes | Release a command later: fbo_sched_add &lt;+s\|&#64;utc&gt; &lt;node&gt; "&lt;command&gt;". | always | `kfsw-services/src/fbo/fbo_commands.c` |
@@ -201,9 +203,9 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 4 | `csp` | 17 | CSP counters and the route table | always | `k-fsw/app/src/parameters/csp_table.c` |
 | 5 | `storage` | 4 | Filesystem size, free space, mount | always | `k-fsw/app/src/parameters/storage_table.c` |
 | 6 | `watchdog` | 7 | Hardware watchdog timing and feeds | always | `k-fsw/app/src/parameters/watchdog_table.c` |
-| 25 | `log` | 7 | Log levels, colour and counters | always | `kfsw-services/src/log.c` |
+| 25 | `log` | 9 | Log levels, colour and counters | always | `kfsw-services/src/log.c` |
 | 26 | `param` | 11 | Parameter counts and snapshot saves | always | `kfsw-services/src/param-parameters/param_table.c` |
-| 27 | `event` | 5 | Event record counters | always | `kfsw-services/src/event-parameters/event_table.c` |
+| 27 | `event` | 6 | Event record counters | always | `kfsw-services/src/event-parameters/event_table.c` |
 | 28 | `command` | 7 | Command counters, timeout and echo | always | `kfsw-services/src/command-parameters/command_table.c` |
 | 29 | `ftp` | 7 | File transfers and limits | always | `kfsw-services/src/ftp-parameters/ftp_table.c` |
 | 30 | `fwu` | 13 | Firmware update state and checks | always | `kfsw-services/src/fwu-parameters/fwu_table.c` |
@@ -281,6 +283,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `log` | 0x0c | `log_color` | u8 | wcl | - | Colour log lines by severity; read every line |
 | `log` | 0x0d | `log_shell` | u8 | wcl | - | Mirror logs to active shells; 0 off, 1 on |
 | `log` | 0x20 | `log_remote_format` | u8 | wpcl | - | How log remote sends messages: 0 text, 1 dictionary |
+| `log` | 0x24 | `log_history_lost` | u32 | r | - | Ordinary retained messages replaced |
+| `log` | 0x28 | `log_evidence_lost` | u32 | r | - | Protected retained messages replaced |
 | `param` | 0x00 | `param_count` | u16 | r | - | Parameters registered across every table |
 | `param` | 0x02 | `param_tables` | u16 | r | - | Tables registered |
 | `param` | 0x04 | `param_persistent` | u16 | r | - | Of those, the ones a snapshot carries |
@@ -297,6 +301,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `event` | 0x08 | `events_rejected` | u32 | r | - | Events refused for an invalid payload size or source |
 | `event` | 0x0c | `events_held` | u16 | r | - | Records currently in the ring |
 | `event` | 0x0e | `events_capacity` | u16 | r | - | Ring capacity |
+| `event` | 0x10 | `events_protected_lost` | u32 | r | - | Protected events replaced by newer evidence |
 | `command` | 0x00 | `cmd_invoked` | u32 | r | - | Recorded dispatch outcomes since boot; wraps at 2^32 |
 | `command` | 0x04 | `cmd_failed` | u32 | r | - | Outcomes other than OK, UNKNOWN, DENIED; wraps at 2^32 |
 | `command` | 0x08 | `cmd_unknown` | u32 | r | - | UNKNOWN outcomes since boot; wraps at 2^32 |

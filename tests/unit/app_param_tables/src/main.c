@@ -548,6 +548,13 @@ ZTEST(app_param_tables, test_the_event_table_follows_the_record)
 	kfsw_event_get_stats(&stats);
 	zassert_ok(kfsw_param_get("events_capacity", &capacity));
 	zassert_equal(capacity.scalar.u16, stats.capacity);
+	struct kfsw_param_value lost;
+	struct kfsw_param_info info;
+	zassert_ok(kfsw_param_get("events_protected_lost", &lost));
+	zassert_equal(lost.scalar.u32, stats.protected_overwritten);
+	zassert_equal(kfsw_param_set("events_protected_lost", &lost), -EACCES);
+	zassert_ok(kfsw_param_get_info("events_capacity", &info));
+	zassert_equal(info.offset, 0x0eU);
 
 	/* Recording an event must move the table's counter. */
 	zassert_ok(kfsw_param_get("events_recorded", &recorded));

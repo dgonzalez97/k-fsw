@@ -296,7 +296,7 @@ Table 34 carries the queue state: `fbo_sched_entries`, `fbo_sched_scheduled`, `f
 
 `CONFIG_KFSW_JOURNAL` adds a fixed-size journal to the storage volume. The
 Linux and Pico W images enable it. It accepts events from every source, boot
-through limits. Boot and reset reports are always kept; other events must meet
+through limits. Explicit protected evidence bypasses the severity filter; other events must meet
 `CONFIG_KFSW_JOURNAL_MIN_SEVERITY` (1, warning, by default). The text log and
 the RAM event ring are separate.
 
@@ -316,22 +316,31 @@ sequence is unchanged. The C read API returns all fields of one record. Reads
 consume nothing.
 
 The writer wakes every `CONFIG_KFSW_JOURNAL_FLUSH_MS` (1000 ms by default)
-and drains at most `CONFIG_KFSW_JOURNAL_QUEUE_DEPTH` (16) records per batch,
+and drains at most `CONFIG_KFSW_JOURNAL_QUEUE_DEPTH + 2 +
+CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH` (22 by default) records per batch,
 writing and syncing each on its own thread. The emitter makes no filesystem or
 wall-clock calls. A full queue drops incoming events and increments `drop`.
-Boot-ready and retained last-words reports are queued once per boot; a failed
-insertion is retried later. A repeated start allocates no new boot identity and
+Boot-ready and retained lastwords reports each have a separate admission slot
+and are queued once per boot. Duplicate submissions are ignored. A failed
+insertion clears the duplicate bit so an explicit resubmission can retry. A repeated start allocates no new boot identity and
 no second writer.
 
-`/kfsw/journal.bin` holds `CONFIG_KFSW_JOURNAL_CAPACITY` records (128 by
-default) in at most 9232 bytes: a 16-byte header and 128 checksummed 72-byte
-slots, plus filesystem metadata. The queue and one pending record are in RAM
+`/kfsw/journal.bin` holds `CONFIG_KFSW_JOURNAL_CAPACITY` ordinary records
+(128 by default), two boot slots and `CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH`
+fault/recovery slots (four by default): 134 checksummed 72-byte slots and a
+16-byte header, at most 9664 bytes plus filesystem metadata. The queue and one pending record are in RAM
 only.
 
 At restart the journal validates the header and each slot, skips records with
 bad checksums or incomplete trailing data, and resumes after the largest valid
 sequence. It never reformats a corrupt or incompatible header. Capacity is in
-the header, so changing it needs a new journal. Boot identities continue from
+the header, so changing it needs a compatible journal. New files use header
+version 2 with unchanged 72-byte record encoding. Version 1 files with the
+configured ordinary capacity remain readable and grow into the added slots.
+Older surplus evidence is retained until its space is needed; rotation keeps
+at least each class's newest quota. Downgrading a journal written by this
+version is unsupported. Incompatible or corrupt headers are kept for retrieval,
+not erased. Boot identities continue from
 the retained history and restart at one on a new volume.
 
 A failed write keeps the pending record and retries its slot after a rescan, so
@@ -340,6 +349,15 @@ be dropped meanwhile. `journal_stats` reports queue depth, drops, write errors,
 damaged slots found at the last recovery, readiness and the last error. Records
 queued or in progress are lost at power failure. Native fault tests cover these
 cases; power-cut testing on hardware is pending.
+
+`journal stats` also invokes `journal_admission` and `journal_retention`.
+Their separate bounded replies report invalid inputs, severity filtering,
+ordinary and protected queue refusals, and ordinary and protected disk
+replacements. `drop` remains the sum of invalid and capacity refusals.
+Counters saturate. Disk replacement counters describe this process and survive
+its recovery rescans; they restart at process startup. A write error is counted
+separately. A failed or interrupted write can lose the slot being replaced;
+reservation does not make an uncommitted record durable.
 
 ## Logging {#logging}
 
@@ -397,15 +415,36 @@ mirror and `param set log_shell 1` resumes it. The parameter is a u8 at table
 shell is ready and messages from interrupt context reach only the console.
 
 `CONFIG_KFSW_LOG_HISTORY` keeps the most recent K-FSW messages in a RAM ring
-(`CONFIG_KFSW_LOG_HISTORY_DEPTH`, 32 records by default, 1 to 128). Each
+(`CONFIG_KFSW_LOG_HISTORY_DEPTH`, 32 ordinary records by default, 1 to 128),
+plus separate reset and lastwords slots and `CONFIG_KFSW_LOG_HISTORY_EVIDENCE_DEPTH`
+fault/recovery slots (four by default). Each
 record keeps the message as a cbprintf package: the address of its format
 string, the arguments, and any strings that were in RAM. The text is rebuilt
-when read, so a record costs 128 bytes. A message too
+when read. Each record has a 128-byte payload plus metadata. A message too
 long to package is kept as text, cut at 127 bytes and marked truncated.
 `log history` prints up to 32 records locally, with sequence, uptime in
 milliseconds, module, severity and up to 191 text bytes. Log filters apply
 before retention. Zephyr logs, driver output and shell responses are not
 captured.
+
+`@BOOT` and the previous run's lastwords text use explicit protected capture
+independently of log level. Ground watchdog expiry, low-stack alerts, scrub
+mismatches, limits releases and table-file rejections use the fault log pool.
+Severity alone grants no reserved space. The oldest message in the same pool
+is replaced on exhaustion. The reset and lastwords slots each retain the latest
+report, until the next report of that class or invalidation of the retained image.
+
+`log history` and full remote reads select at most 32 retained sequence IDs,
+including protected records before filling with the newest ordinary messages.
+Smaller remote reads select the newest requested records. The returned range
+can contain gaps; readers use the selected IDs and report a changed read if
+one disappears. Text and dictionary wire encoding are unchanged.
+`log_history_lost` counts ordinary retention replacements and `log_evidence_lost`
+counts protected replacements; both are read-only saturating parameters.
+`log_dropped` still counts runtime filtering. The local history prints both
+replacement counters. Retained header version 3 validates this layout; an old
+header, image mismatch or bad CRC starts an empty history. These counters
+survive only as long as that retained header does.
 
 ### Debugger text mirror
 
@@ -1546,9 +1585,32 @@ other:
 
 IDs and payload layouts are declared in each producer's public header. Payloads
 are stored as given; a producer that sends one over a link writes it
-big-endian. When the ring is full the oldest record is overwritten and
-`events_overwritten` increases. Recording takes a short
-spinlock, so it can be called from any context.
+big-endian. Ordinary capacity remains `CONFIG_KFSW_EVENT_RING_DEPTH`. Reset
+and lastwords each have an additional independent slot; the explicit fault and
+recovery pool adds `CONFIG_KFSW_EVENT_EVIDENCE_DEPTH` slots. Exhaustion replaces
+the oldest record in the same class. `events_overwritten` counts ordinary
+replacements; `events_protected_lost` counts protected replacements. Counters
+saturate and remain readable after `event clear`. Age reads and visits merge
+all classes in sequence order. Recording takes a bounded spinlock and visits
+run outside it, so emitting is safe from interrupt context.
+
+The protected event set is boot-ready and boot-lastwords; ground watchdog
+expiry; low-stack alerts; scrub mismatch; limits fired; and table rejected or
+reverted. Boot payloads are protected independently of severity. Unknown IDs,
+including unrelated CRITICAL traffic, use ordinary capacity. Fault/recovery
+records cannot replace either boot class. Boot evidence lives until a new
+report of the same class, an explicit RAM clear, or reset. Committed journal
+evidence survives routine rotation and reopen until superseded in its class.
+
+The three `*_EVIDENCE_DEPTH` defaults of four and the one-slot reset and
+lastwords reservations are **PROVISIONAL B067 sizes**. Ordinary capacities are
+unchanged even at their minimum settings. This adds six event records, six
+journal queue records, six journal metadata entries and six log records at the
+defaults. The existing journal pending record and writer are reused. The Pico W
+composition provisionally keeps eight ordinary log messages plus six evidence
+slots to fit its RAM budget. The application command registry has 18 entries
+to include the two bounded journal-loss replies. Rate
+limiting, repeat aggregation and console timing are outside this policy.
 
 Read another node's events with `event stats <node>` and
 `event tail <node> <age>`. The ring does not survive a reset.

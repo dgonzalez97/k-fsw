@@ -66,13 +66,13 @@ ZTEST(journal_queue, test_filter_duplicate_boot_and_repeat_start)
 	kfsw_event_emit(KFSW_EVENT_SOURCE_BOOT, KFSW_EVENT_BOOT_READY, KFSW_EVENT_INFO, NULL, 0);
 	kfsw_event_emit(KFSW_EVENT_SOURCE_APP, 90, KFSW_EVENT_INFO, NULL, 0);
 	kfsw_journal_get_stats(&after);
-	zassert_equal(after.queued, before.queued + 1U);
+	zassert_equal(after.queued, before.queued);
 	zassert_ok(kfsw_journal_start());
 	zassert_ok(kfsw_journal_flush());
 	kfsw_journal_get_stats(&after);
-	zassert_equal(after.held, MIN(before.held + 1U, 8U));
+	zassert_equal(after.held, before.held);
 	zassert_ok(kfsw_journal_get(0, &record));
-	zassert_equal(record.event.source, KFSW_EVENT_SOURCE_BOOT);
+	zassert_equal(record.boot, 1);
 	zassert_false(record.utc_valid);
 	zassert_equal(record.boot, 1);
 }
@@ -229,6 +229,99 @@ ZTEST(journal_queue, test_isr_only_queues_and_worker_writes)
 	zassert_ok(kfsw_journal_flush());
 	zassert_ok(kfsw_journal_get(0, &record));
 	zassert_equal(record.event.id, 116);
+}
+
+static void submit_boot_from_isr(const void *event)
+{
+	kfsw_journal_submit(event);
+}
+
+ZTEST(journal_queue, test_00_saturated_queue_reserves_lastwords_and_faults)
+{
+	struct kfsw_event_record event = {.source = KFSW_EVENT_SOURCE_BOOT,
+					  .id = KFSW_EVENT_BOOT_LASTWORDS,
+					  .severity = KFSW_EVENT_WARNING,
+					  .payload_size = 2,
+					  .payload = {0xaa, 0x55}};
+	struct kfsw_journal_stats before, after;
+	struct kfsw_journal_record record;
+	bool found = false;
+	zassert_ok(kfsw_journal_flush());
+	kfsw_journal_get_stats(&before);
+	for (unsigned int i = 0; i < CONFIG_KFSW_JOURNAL_QUEUE_DEPTH + 3U; i++) {
+		kfsw_event_emit(KFSW_EVENT_SOURCE_APP, i, KFSW_EVENT_WARNING, NULL, 0);
+	}
+	irq_offload(submit_boot_from_isr, &event);
+	event.id = KFSW_EVENT_BOOT_READY;
+	event.severity = KFSW_EVENT_INFO;
+	irq_offload(submit_boot_from_isr, &event);
+	irq_offload(submit_boot_from_isr, &event);
+	event.source = KFSW_EVENT_SOURCE_SCRUB;
+	event.id = 1;
+	for (unsigned int i = 0; i < CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH + 2U; i++) {
+		kfsw_journal_submit(&event);
+	}
+	kfsw_journal_get_stats(&after);
+	zassert_equal(after.queued,
+		      CONFIG_KFSW_JOURNAL_QUEUE_DEPTH + 2U + CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH);
+	zassert_equal(after.refused - before.refused, 3);
+	zassert_equal(after.protected_refused - before.protected_refused, 2);
+	zassert_equal(after.dropped - before.dropped, 5);
+	zassert_ok(kfsw_journal_flush());
+	kfsw_journal_get_stats(&after);
+	zassert_equal(after.queued, 0);
+	for (uint16_t age = 0; age < after.held; age++) {
+		zassert_ok(kfsw_journal_get(age, &record));
+		if (record.event.source == KFSW_EVENT_SOURCE_BOOT &&
+		    record.event.id == KFSW_EVENT_BOOT_LASTWORDS) {
+			zassert_mem_equal(record.event.payload, event.payload, 2);
+			found = true;
+		}
+	}
+	zassert_true(found);
+}
+
+ZTEST(journal_queue, test_replacement_sync_failure_counts_once)
+{
+	struct kfsw_journal_stats before, after;
+	for (unsigned int i = 0; i < CONFIG_KFSW_JOURNAL_CAPACITY; i++) {
+		kfsw_event_emit(KFSW_EVENT_SOURCE_APP, i, KFSW_EVENT_WARNING, NULL, 0);
+		zassert_ok(kfsw_journal_flush());
+	}
+	kfsw_journal_get_stats(&before);
+	kfsw_event_emit(KFSW_EVENT_SOURCE_APP, 501, KFSW_EVENT_ERROR, NULL, 0);
+	sync_error = true;
+	zassert_equal(kfsw_journal_flush(), -EIO);
+	sync_error = false;
+	zassert_ok(kfsw_journal_flush());
+	zassert_ok(kfsw_journal_flush());
+	kfsw_journal_get_stats(&after);
+	zassert_equal(after.overwritten, before.overwritten + 1U);
+}
+
+ZTEST(journal_queue, test_protected_short_write_preserves_retry_sequence_and_loss)
+{
+	struct kfsw_journal_record previous, record;
+	struct kfsw_journal_stats before, after;
+	for (unsigned int i = 0; i < CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH; i++) {
+		kfsw_event_emit(KFSW_EVENT_SOURCE_SCRUB, 1, KFSW_EVENT_ERROR, NULL, 0);
+		zassert_ok(kfsw_journal_flush());
+	}
+	zassert_ok(kfsw_journal_get(0, &previous));
+	kfsw_journal_get_stats(&before);
+	const uint8_t payload[] = {0x11, 0x22};
+	kfsw_event_emit(KFSW_EVENT_SOURCE_SCRUB, 1, KFSW_EVENT_ERROR, payload, sizeof(payload));
+	short_write = true;
+	zassert_equal(kfsw_journal_flush(), -ENOSPC);
+	full = false;
+	zassert_ok(kfsw_journal_flush());
+	zassert_ok(kfsw_journal_get(0, &record));
+	zassert_equal(record.sequence, previous.sequence + 1U);
+	zassert_equal(record.event.source, KFSW_EVENT_SOURCE_SCRUB);
+	zassert_mem_equal(record.event.payload, payload, sizeof(payload));
+	kfsw_journal_get_stats(&after);
+	zassert_equal(after.protected_overwritten, before.protected_overwritten + 1U);
+	zassert_equal(after.queued, 0);
 }
 
 ZTEST_SUITE(journal_queue, NULL, setup, NULL, NULL, NULL);

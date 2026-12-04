@@ -3,6 +3,7 @@
 
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
+#include <zephyr/irq_offload.h>
 
 #include <kfsw/services/event.h>
 
@@ -36,7 +37,7 @@ ZTEST(services_event, test_record_and_read_back_by_age)
 
 	kfsw_event_get_stats(&stats);
 	zassert_equal(stats.held, 3U);
-	zassert_equal(stats.capacity, TEST_RING_DEPTH);
+	zassert_equal(stats.capacity, TEST_RING_DEPTH + 2U + CONFIG_KFSW_EVENT_EVIDENCE_DEPTH);
 
 	/* Age 0 is the newest. */
 	zassert_ok(kfsw_event_get(0U, &record));
@@ -219,6 +220,82 @@ ZTEST(services_event, test_service_sources_and_severity_bounds)
 	kfsw_event_get_stats(&after);
 	zassert_equal(after.recorded - before.recorded, 3);
 	zassert_equal(after.rejected - before.rejected, 1);
+}
+
+static bool check_order(const struct kfsw_event_record *record, void *context)
+{
+	uint32_t *sequence = context;
+	zassert_true(record->sequence > *sequence);
+	*sequence = record->sequence;
+	return true;
+}
+
+ZTEST(services_event, test_reset_and_lastwords_survive_routine_and_fault_floods)
+{
+	const uint8_t payload[] = {0xaa, 0x55, 0x12, 0x34, 0};
+	struct kfsw_event_record record;
+	struct kfsw_event_stats before, after;
+	uint32_t sequence = 0;
+	kfsw_event_clear();
+	kfsw_event_get_stats(&before);
+	kfsw_event_emit(KFSW_EVENT_SOURCE_BOOT, 1, KFSW_EVENT_INFO, payload, sizeof(payload));
+	kfsw_event_emit(KFSW_EVENT_SOURCE_BOOT, 2, KFSW_EVENT_WARNING, payload, sizeof(payload));
+	for (uint16_t i = 0; i < 40; i++) {
+		emit_numbered(i);
+		kfsw_event_emit(KFSW_EVENT_SOURCE_SCRUB, 1, KFSW_EVENT_ERROR, &i, sizeof(i));
+	}
+	kfsw_event_get_stats(&after);
+	zassert_equal(after.held, after.capacity);
+	zassert_equal(after.overwritten - before.overwritten, 40U - TEST_RING_DEPTH);
+	zassert_equal(after.protected_overwritten - before.protected_overwritten,
+		      40U - CONFIG_KFSW_EVENT_EVIDENCE_DEPTH);
+	zassert_ok(kfsw_event_get(after.held - 1U, &record));
+	zassert_equal(record.source, KFSW_EVENT_SOURCE_BOOT);
+	zassert_equal(record.id, 1);
+	zassert_mem_equal(record.payload, payload, sizeof(payload));
+	zassert_ok(kfsw_event_get(after.held - 2U, &record));
+	zassert_equal(record.id, 2);
+	zassert_mem_equal(record.payload, payload, sizeof(payload));
+	kfsw_event_visit(check_order, &sequence);
+	/* A new reset replaces only the previous reset, not lastwords. */
+	kfsw_event_emit(KFSW_EVENT_SOURCE_BOOT, 1, KFSW_EVENT_INFO, NULL, 0);
+	zassert_ok(kfsw_event_get(after.held - 1U, &record));
+	zassert_equal(record.id, 2);
+}
+
+static K_THREAD_STACK_DEFINE(event_writer_stack, 1024);
+static struct k_thread event_writer_thread;
+static void concurrent_emit(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	for (uint16_t i = 0; i < 80; i++) {
+		emit_numbered(i);
+		k_yield();
+	}
+}
+static void isr_emit(const void *unused)
+{
+	ARG_UNUSED(unused);
+	emit_numbered(0x55aa);
+}
+ZTEST(services_event, test_concurrent_and_isr_producers_keep_payloads_coherent)
+{
+	struct kfsw_event_record record;
+	kfsw_event_clear();
+	k_thread_create(&event_writer_thread, event_writer_stack,
+			K_THREAD_STACK_SIZEOF(event_writer_stack), concurrent_emit, NULL, NULL,
+			NULL, 5, 0, K_NO_WAIT);
+	for (uint16_t i = 0; i < 80; i++) {
+		irq_offload(isr_emit, NULL);
+		zassert_ok(kfsw_event_get(0, &record));
+		zassert_equal(record.payload_size, 2);
+		zassert_equal(record.payload[0], record.id >> 8);
+		zassert_equal(record.payload[1], record.id & 0xff);
+		k_yield();
+	}
+	zassert_ok(k_thread_join(&event_writer_thread, K_SECONDS(1)));
 }
 
 ZTEST_SUITE(services_event, NULL, event_setup, NULL, NULL, NULL);

@@ -77,6 +77,7 @@ static int cmd_event_stats(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "recorded: %" PRIu32, stats.recorded);
 	shell_print(sh, "overwritten: %" PRIu32, stats.overwritten);
 	shell_print(sh, "rejected: %" PRIu32, stats.rejected);
+	shell_print(sh, "protected_overwritten: %" PRIu32, stats.protected_overwritten);
 	return 0;
 }
 
