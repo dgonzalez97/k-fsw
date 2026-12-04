@@ -203,14 +203,6 @@ static int validate_small(const union kfsw_param_scalar *value)
 	return (value->u32 <= 10U) ? 0 : -EINVAL;
 }
 
-#define M_U32(off, var, nm, fl)                                                                    \
-	{                                                                                          \
-		.offset = (off), .type = KFSW_PARAM_U32, .flags = (fl), .name = (nm),              \
-		.value = &(var), .default_value = {                                                \
-			.u32 = M_DEFAULT                                                           \
-		}                                                                                  \
-	}
-
 static const struct kfsw_param_definition migration_current[] = {
 	{.offset = 0x00,
 	 .type = KFSW_PARAM_U32,
@@ -220,7 +212,12 @@ static const struct kfsw_param_definition migration_current[] = {
 	 .default_value = {.u32 = M_DEFAULT},
 	 .changed = on_same_changed},
 	/* m_removed is gone; m_old_name became m_new_name. */
-	M_U32(0x0c, m_new_name, "m_new_name", KFSW_PARAM_FLAG_PERSISTENT),
+	{.offset = 0x0c,
+	 .type = KFSW_PARAM_U32,
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
+	 .name = "m_new_name",
+	 .value = &m_new_name,
+	 .default_value = {.u32 = M_DEFAULT}},
 	{.offset = 0x10,
 	 .type = KFSW_PARAM_I32,
 	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
@@ -235,10 +232,24 @@ static const struct kfsw_param_definition migration_current[] = {
 	 .value = &m_validated,
 	 .default_value = {.u32 = M_DEFAULT},
 	 .validate = validate_small},
-	M_U32(0x18, m_unpersisted, "m_unpersisted", 0U),
-	M_U32(0x1c, m_owner, "m_owner", KFSW_PARAM_FLAG_PERSISTENT | KFSW_PARAM_FLAG_OWNER_STORE),
-	M_U32(0x20, m_read_only, "m_read_only",
-	      KFSW_PARAM_FLAG_PERSISTENT | KFSW_PARAM_FLAG_READ_ONLY),
+	{.offset = 0x18,
+	 .type = KFSW_PARAM_U32,
+	 .flags = 0U,
+	 .name = "m_unpersisted",
+	 .value = &m_unpersisted,
+	 .default_value = {.u32 = M_DEFAULT}},
+	{.offset = 0x1c,
+	 .type = KFSW_PARAM_U32,
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT | KFSW_PARAM_FLAG_OWNER_STORE,
+	 .name = "m_owner",
+	 .value = &m_owner,
+	 .default_value = {.u32 = M_DEFAULT}},
+	{.offset = 0x20,
+	 .type = KFSW_PARAM_U32,
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT | KFSW_PARAM_FLAG_READ_ONLY,
+	 .name = "m_read_only",
+	 .value = &m_read_only,
+	 .default_value = {.u32 = M_DEFAULT}},
 	{.offset = 0x24,
 	 .type = KFSW_PARAM_X32,
 	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
@@ -266,9 +277,19 @@ static const struct kfsw_param_definition migration_current[] = {
 	 .value = m_str_long,
 	 .default_text = "dflt"},
 	/* Moved from offset 0x04: the snapshot is keyed by name, not ID. */
-	M_U32(0x50, m_moved, "m_moved", KFSW_PARAM_FLAG_PERSISTENT),
+	{.offset = 0x50,
+	 .type = KFSW_PARAM_U32,
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
+	 .name = "m_moved",
+	 .value = &m_moved,
+	 .default_value = {.u32 = M_DEFAULT}},
 	/* New in the current schema; absent from the old file. */
-	M_U32(0x54, m_added, "m_added", KFSW_PARAM_FLAG_PERSISTENT),
+	{.offset = 0x54,
+	 .type = KFSW_PARAM_U32,
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
+	 .name = "m_added",
+	 .value = &m_added,
+	 .default_value = {.u32 = M_DEFAULT}},
 };
 
 static const struct kfsw_param_definition_set migration_current_set = {
