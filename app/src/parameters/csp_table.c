@@ -421,8 +421,7 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.capacity = KFSW_CSP_ROUTE_TABLE_MAX_LENGTH + 1U,
 #if !CONFIG_KFSW_GOLDEN_IMAGE
 		.flags = KFSW_PARAM_FLAG_CONFIGURATION | KFSW_PARAM_FLAG_PERSISTENT,
-		.description = "Routes in libcsp CIDR syntax; stored, applied at the next boot "
-			       "(read-only in Golden)",
+		.description = "Routes in libcsp CIDR syntax; applied at the next boot",
 		.validate_text = validate_route_table,
 #else
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
