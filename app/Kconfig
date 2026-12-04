@@ -82,7 +82,94 @@ config SHELL_PROMPT_CHANGE
 config SHELL_PROMPT_BUFF_SIZE
 	default 40 if KFSW_DEBUG_SHELL
 
+# Startup supervision ordering (provisional, pending characterisation):
+# CSP router 0, health supervisor 1, main 2, system workqueue 3. The main
+# thread runs below the supervisor, so a startup stage that spins cannot hide
+# its own expiry.
+configdefault MAIN_THREAD_PRIORITY
+	default 2 if KFSW_HEALTH
+
 source "Kconfig.zephyr"
+
+config KFSW_APP_STARTUP_SUPERVISION
+	bool "Time startup stages against budgets"
+	depends on KFSW_HEALTH
+	default y
+	help
+	  Health takes the watchdog over right after it is armed and times
+	  each startup stage. A stage past its budget, or a failed takeover,
+	  starves the watchdog for good; nothing later in startup can undo
+	  it. The budgets below are PROVISIONAL implementation defaults, not
+	  measured limits: final values come from timing characterisation
+	  (CONFIG_KFSW_HEALTH_TIMING, tools/startup-supervision-timing.py)
+	  and owner approval.
+
+if KFSW_APP_STARTUP_SUPERVISION
+
+config KFSW_APP_STAGE_IDENTITY_MS
+	int "Budget: identity and composition inspection (provisional)"
+	default 1000
+	range 10 600000
+
+config KFSW_APP_STAGE_STORAGE_MS
+	int "Budget: persistent storage initialization and mount (provisional)"
+	default 30000
+	range 10 600000
+
+config KFSW_APP_STAGE_BOOT_MS
+	int "Budget: boot diagnostics and image confirmation (provisional)"
+	default 5000
+	range 10 600000
+
+config KFSW_APP_STAGE_TMP_MS
+	int "Budget: temporary filesystem mount (provisional)"
+	default 5000
+	range 10 600000
+
+config KFSW_APP_STAGE_PARAM_INIT_MS
+	int "Budget: parameter table initialization (provisional)"
+	default 10000
+	range 10 600000
+
+config KFSW_APP_STAGE_PARAM_RESTORE_MS
+	int "Budget: parameter restore and restart count save (provisional)"
+	default 10000
+	range 10 600000
+
+config KFSW_APP_STAGE_BOOT_DELAY_ALLOWANCE_MS
+	int "Allowance on top of the restored boot delay (provisional)"
+	default 1000
+	range 10 60000
+	help
+	  The intentional boot delay stage gets the restored delay (at most
+	  65535 ms) plus this allowance.
+
+config KFSW_APP_STAGE_SETUP_MS
+	int "Budget: module and command setup (provisional)"
+	default 5000
+	range 10 600000
+
+config KFSW_APP_STAGE_CSP_MS
+	int "Budget: CSP startup (provisional)"
+	default 5000
+	range 10 600000
+
+config KFSW_APP_STAGE_REMOTE_MS
+	int "Budget: remote services (provisional)"
+	default 5000
+	range 10 600000
+
+config KFSW_APP_STAGE_MONITORS_MS
+	int "Budget: housekeeping and monitors (provisional)"
+	default 5000
+	range 10 600000
+
+config KFSW_APP_STAGE_READY_MS
+	int "Budget: final readiness work (provisional)"
+	default 5000
+	range 10 600000
+
+endif # KFSW_APP_STARTUP_SUPERVISION
 
 config KFSW_APP_HEALTH_DEADLINE_MS
 	int "How long the application thread may go without reporting"

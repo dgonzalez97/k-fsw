@@ -514,6 +514,14 @@ ZTEST(app_param_tables, test_the_composed_health_slots_have_fixed_offsets)
 	zassert_equal(info.id, KFSW_PARAM_ID(KFSW_HEALTH_PARAM_TABLE_ID, 0x28U));
 	zassert_ok(kfsw_param_get("health_csp_since_ms", &value));
 	zassert_equal(value.scalar.u32, KFSW_HEALTH_SLOT_SINCE_ABSENT);
+
+	/* Appended: the system workqueue heartbeat leaves the old offsets alone. */
+	zassert_ok(kfsw_param_get_info("health_can_state", &info));
+	zassert_equal(info.id, KFSW_PARAM_ID(KFSW_HEALTH_PARAM_TABLE_ID, 0x38U));
+	zassert_ok(kfsw_param_get_info("health_sys_workq_state", &info));
+	zassert_equal(info.id, KFSW_PARAM_ID(KFSW_HEALTH_PARAM_TABLE_ID, 0x40U));
+	zassert_ok(kfsw_param_get_info("health_sys_workq_since_ms", &info));
+	zassert_equal(info.id, KFSW_PARAM_ID(KFSW_HEALTH_PARAM_TABLE_ID, 0x44U));
 }
 
 ZTEST(app_param_tables, test_update_state_cannot_be_set_from_outside)

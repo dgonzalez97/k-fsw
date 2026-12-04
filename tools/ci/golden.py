@@ -30,7 +30,7 @@ FORBIDDEN = {
 }
 
 
-def check(build, partition_label):
+def check(build, partition_label, board=None):
     zephyr = build / "app/zephyr"
     config = dict(
         line.split("=", 1)
@@ -38,7 +38,9 @@ def check(build, partition_label):
         if line.startswith("CONFIG_") and "=" in line
     )
     failures = []
-    for rules, expected in ((REQUIRED, "y"), (FORBIDDEN, "n")):
+    required = {**REQUIRED, **BOARD_REQUIRED.get(board, {})}
+    forbidden = {**FORBIDDEN, **BOARD_FORBIDDEN.get(board, {})}
+    for rules, expected in ((required, "y"), (forbidden, "n")):
         for symbol, reason in rules.items():
             value = config.get(f"CONFIG_{symbol}", "n")
             if value != expected:
@@ -65,6 +67,24 @@ def check(build, partition_label):
         return 1
     print("composition and partition fit")
     return 0
+
+
+# Per-board additions: NUCLEO Golden runs startup supervision (B013); the F746
+# recovery prototype stays health-disabled as regression coverage.
+BOARD_REQUIRED = {
+    "nucleo_l496zg": {
+        "KFSW_HEALTH": "a recovery image that hangs while starting must reset",
+        "KFSW_APP_STARTUP_SUPERVISION": "startup stages must be timed in recovery too",
+        "KFSW_HEALTH_QUEUE_HEARTBEAT": "a stalled system workqueue must be diagnosed",
+        "KFSW_GNDWDT": "the ground watchdog stays separate from health",
+    },
+}
+BOARD_FORBIDDEN = {
+    "nucleo_l496zg": {
+        "KFSW_CSP_LIVENESS": "the CSP probe stays off in recovery",
+        "KFSW_HEALTH_TIMING": "timing capture is a bench tool, not flight code",
+    },
+}
 
 
 RECOVERY = {
@@ -117,7 +137,7 @@ def build_and_check(board, recipe, key, build):
         print(f"GOLDEN {board}: FAIL - build exited {result.returncode}; see {log}")
         return 1
     print(f"GOLDEN {board}:", end=" ")
-    return check(build, recipe["partition"])
+    return check(build, recipe["partition"], board)
 
 
 def main():

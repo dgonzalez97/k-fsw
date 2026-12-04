@@ -130,9 +130,11 @@ flowchart TD
     BUDGET{"POST_KERNEL 52: boot attempts left?"}
     GOLDEN["Copy Golden into slot1, request a trial swap"]
     WDT["main: arm the watchdog, keep-alive on the system workqueue"]
+    SUPER["health thread takes the watchdog over and times startup stages"]
     STORE["Storage, boot diagnostics, PARAM and saved values"]
     SERVICES["Modules, commands, CSP router and servers, HK, monitors"]
-    HEALTH["Health starts and takes over feeding the watchdog"]
+    READYWORK["Shell, supply watch, host clock, journal"]
+    HEALTH["kfsw_health_start: runtime supervision"]
     READY["@SERVICES, @BOOT, @READY"]
     LOOP["Main loop reports to health"]
 
@@ -143,9 +145,11 @@ flowchart TD
     BUDGET -- "none left" --> GOLDEN
     GOLDEN -- "reboot" --> RESET
     BUDGET -- "yes, or no budget configured" --> WDT
-    WDT --> STORE
+    WDT --> SUPER
+    SUPER --> STORE
     STORE --> SERVICES
-    SERVICES --> HEALTH
+    SERVICES --> READYWORK
+    READYWORK --> HEALTH
     HEALTH --> READY
     READY --> LOOP
 ```
@@ -165,28 +169,47 @@ update service and reboots; MCUboot then swaps Golden in as a trial. The
 budget is explained in @ref firmware_update.
 
 `main()` (`app/src/main.c`) then runs these stages, each only when its
-feature is enabled:
+feature is enabled. The diagram is the path with
+`CONFIG_KFSW_APP_STARTUP_SUPERVISION`, which is the default when health is
+on. Stage names and budgets are in @ref health-guide. The budgets are
+provisional.
 
-1. Arm the hardware watchdog and start its keep-alive. This comes first so
-   that a hang in the flash or filesystem work below still ends in a reset.
-2. Mount storage, record the boot in the trial diagnostics, and confirm the
+1. Arm the hardware watchdog and start its keep-alive on the system
+   workqueue. This comes first so that a hang in the flash or filesystem
+   work below still ends in a reset.
+2. Call `kfsw_health_startup_begin()` for the `identity` stage immediately
+   after arming. The `health` thread takes the watchdog over.
+   `kfsw_platform_watchdog_release()` does not wait: it revokes keep-alive
+   ownership under the feed spinlock, so no keep-alive feed happens after
+   it returns. Each later stage has a budget. A stage past its budget, a
+   failed or unacknowledged takeover, or a missing watchdog latches a
+   startup failure and starves the watchdog. Later progress cannot feed it
+   again. Without startup supervision this step is skipped, and health
+   takes the watchdog over when it starts in step 10.
+3. Mount storage, record the boot in the trial diagnostics, and confirm the
    image if the build confirms itself at start (Golden does).
-3. Register the parameter tables, restore saved values and count the restart.
-4. Initialize device modules and file based operations.
-5. Register command definitions.
-6. Initialize CSP and its interfaces, start the PARAM server and the router,
+4. Register the parameter tables, restore saved values and count the restart.
+5. Initialize device modules and file based operations.
+6. Register command definitions.
+7. Initialize CSP and its interfaces, start the PARAM server and the router,
    then the remote log, FTP, FWU lite, remote execution and command servers.
-7. Initialize housekeeping and start its collector and server.
-8. Start the resource monitor, image scrub, limits and the ground watchdog.
-9. Register the main loop and the CSP router probe with health and start
-   health. From here health, not the keep-alive, feeds the watchdog.
-10. Apply shell settings, watch the supply, set the native host clock and
-    start the journal.
-11. Print `@SERVICES` with the number of failed stages, then `@BOOT`,
+8. Initialize housekeeping and start its collector and server.
+9. Start the resource monitor, image scrub, limits and the ground watchdog.
+10. Register the main loop and the CSP router probe with health. Without
+    startup supervision, `kfsw_health_start()` runs here and takes over
+    feeding.
+11. Apply shell settings, watch the supply, set the native host clock and
+    start the journal. With startup supervision this is the `ready` stage.
+    `kfsw_health_start()` then checks that stage and begins runtime
+    supervision of the registered components. The keep-alive has already
+    handed feeding to the health thread at step 2.
+12. Print `@SERVICES` with the number of failed stages, then `@BOOT`,
     `@SOURCE` and `@READY`, and enter the loop that reports to health.
 
 A failed stage is logged and counted, and startup carries on with the stages
-that do not depend on it. `@READY` means startup has finished, not that every
+that do not depend on it. A latched startup failure is counted the same way.
+Later stages still run, and they cannot clear the latch. The starved
+watchdog resets the board. `@READY` means startup has finished, not that every
 service started: `@SERVICES degraded failures=N` says how many did not. Check
 `storage info`, `csp info` or the service status. The shell prompt can appear
 before `@READY`.

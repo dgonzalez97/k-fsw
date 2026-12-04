@@ -1400,7 +1400,7 @@ mechanisms.
 | Watchdog | Proves | Fed by | Timeout | Enabled in |
 | --- | --- | --- | --- | --- |
 | Hardware | the CPU still runs | health, while every watched component reports | 8000 ms on the NUCLEO | `CONFIG_KFSW_WATCHDOG`, NUCLEO and Pico W |
-| Health | the threads still run | the main loop (`app`) and the CSP router probe (`csp`) | 4000 ms and 8000 ms deadlines | `CONFIG_KFSW_HEALTH`, NUCLEO and Pico W |
+| Health | the threads and the system workqueue still run | the main loop (`app`), the CSP router probe (`csp`) and the internal `sys_workq` heartbeat | 4000 ms `app`, 8000 ms `csp`, 3000 ms `sys_workq` (provisional) | `CONFIG_KFSW_HEALTH`, NUCLEO L496 and Pico W, including NUCLEO Golden; F746 Golden stays off |
 | Ground | somebody still talks to the node | a ground watchdog feed over CSP | 24 h, from 2 h to 5 days | `CONFIG_KFSW_GNDWDT`, Linux, NUCLEO and Pico W |
 
 ### Hardware watchdog
@@ -1408,20 +1408,49 @@ mechanisms.
 The MCU's independent watchdog, IWDG on the STM32L4, runs from its own
 low-speed oscillator and cannot be stopped once started. Zephyr drives it
 through its watchdog driver. `main()` arms it first, before storage and the
-services, so a hang anywhere in startup still ends in a reset; a keep-alive on
-the system workqueue feeds it until health takes over at the end of startup.
+services, so a hang anywhere in startup still ends in a reset. A keep-alive on
+the system workqueue feeds it until health takes over. With startup
+supervision that handover is immediately after arming, and
+`kfsw_platform_watchdog_release()` does not wait: once it returns, the
+keep-alive does not feed again. Without startup supervision, health takes
+over when `kfsw_health_start()` runs.
 native_sim has no hardware watchdog. The [NUCLEO target](../targets/index.md#watchdog) explains
 why it is the independent watchdog and not `watchdog0`.
 
 ### Health
 
-Health decides when the hardware watchdog is fed. Each watched component has a
-deadline; while all of them report in time, health feeds the watchdog, and when
-one misses its deadline health stops feeding and the hardware watchdog resets
-the board. A board stuck with interrupts running but its threads blocked is
-reset this way. Health needs the hardware watchdog, so it is off on Linux.
-Table 31 publishes the service and one slot per named component. See
-@ref health-guide for registration, the slots and reacting before the reset.
+Health decides when the hardware watchdog is fed. Evaluation runs in a
+preemptible thread named `health`, at `CONFIG_KFSW_HEALTH_SUPERVISOR_PRIORITY`
+(default 1). It does not run on the system workqueue. Provisional priority
+order, lowest number first: CSP router 0, supervisor 1, main 2, system
+workqueue 3. When the queue heartbeat is on, the build requires the system
+workqueue's priority number to be greater than the supervisor's.
+
+Each watched component has a deadline. While all of them report in time,
+health feeds the watchdog, and when one misses its deadline health stops
+feeding and the hardware watchdog resets the board. A refused feed is
+returned by `kfsw_health_evaluate()`, `feeding` goes to no, and the feed
+counter counts only successful feeds. A runtime miss recovers if the
+component reports again before the watchdog expires. A startup failure is
+latched. `kfsw_health_startup_begin()`, `kfsw_health_startup_next()` and
+`kfsw_health_start()` time the stages. A budget overrun, a failed or
+unacknowledged takeover, or a missing watchdog starves the watchdog for
+good. The system workqueue is the internal component `sys_workq` (health
+slot 4): a short work item, period 250 ms and deadline 3000 ms. Callers
+cannot report or unregister it. Stage budgets, the queue period and
+deadline, the takeover limit and the priority order are provisional
+implementation defaults, not measured limits. Final numbers come from
+characterisation (`CONFIG_KFSW_HEALTH_TIMING`, `health timing` and
+`tools/startup-supervision-timing.py`) and owner approval. Host captures
+do not measure MCU flash latency or physical watchdog bounds; those need
+HIL. Queue diagnosis is at most Dq + P + J and the reset at most Dq + P +
+J + Tmax; stage diagnosis is at most the budget plus P + J. @ref health-guide
+defines the symbols and keeps diagnosis time separate from reset time. A
+board stuck with interrupts running but its threads or the system workqueue
+blocked is reset this way. Health needs the hardware watchdog, so it is off
+on Linux. Table 31 publishes the service and one slot per named component.
+See @ref health-guide for registration, the slots, startup supervision and
+reacting before the reset.
 
 ### Ground watchdog
 

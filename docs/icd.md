@@ -84,9 +84,12 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `golden install` | 1-2 | Install it and restart: install [node] &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_golden.c` |
 | `golden attempts` | 0-1 | Startups left before recovery: attempts [count] | always | `k-fsw/app/src/shell/shell_golden.c` |
 | `health` | - | Health monitoring. | always | `k-fsw/app/src/shell/shell_health.c` |
+| `health block-workqueue` | 0-1 | Block the system workqueue until reset: block-workqueue confirm | always | `k-fsw/app/src/shell/shell_health.c` |
 | `health list` | 0 | Show each watched component and its deadline | always | `k-fsw/app/src/shell/shell_health.c` |
 | `health report` | 1 | Report a component alive: report &lt;handle&gt; | always | `k-fsw/app/src/shell/shell_health.c` |
+| `health startup` | 0 | Show the startup phase and current stage | always | `k-fsw/app/src/shell/shell_health.c` |
 | `health status` | 0 | Show whether the watchdog is being fed, and why | always | `k-fsw/app/src/shell/shell_health.c` |
+| `health timing` | 0 | Print startup and supervision timing samples | always | `k-fsw/app/src/shell/shell_health.c` |
 | `health watch` | 0-3 | Watch a component nothing reports: watch &lt;name&gt; &lt;ms&gt; confirm | always | `k-fsw/app/src/shell/shell_health.c` |
 | `hk` | - | Housekeeping: collect a set of values in one pass. | always | `k-fsw/app/src/shell/shell_hk.c` |
 | `hk save` | 0 | Save settings; replace a rejected snapshot | always | `k-fsw/app/src/shell/shell_hk.c` |
@@ -204,7 +207,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 28 | `command` | 7 | Command counters, timeout and echo | always | `kfsw-services/src/command-parameters/command_table.c` |
 | 29 | `ftp` | 7 | File transfers and limits | always | `kfsw-services/src/ftp-parameters/ftp_table.c` |
 | 30 | `fwu` | 13 | Firmware update state and checks | always | `kfsw-services/src/fwu-parameters/fwu_table.c` |
-| 31 | `health` | 15 | Health monitor and watchdog feeds | always | `kfsw-services/src/health-parameters/health_table.c` |
+| 31 | `health` | 17 | Health monitor and watchdog feeds | always | `kfsw-services/src/health-parameters/health_table.c` |
 | 32 | `boot` | 15 | Running image, revisions, restarts | always | `kfsw-services/src/boot-parameters/boot_table.c` |
 | 33 | `hk` | 14 | Housekeeping reports and counters | always | `kfsw-services/src/hk-parameters/hk_table.c` |
 | 34 | `fbo` | 19 | Procedure runs, progress and the time-tagged queue | always | `kfsw-services/src/fbo-parameters/fbo_table.c` |
@@ -336,6 +339,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `health` | 0x34 | `health_kiss_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
 | `health` | 0x38 | `health_can_state` | u8 | r | - | 0 ok, 1 overdue, 2 absent |
 | `health` | 0x3c | `health_can_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
+| `health` | 0x40 | `health_sys_workq_state` | u8 | r | - | 0 ok, 1 overdue, 2 absent |
+| `health` | 0x44 | `health_sys_workq_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
 | `boot` | 0x3e | `boot_golden_blocked` | u8 | r | - | Golden guard: 0 eligible, 1 pending, 255 unavailable |
 | `boot` | 0x2b | `boot_attempts_left` | u8 | wpol | - | Attempts remaining; ground writes persist in early flash |
 | `boot` | 0x3c | `boot_attempts_max` | u8 | wpol | - | Boot attempt limit: 3, 5 or 10; raising never refills |

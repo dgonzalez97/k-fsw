@@ -11,6 +11,7 @@
 	SLOT(app, 0)                                                                               \
 	SLOT(csp, 1)                                                                               \
 	SLOT(kiss, 2)                                                                              \
-	SLOT(can, 3)
+	SLOT(can, 3)                                                                               \
+	SLOT(sys_workq, 4)
 
 #endif

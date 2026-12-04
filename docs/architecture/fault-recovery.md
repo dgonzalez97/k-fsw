@@ -70,8 +70,11 @@ the CSP router (`csp`) in the reference build. While all of them report in
 time, health feeds the hardware watchdog. When one misses, health writes a
 `starved` note and stops feeding, and the watchdog resets the MCU. On the
 NUCLEO that is the independent watchdog with an 8 s timeout. `main()` arms
-it before anything else, and a keep-alive on the system workqueue feeds it
-until health takes over at the end of startup.
+it before anything else, and health takes it over from the platform
+keep-alive straight after, so every startup stage is timed against a budget.
+A stage past its budget starves the watchdog for good (see the health guide,
+"Startup supervision"). Health checks run in their own thread, not on the
+system workqueue, and the queue itself is watched as `sys_workq`.
 
 The ground watchdog (`KFSW_GNDWDT`) asks whether anybody still talks to the
 node. Only a feed command from the ground restarts its countdown, 24 hours by

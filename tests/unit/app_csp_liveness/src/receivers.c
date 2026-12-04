@@ -104,7 +104,9 @@ ZTEST(app_csp_receivers, test_progress_obligations_and_startup_rollback)
 		zassert_ok(kfsw_health_start());
 		k_sleep(K_MSEC(OVERDUE_WAIT_MS));
 		zassert_ok(kfsw_health_get_status(&status));
-		zassert_equal(status.count, 1U);
+		/* csp, and the service's own system workqueue heartbeat. */
+		zassert_equal(status.count,
+			      1U + (IS_ENABLED(CONFIG_KFSW_HEALTH_QUEUE_HEARTBEAT) ? 1U : 0U));
 		zassert_true(status.feeding);
 		zassert_false(component("csp").overdue);
 		return;

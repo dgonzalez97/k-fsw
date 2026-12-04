@@ -105,6 +105,38 @@
 #endif
 #endif
 
+#if CONFIG_KFSW_APP_STARTUP_SUPERVISION
+/* Startup stage IDs; they only move forward, and a disabled stage is skipped. */
+enum startup_stage {
+	STAGE_IDENTITY = 1,
+	STAGE_STORAGE,
+	STAGE_BOOT,
+	STAGE_TMP,
+	STAGE_PARAM_INIT,
+	STAGE_PARAM_RESTORE,
+	STAGE_BOOT_DELAY,
+	STAGE_SETUP,
+	STAGE_CSP,
+	STAGE_REMOTE,
+	STAGE_MONITORS,
+	STAGE_READY,
+};
+
+/* End the current stage and time the next one against its budget. */
+static void startup_stage(uint8_t id, const char *name, uint32_t budget_ms, uint32_t *failures)
+{
+	int result = kfsw_health_startup_next(id, name, budget_ms);
+
+	if (result != 0) {
+		(*failures)++;
+		kfsw_log_error("Startup stage %s: %d", name, result);
+	}
+}
+#define STARTUP_STAGE(id, name, budget) startup_stage((id), (name), (budget), &startup_failures)
+#else
+#define STARTUP_STAGE(id, name, budget)
+#endif
+
 int main(void)
 {
 	uint32_t startup_failures = 0;
@@ -139,6 +171,19 @@ int main(void)
 	}
 #endif
 
+#if CONFIG_KFSW_APP_STARTUP_SUPERVISION
+	/* Supervision starts right after arming, before the flash and filesystem
+	 * work: health takes the watchdog over from the keep-alive and times
+	 * every stage from here. A missing watchdog or a failed takeover latches
+	 * a startup failure; no stage after it can clear that. */
+	result = kfsw_health_startup_begin(STAGE_IDENTITY, "identity",
+					   CONFIG_KFSW_APP_STAGE_IDENTITY_MS);
+	if (result != 0) {
+		startup_failures++;
+		kfsw_log_error("Startup supervision unavailable: %d", result);
+	}
+#endif
+
 	kfsw_log_info("K-FSW application starting");
 
 #if CONFIG_KFSW_RADIO_UHF
@@ -154,6 +199,7 @@ int main(void)
 	}
 #endif
 
+	STARTUP_STAGE(STAGE_STORAGE, "storage", CONFIG_KFSW_APP_STAGE_STORAGE_MS);
 #if CONFIG_KFSW_STORAGE
 	result = kfsw_storage_init();
 	if (result == 0) {
@@ -167,6 +213,7 @@ int main(void)
 	}
 #endif
 
+	STARTUP_STAGE(STAGE_BOOT, "boot", CONFIG_KFSW_APP_STAGE_BOOT_MS);
 #if CONFIG_BOOTLOADER_MCUBOOT && CONFIG_MCUBOOT_IMG_MANAGER
 	result = kfsw_boot_diagnostics_start();
 	if (result != 0) {
@@ -183,6 +230,7 @@ int main(void)
 	}
 #endif
 
+	STARTUP_STAGE(STAGE_TMP, "tmp", CONFIG_KFSW_APP_STAGE_TMP_MS);
 #if CONFIG_KFSW_STORAGE_TMP
 	result = kfsw_storage_tmp_mount();
 	if (result != 0) {
@@ -260,6 +308,7 @@ int main(void)
 #endif
 	};
 
+	STARTUP_STAGE(STAGE_PARAM_INIT, "param_init", CONFIG_KFSW_APP_STAGE_PARAM_INIT_MS);
 	result = kfsw_param_init(parameter_sets, ARRAY_SIZE(parameter_sets));
 
 	if (result != 0) {
@@ -267,6 +316,8 @@ int main(void)
 		kfsw_log_error("Failed to initialize parameters: %d", result);
 	} else {
 		kfsw_log_info("Parameter table initialized");
+		STARTUP_STAGE(STAGE_PARAM_RESTORE, "param_restore",
+			      CONFIG_KFSW_APP_STAGE_PARAM_RESTORE_MS);
 #if CONFIG_KFSW_PARAM_PERSISTENCE
 		bool had_snapshot;
 
@@ -301,6 +352,10 @@ int main(void)
 		}
 #endif
 
+		/* The restored delay (at most 65535 ms) plus a fixed allowance. */
+		STARTUP_STAGE(STAGE_BOOT_DELAY, "boot_delay",
+			      (uint32_t)kfsw_system_boot_delay_ms() +
+				      CONFIG_KFSW_APP_STAGE_BOOT_DELAY_ALLOWANCE_MS);
 		if (kfsw_system_boot_delay_ms() != 0U) {
 			kfsw_log_info("Delaying service start by %u ms",
 				      kfsw_system_boot_delay_ms());
@@ -309,6 +364,7 @@ int main(void)
 	}
 #endif
 
+	STARTUP_STAGE(STAGE_SETUP, "setup", CONFIG_KFSW_APP_STAGE_SETUP_MS);
 #if CONFIG_KFSW_BUTTON_TEST
 	result = kfsw_button_test_init();
 	if (result != 0) {
@@ -360,6 +416,7 @@ int main(void)
 	}
 #endif
 
+	STARTUP_STAGE(STAGE_CSP, "csp", CONFIG_KFSW_APP_STAGE_CSP_MS);
 #if CONFIG_KFSW_CSP
 	bool csp_started = false;
 
@@ -425,6 +482,7 @@ int main(void)
 		}
 	}
 
+	STARTUP_STAGE(STAGE_REMOTE, "remote", CONFIG_KFSW_APP_STAGE_REMOTE_MS);
 #if CONFIG_KFSW_LOG_REMOTE
 	if (csp_started) {
 		result = kfsw_log_remote_server_start();
@@ -507,6 +565,7 @@ int main(void)
 
 #endif
 
+	STARTUP_STAGE(STAGE_MONITORS, "monitors", CONFIG_KFSW_APP_STAGE_MONITORS_MS);
 #if CONFIG_KFSW_HK
 	/* After the parameter tables and CSP, since definitions name both. */
 	result = kfsw_hk_init();
@@ -601,6 +660,7 @@ int main(void)
 	}
 #endif
 
+#if !CONFIG_KFSW_APP_STARTUP_SUPERVISION
 	/* Health takes over feeding, so start it after the watchdog is armed. */
 	result = kfsw_health_start();
 	if (result != 0) {
@@ -608,6 +668,9 @@ int main(void)
 		kfsw_log_error("Failed to start health monitoring: %d", result);
 	}
 #endif
+#endif
+
+	STARTUP_STAGE(STAGE_READY, "ready", CONFIG_KFSW_APP_STAGE_READY_MS);
 
 #if CONFIG_KFSW_DEBUG_SHELL
 	kfsw_shell_prompt_apply();
@@ -636,6 +699,16 @@ int main(void)
 	if (result != 0) {
 		startup_failures++;
 		kfsw_log_error("Journal unavailable; writer will retry: %d", result);
+	}
+#endif
+
+#if CONFIG_KFSW_APP_STARTUP_SUPERVISION
+	/* Runtime begins only once the readiness work has returned; the last
+	 * stage is checked against its budget here. */
+	result = kfsw_health_start();
+	if (result != 0) {
+		startup_failures++;
+		kfsw_log_error("Failed to start health monitoring: %d", result);
 	}
 #endif
 

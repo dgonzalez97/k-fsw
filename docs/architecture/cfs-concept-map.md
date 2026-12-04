@@ -140,10 +140,10 @@ items on Zephyr's system workqueue:
 
 | Priority | Runs there |
 | --- | --- |
-| System workqueue, cooperative | Health, watchdog keep-alive, resource monitor, scrub, ground watchdog |
-| 0 | CSP router (`KFSW_CSP_ROUTER_PRIORITY`), the `main()` loop |
-| 1 | PARAM descriptor server |
-| 2 | Command server, FTP |
+| System workqueue (3 when health is on, else cooperative) | Watchdog keep-alive until health takes over, health `sys_workq` heartbeat, resource monitor, scrub, ground watchdog |
+| 0 | CSP router (`KFSW_CSP_ROUTER_PRIORITY`) |
+| 1 | Health supervisor (`KFSW_HEALTH_SUPERVISOR_PRIORITY`), PARAM descriptor server |
+| 2 | The `main()` loop when health is on (0 otherwise), command server, FTP |
 | 3 | PARAM value server, HK server, remote execution, FWU lite, radio codec |
 | 4 | HK collector, limits (own workqueue) |
 | 5 and below | File based operations, the temperature example, the journal, the remote log server |
@@ -152,9 +152,11 @@ These are the defaults in each repository's `Kconfig`. A priority follows how
 soon the work must run, not how important it is: the router is first because
 every service waits for it, and the HK collector is low because a late sample
 is still a sample. A work item on the
-system workqueue must not block, because the watchdog keep-alive runs there
-too; a module that waits for hardware uses its own queue, as the temperature
-example does.
+system workqueue must not block: health watches the queue as `sys_workq`
+and stops feeding the watchdog when its heartbeat misses the deadline (3 s,
+provisional). A module that waits for hardware uses its own queue, as the
+temperature example does. The health priorities are provisional, pending
+timing characterisation.
 
 ## Checking commands
 
