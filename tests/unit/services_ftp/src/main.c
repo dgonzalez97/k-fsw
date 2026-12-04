@@ -156,7 +156,7 @@ ZTEST(services_ftp, test_remove_opcodes_round_trip)
 		zassert_ok(kfsw_ftp_protocol_decode(encoded, size, &decoded));
 		zassert_equal(decoded.opcode, opcode);
 	}
-	message.opcode = KFSW_FTP_OP_REMOVE_RESPONSE + 1U;
+	message.opcode = KFSW_FTP_OP_STATUS_RESPONSE + 1U;
 	zassert_equal(kfsw_ftp_protocol_encode(encoded, sizeof(encoded), &message, &size), -EINVAL);
 	encoded[1] = message.opcode;
 	zassert_equal(kfsw_ftp_protocol_decode(encoded, sizeof(encoded), &decoded), -ENOTSUP);

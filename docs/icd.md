@@ -55,11 +55,12 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `fbo status` | 0 | Show what a procedure has done | always | `k-fsw/app/src/shell/shell_fbo.c` |
 | `ftp` | - | File transfer. Without a node, this node. | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp generate` | 2 | Create deterministic local data: generate &lt;path&gt; &lt;bytes 0..32768&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
-| `ftp get` | 3 | Download from a remote node: get &lt;node&gt; &lt;remote&gt; &lt;local&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
+| `ftp get` | 3-6 | get &lt;node&gt; &lt;remote&gt; &lt;local&gt; [gap_ms [offset length]] | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp ls` | 0-2 | List a directory: ls [node] [path] | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp mkdir` | 1-2 | Create a directory: mkdir [node] &lt;path&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
-| `ftp put` | 3 | Upload to a remote node: put &lt;node&gt; &lt;local&gt; &lt;remote&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
+| `ftp put` | 3-4 | put &lt;node&gt; &lt;local&gt; &lt;remote&gt; [gap_ms] | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp rm` | 1-2 | Remove a file or empty directory: rm [node] &lt;path&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
+| `ftp status` | 1-2 | status [node] &lt;client\|server&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp stat` | 1-2 | Show metadata: stat [node] &lt;path&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp verify` | 2 | Compare two local files: verify &lt;first&gt; &lt;second&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `fwu` | - | Firmware update. | always | `k-fsw/app/src/shell/shell_fwu.c` |

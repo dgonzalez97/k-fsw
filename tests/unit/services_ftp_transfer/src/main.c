@@ -649,3 +649,38 @@ ZTEST(services_ftp_transfer, test_cached_cleanup_cannot_adopt_successor)
 	zassert_false(status.aborted);
 	zassert_ok(kfsw_fwu_session_abort(&successor, &status));
 }
+
+static int observe_paced_block(struct kfsw_ftp_link *link, const struct kfsw_ftp_message *message)
+{
+	ARG_UNUSED(link);
+	struct kfsw_ftp_status status;
+	zassert_ok(kfsw_ftp_status_local(false, &status));
+	zassert_true(status.active);
+	zassert_equal(status.bytes_done, message->offset);
+	zassert_equal(message->data_size, 4);
+	zassert_mem_equal(message->data, "23456789" + message->offset, 4);
+	return 0;
+}
+
+ZTEST(services_ftp_transfer, test_pacing_applies_each_block_and_range_stops_exactly)
+{
+	struct fs_file_t file;
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, TEST_SOURCE_PATH, FS_O_CREATE | FS_O_WRITE));
+	zassert_equal(fs_write(&file, "0123456789abcdef", 16), 16);
+	zassert_ok(fs_close(&file));
+	transfer.source_offset = 2;
+	transfer.total_size = 8;
+	transfer.gap_ms = 20;
+	zassert_ok(kfsw_ftp_set_chunk_size(4));
+	__wrap_kfsw_ftp_link_send_fake.custom_fake = observe_paced_block;
+	kfsw_ftp_status_begin(false, TEST_REQUEST_ID);
+	zassert_ok(kfsw_ftp_transfer_open_source(&transfer, TEST_SOURCE_PATH));
+	uint32_t started = k_uptime_get_32();
+	zassert_ok(kfsw_ftp_transfer_send(&transfer));
+	zassert_true(k_uptime_get_32() - started >= 40);
+	zassert_equal(__wrap_kfsw_ftp_link_send_fake.call_count, 2);
+	zassert_equal(transfer.offset, 8);
+	kfsw_ftp_status_end(false, 0);
+	zassert_ok(kfsw_ftp_set_chunk_size(KFSW_FTP_CHUNK_SIZE));
+}

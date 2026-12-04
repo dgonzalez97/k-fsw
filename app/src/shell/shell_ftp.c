@@ -104,7 +104,7 @@ static int print_ftp_error(const struct shell *sh, const char *operation, uint16
 	} else if (result == -EBUSY) {
 		shell_error(sh, "FTP %s %u %s: server busy", operation, node, path);
 	} else if (result == -ENOTSUP) {
-		shell_error(sh, "FTP %s %u: transfers need two nodes; use a remote node", operation,
+		shell_error(sh, "FTP %s %u: operation unsupported by this node or peer", operation,
 			    node);
 	} else if (result == -EACCES) {
 		shell_error(sh, "FTP %s %u %s: authority refused or service/storage not ready",
@@ -174,14 +174,14 @@ static int ftp_rm(const struct shell *sh, uint16_t node, const char *path)
 }
 
 static int ftp_transfer(const struct shell *sh, bool upload, uint16_t node, const char *source,
-			const char *destination)
+			const char *destination, const struct kfsw_ftp_options *options)
 {
 	struct kfsw_ftp_transfer_result info;
 	const char *operation = upload ? "put" : "get";
 	int result;
 
-	result = upload ? kfsw_ftp_put(node, source, destination, &info)
-			: kfsw_ftp_get(node, source, destination, &info);
+	result = upload ? kfsw_ftp_put_ex(node, source, destination, options, &info)
+			: kfsw_ftp_get_ex(node, source, destination, options, &info);
 	if (result != 0) {
 		return print_ftp_error(sh, operation, node, upload ? destination : source, result);
 	}
@@ -233,24 +233,63 @@ static int cmd_ftp_rm(const struct shell *sh, size_t argc, char **argv)
 	return (result == 0) ? ftp_rm(sh, node, argv[argc - 1U]) : result;
 }
 
+static int cmd_ftp_transfer(const struct shell *sh, size_t argc, char **argv, bool upload)
+{
+	struct kfsw_ftp_options options = {0};
+	uint32_t values[3] = {0};
+	uint16_t node;
+	int result = kfsw_shell_parse_node(sh, argv[1], &node);
+	if (result != 0) {
+		return result;
+	}
+	if (argc == 6U || (upload && argc > 5U)) {
+		return -EINVAL;
+	}
+	for (size_t i = 4U; i < argc; i++) {
+		int error = 0;
+		unsigned long value = shell_strtoul(argv[i], 10, &error);
+		if (error != 0 || argv[i][0] == '-' || value > UINT32_MAX) {
+			return -EINVAL;
+		}
+		values[i - 4U] = value;
+	}
+	options.gap_ms = values[0];
+	options.range = argc == 7U;
+	options.offset = values[1];
+	options.length = values[2];
+	return ftp_transfer(sh, upload, node, argv[2], argv[3], argc > 4U ? &options : NULL);
+}
+
 static int cmd_ftp_get(const struct shell *sh, size_t argc, char **argv)
 {
-	uint16_t node;
-	int result;
-
-	ARG_UNUSED(argc);
-	result = kfsw_shell_parse_node(sh, argv[1], &node);
-	return (result == 0) ? ftp_transfer(sh, false, node, argv[2], argv[3]) : result;
+	return cmd_ftp_transfer(sh, argc, argv, false);
 }
 
 static int cmd_ftp_put(const struct shell *sh, size_t argc, char **argv)
 {
-	uint16_t node;
-	int result;
+	return cmd_ftp_transfer(sh, argc, argv, true);
+}
 
-	ARG_UNUSED(argc);
-	result = kfsw_shell_parse_node(sh, argv[1], &node);
-	return (result == 0) ? ftp_transfer(sh, true, node, argv[2], argv[3]) : result;
+static int cmd_ftp_status(const struct shell *sh, size_t argc, char **argv)
+{
+	struct kfsw_ftp_status status;
+	const char *side = argv[argc - 1U];
+	uint16_t node;
+	int result = optional_node(sh, argc == 3U, argv[1], &node);
+	if (result != 0) {
+		return result;
+	}
+	if (strcmp(side, "client") != 0 && strcmp(side, "server") != 0) {
+		return -EINVAL;
+	}
+	result = kfsw_ftp_status_query(node, strcmp(side, "server") == 0, &status);
+	if (result != 0) {
+		return print_ftp_error(sh, "status", node, side, result);
+	}
+	shell_print(sh, "FTP %s request %u: %s bytes %u/%u rate %u B/s last_error %d", side,
+		    status.request_id, status.active ? "active" : "idle", status.bytes_done,
+		    status.bytes_total, status.rate_Bps, status.last_error);
+	return 0;
 }
 
 static int cmd_ftp_generate(const struct shell *sh, size_t argc, char **argv)
@@ -296,15 +335,16 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD_ARG(generate, NULL,
 		      "Create deterministic local data: generate <path> <bytes 0..32768>",
 		      cmd_ftp_generate, 3, 0),
-	SHELL_CMD_ARG(get, NULL, "Download from a remote node: get <node> <remote> <local>",
-		      cmd_ftp_get, 4, 0),
+	SHELL_CMD_ARG(get, NULL, "get <node> <remote> <local> [gap_ms [offset length]]",
+		      cmd_ftp_get, 4, 3),
 	SHELL_CMD_ARG(ls, NULL, "List a directory: ls [node] [path]", cmd_ftp_ls, 1, 2),
 	SHELL_CMD_ARG(mkdir, NULL, "Create a directory: mkdir [node] <path>", cmd_ftp_mkdir, 2,
 		      1),
-	SHELL_CMD_ARG(put, NULL, "Upload to a remote node: put <node> <local> <remote>",
-		      cmd_ftp_put, 4, 0),
+	SHELL_CMD_ARG(put, NULL, "put <node> <local> <remote> [gap_ms]",
+		      cmd_ftp_put, 4, 1),
 	SHELL_CMD_ARG(rm, NULL, "Remove a file or empty directory: rm [node] <path>", cmd_ftp_rm,
 		      2, 1),
+	SHELL_CMD_ARG(status, NULL, "status [node] <client|server>", cmd_ftp_status, 2, 1),
 	SHELL_CMD_ARG(stat, NULL, "Show metadata: stat [node] <path>", cmd_ftp_stat, 2, 1),
 	SHELL_CMD_ARG(verify, NULL, "Compare two local files: verify <first> <second>",
 		      cmd_ftp_verify, 3, 0),

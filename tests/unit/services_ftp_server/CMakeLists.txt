@@ -15,7 +15,7 @@ list(APPEND ZEPHYR_EXTRA_MODULES
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(kfsw_services_ftp_server_tests LANGUAGES C)
 
-target_sources(app PRIVATE src/main.c)
+target_sources(app PRIVATE src/main.c ../services_ftp/legacy_wire.c)
 target_include_directories(app PRIVATE
     "${KFSW_WORKSPACE_ROOT}/kfsw-services/src/ftp"
 )

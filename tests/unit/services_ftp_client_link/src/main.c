@@ -4,6 +4,7 @@
 #include <zephyr/fs/fs.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/crc.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
@@ -13,6 +14,10 @@
 
 #include "ftp_internal.h"
 #include "ftp_link.h"
+
+int legacy_ftp_encode(uint8_t *buffer, size_t capacity, const struct kfsw_ftp_message *message,
+		      size_t *encoded_size);
+int legacy_ftp_decode(const uint8_t *buffer, size_t size, struct kfsw_ftp_message *message);
 
 #define STORAGE_PARTITION_NODE DT_CHOSEN(kfsw_storage_partition)
 #define STORAGE_PARTITION_ID DT_FIXED_PARTITION_ID(STORAGE_PARTITION_NODE)
@@ -45,6 +50,8 @@ static struct {
 	int connect_result;
 	int send_result;
 	bool ready;
+	bool legacy_rejection;
+	uint8_t sent_options[KFSW_FTP_OPTIONS_SIZE];
 
 	/* 0 makes the peer echo the id it was asked with, as a real one does.
 	 * A case that wants them to disagree sets this instead.
@@ -95,6 +102,27 @@ int __wrap_kfsw_ftp_link_send(struct kfsw_ftp_link *link, const struct kfsw_ftp_
 	if (link_fake.sends < MAX_SCRIPTED) {
 		link_fake.sent[link_fake.sends] = *message;
 	}
+	if (message->data_size == KFSW_FTP_OPTIONS_SIZE && link_fake.sends == 0) {
+		memcpy(link_fake.sent_options, message->data, KFSW_FTP_OPTIONS_SIZE);
+	}
+	if (link_fake.legacy_rejection) {
+		uint8_t wire[KFSW_FTP_PROTOCOL_HEADER_SIZE + KFSW_FTP_MAX_PATH_SIZE +
+			     KFSW_FTP_CHUNK_SIZE];
+		struct kfsw_ftp_message decoded;
+		size_t size;
+		zassert_ok(kfsw_ftp_protocol_encode(wire, sizeof(wire), message, &size));
+		zassert_equal(legacy_ftp_decode(wire, size, &decoded), -ENOTSUP);
+	}
+	/* A new client can still send requests to an old server codec. */
+	if (message->opcode <= 17) {
+		uint8_t wire[KFSW_FTP_PROTOCOL_HEADER_SIZE + KFSW_FTP_MAX_PATH_SIZE +
+			     KFSW_FTP_CHUNK_SIZE];
+		struct kfsw_ftp_message decoded;
+		size_t size;
+		zassert_ok(kfsw_ftp_protocol_encode(wire, sizeof(wire), message, &size));
+		zassert_ok(legacy_ftp_decode(wire, size, &decoded));
+		zassert_equal(decoded.opcode, message->opcode);
+	}
 	link_fake.sends++;
 	return link_fake.send_result;
 }
@@ -115,6 +143,16 @@ int __wrap_kfsw_ftp_link_receive(struct kfsw_ftp_link *link, struct kfsw_ftp_lin
 	frame->message.request_id = (link_fake.force_request_id != 0U)
 					    ? link_fake.force_request_id
 					    : link_fake.sent[link_fake.sends - 1U].request_id;
+	if (link_fake.legacy_rejection) {
+		frame->message.request_id = 0;
+	}
+	/* Old server responses must also survive the frozen encoder. */
+	if (link_fake.sent[0].opcode <= 17 && frame->message.opcode <= 17) {
+		static uint8_t wire[KFSW_FTP_PROTOCOL_HEADER_SIZE + KFSW_FTP_CHUNK_SIZE];
+		size_t size;
+		zassert_ok(legacy_ftp_encode(wire, sizeof(wire), &frame->message, &size));
+		zassert_ok(kfsw_ftp_protocol_decode(wire, size, &frame->message));
+	}
 	frame->buffer = &link_fake;
 	return 0;
 }
@@ -704,4 +742,138 @@ ZTEST(kfsw_ftp_client_link, test_a_download_starting_somewhere_unasked_is_refuse
 	zassert_equal(kfsw_ftp_get(PEER_NODE, "/remote.bin", DOWNLOAD_LOCAL, &outcome), -EBADMSG,
 		      "a download accepted a start it had not asked for");
 	zassert_false(file_exists(DOWNLOAD_FULL), "the refused download left the file behind");
+}
+
+ZTEST(kfsw_ftp_client_link, test_range_download_commits_only_selected_bytes)
+{
+	struct kfsw_ftp_options options = {
+		.range = true, .offset = 123, .length = DOWNLOAD_HALF, .gap_ms = 1};
+	struct kfsw_ftp_transfer_result result;
+	uint32_t crc = crc32_ieee(download_content, DOWNLOAD_HALF);
+	given_partial(DOWNLOAD_HALF, 0xbad);
+	peer_will_reply_with_offset(KFSW_FTP_OP_GET_INFO, KFSW_FTP_STATUS_OK, 0, DOWNLOAD_HALF);
+	link_fake.scripted[0].crc32 = crc;
+	peer_will_send_data(0, download_content, DOWNLOAD_HALF, DOWNLOAD_HALF, crc);
+	peer_will_reply_with_offset(KFSW_FTP_OP_GET_RESULT, KFSW_FTP_STATUS_OK, 0, DOWNLOAD_HALF);
+	link_fake.scripted[2].crc32 = crc;
+	zassert_ok(kfsw_ftp_get_ex(PEER_NODE, "/range", DOWNLOAD_LOCAL, &options, &result));
+	zassert_equal(result.bytes, DOWNLOAD_HALF);
+	zassert_equal(result.crc32, crc);
+	zassert_equal(file_size_of(DOWNLOAD_FULL), DOWNLOAD_HALF);
+	zassert_equal(link_fake.sent[0].opcode, KFSW_FTP_OP_GET_EXT_REQUEST);
+	zassert_equal(link_fake.sent[0].flags, KFSW_FTP_FLAG_RANGE);
+	zassert_equal(link_fake.sent[0].offset, 0);
+	zassert_equal(sys_get_be32(link_fake.sent_options), 1);
+	zassert_equal(sys_get_be32(link_fake.sent_options + 4), 123);
+	zassert_equal(sys_get_be32(link_fake.sent_options + 8), DOWNLOAD_HALF);
+	struct kfsw_ftp_status status;
+	zassert_ok(kfsw_ftp_status_query(LOCAL_NODE, false, &status));
+	zassert_equal(status.bytes_done, DOWNLOAD_HALF);
+	zassert_false(status.active);
+	zassert_equal(status.last_error, 0);
+}
+
+ZTEST(kfsw_ftp_client_link, test_range_crc_failure_preserves_destination)
+{
+	struct kfsw_ftp_options options = {.range = true, .length = DOWNLOAD_HALF};
+	struct kfsw_ftp_transfer_result result;
+	write_local_file(DOWNLOAD_LOCAL, 3);
+	peer_will_reply_with_offset(KFSW_FTP_OP_GET_INFO, KFSW_FTP_STATUS_OK, 0, DOWNLOAD_HALF);
+	link_fake.scripted[0].crc32 = 0xbad;
+	peer_will_send_data(0, download_content, DOWNLOAD_HALF, DOWNLOAD_HALF, 0xbad);
+	peer_will_reply_with_offset(KFSW_FTP_OP_GET_RESULT, KFSW_FTP_STATUS_OK, 0, DOWNLOAD_HALF);
+	link_fake.scripted[2].crc32 = 0xbad;
+	zassert_equal(kfsw_ftp_get_ex(PEER_NODE, "/range", DOWNLOAD_LOCAL, &options, &result),
+		      -EILSEQ);
+	zassert_equal(file_size_of(DOWNLOAD_FULL), 3);
+	zassert_false(file_exists(DOWNLOAD_FULL ".part.map"));
+}
+
+ZTEST(kfsw_ftp_client_link, test_old_server_rejects_extensions_without_fallback)
+{
+	struct kfsw_ftp_options options = {.gap_ms = 1};
+	struct kfsw_ftp_transfer_result result;
+	struct kfsw_ftp_status status;
+	/* Frozen old codec boundary: opcodes >17 produce GET_RESULT,
+	 * UNSUPPORTED, request ID zero (the old decoder never decoded the ID). */
+	link_fake.legacy_rejection = true;
+	peer_will_reply(KFSW_FTP_OP_GET_RESULT, KFSW_FTP_STATUS_UNSUPPORTED);
+	zassert_equal(kfsw_ftp_get_ex(PEER_NODE, "/range", DOWNLOAD_LOCAL, &options, &result),
+		      -ENOTSUP);
+	zassert_equal(link_fake.sends, 1);
+	peer_will_reply(KFSW_FTP_OP_GET_RESULT, KFSW_FTP_STATUS_UNSUPPORTED);
+	write_local_file(UPLOAD_LOCAL, 8);
+	zassert_equal(kfsw_ftp_put_ex(PEER_NODE, UPLOAD_LOCAL, UPLOAD_REMOTE, &options, &result),
+		      -ENOTSUP);
+	zassert_equal(link_fake.sends, 2);
+	peer_will_reply(KFSW_FTP_OP_GET_RESULT, KFSW_FTP_STATUS_UNSUPPORTED);
+	zassert_equal(kfsw_ftp_status_query(PEER_NODE, true, &status), -ENOTSUP);
+	zassert_equal(link_fake.sends, 3);
+}
+
+ZTEST(kfsw_ftp_client_link, test_remote_status_decodes_both_sides_and_rejects_bad_payload)
+{
+	uint8_t payload[8];
+	struct kfsw_ftp_status status;
+	sys_put_be32(123, payload);
+	sys_put_be32((uint32_t)-EIO, payload + 4);
+	for (int side = 0; side < 2; side++) {
+		peer_will_reply_with_offset(KFSW_FTP_OP_STATUS_RESPONSE, 0, 8, 10);
+		struct kfsw_ftp_message *reply = &link_fake.scripted[side];
+		reply->flags = 1;
+		reply->crc32 = 456;
+		reply->data = payload;
+		reply->data_size = sizeof(payload);
+		zassert_ok(kfsw_ftp_status_query(PEER_NODE, side, &status));
+		zassert_equal(link_fake.sent[side].flags, side);
+		zassert_true(status.active);
+		zassert_equal(status.bytes_done, 8);
+		zassert_equal(status.bytes_total, 10);
+		zassert_equal(status.request_id, 123);
+		zassert_equal(status.rate_Bps, 456);
+		zassert_equal(status.last_error, -EIO);
+	}
+	peer_will_reply(KFSW_FTP_OP_STATUS_RESPONSE, 0);
+	zassert_equal(kfsw_ftp_status_query(PEER_NODE, true, &status), -EBADMSG);
+}
+
+ZTEST(kfsw_ftp_client_link, test_invalid_options_do_not_open_connections)
+{
+	struct kfsw_ftp_transfer_result result;
+	struct kfsw_ftp_options options = {.gap_ms = CONFIG_KFSW_FTP_MAX_GAP_MS + 1U};
+	zassert_equal(kfsw_ftp_get_ex(PEER_NODE, "/range", DOWNLOAD_LOCAL, &options, &result),
+		      -EINVAL);
+	options = (struct kfsw_ftp_options){.range = true, .offset = UINT32_MAX, .length = 1};
+	zassert_equal(kfsw_ftp_get_ex(PEER_NODE, "/range", DOWNLOAD_LOCAL, &options, &result),
+		      -EINVAL);
+	options.offset = 0;
+	zassert_equal(kfsw_ftp_put_ex(PEER_NODE, UPLOAD_LOCAL, UPLOAD_REMOTE, &options, &result),
+		      -EINVAL);
+	zassert_equal(link_fake.connects, 0);
+}
+
+ZTEST(kfsw_ftp_client_link, test_paced_upload_uses_extended_opcode_and_keeps_resume)
+{
+	struct kfsw_ftp_options options = {.gap_ms = 5};
+	struct kfsw_ftp_transfer_result result;
+	uint8_t content[8];
+	memset(content, 0xA5, sizeof(content));
+	uint32_t crc = crc32_ieee(content, sizeof(content));
+	write_local_file(UPLOAD_LOCAL, sizeof(content));
+	peer_will_reply_with_offset(KFSW_FTP_OP_PUT_READY, 0, 4, sizeof(content));
+	peer_will_reply_with_offset(KFSW_FTP_OP_PUT_RESULT, 0, 0, sizeof(content));
+	link_fake.scripted[1].crc32 = crc;
+	zassert_ok(kfsw_ftp_put_ex(PEER_NODE, UPLOAD_LOCAL, UPLOAD_REMOTE, &options, &result));
+	zassert_equal(link_fake.sent[0].opcode, KFSW_FTP_OP_PUT_EXT_REQUEST);
+	zassert_equal(link_fake.sent[0].flags, KFSW_FTP_FLAG_RESUME);
+	zassert_equal(sys_get_be32(link_fake.sent_options), 5);
+	zassert_equal(link_fake.sent[1].offset, 4);
+	zassert_equal(link_fake.sent[1].data_size, 4);
+	zassert_equal(result.bytes, 8);
+	zassert_true(result.duration_ms >= 5);
+	struct kfsw_ftp_status status;
+	zassert_ok(kfsw_ftp_status_local(false, &status));
+	zassert_equal(status.bytes_done, 8);
+	zassert_equal(status.bytes_total, 8);
+	zassert_true(status.rate_Bps > 0 && status.rate_Bps <= 800);
 }

@@ -1058,6 +1058,84 @@ writes <path>.part               <- DATA (next offset)
 The receiving side always writes `<path>.part`, syncs it, checks it and renames
 it. An existing file is left alone until the rename.
 
+### Ranges, pacing and status (B071)
+
+`ftp get <node> <remote> <local> [gap_ms [offset length]]` downloads a
+whole file with an optional inter-block gap, or exactly `length` bytes starting
+at `offset`. A range replaces the local destination with those bytes after the
+same temporary-file sync, size and IEEE CRC32 checks as a whole download. Its
+CRC covers the selected bytes, and DATA offsets start at zero within the range.
+Ranges never resume; an interrupted range leaves a partial without a resume
+note. A range outside the file is refused, with no clipping. Zero length is
+valid through EOF. Arithmetic overflow and ranges over
+`CONFIG_KFSW_FTP_MAX_RANGE_BYTES` are refused. The **PROVISIONAL** default
+maximum is **1048576 bytes (1 MiB)**.
+
+`ftp put <node> <local> <remote> [gap_ms]` adds the same pacing to uploads.
+The sender sleeps before every DATA block, including the first; zero adds no
+delay. The **PROVISIONAL** maximum gap is **250 ms**, configured by
+`CONFIG_KFSW_FTP_MAX_GAP_MS` (build-time range 0..500 ms). This is an inter-block
+gap, not a byte-rate guarantee: block size, storage and link delays affect the
+observed rate. At the standard 192-byte block size, 250 ms limits file payload
+to at most 768 bytes/s. Link/RDP retransmission traffic is additional. Pacing
+applies per transfer, in both directions. Firmware uploads still pass the B041
+activation authority checks before opening the slot and again before activation.
+
+`ftp status [node] <client|server>` reads the latest transfer on that side:
+request ID, active/idle, bytes done/total, average bytes/s and last negative
+errno. Before the first transfer all fields are zero. Snapshots persist until
+the next transfer or reboot; queries do not replace them. Active includes final
+verification and commit. Resumed bytes count toward progress, but the rate counts
+only bytes moved during the current attempt, averaged over that attempt's elapsed
+uptime (including setup). Rate is zero until elapsed time is nonzero and freezes
+at completion. Percent progress can be derived from done/total; zero-total
+transfers have no meaningful percentage. Local queries do not wait for the
+client mutex. A second CSP connection can query either side while the server
+worker transfers data; other overlapping operations still receive busy.
+
+The C API provides `kfsw_ftp_get_ex()` / `kfsw_ftp_put_ex()` with
+`struct kfsw_ftp_options`, plus `kfsw_ftp_status_local()` and
+`kfsw_ftp_status_query()`. Passing NULL options preserves the legacy wire
+requests, as do the original get/put functions and shell forms without options.
+Explicit options use the extended opcodes even when all values are zero.
+
+#### Wire extensions
+
+Version remains 1 and the 24-byte big-endian header is unchanged. Existing
+opcodes 1..17, field numbers and PARAM offsets are unchanged. New opcodes:
+
+| Number | Meaning |
+| --- | --- |
+| 18 | Extended GET request |
+| 19 | Extended PUT request |
+| 20 | Transfer status request |
+| 21 | Transfer status response |
+
+Extended GET/PUT carry exactly 12 data bytes: BE32 gap in ms at payload offset
+0, BE32 source offset at 4, BE32 range length at 8. Flag bit 0 retains resume;
+new bit 1 selects a GET range. Range and resume cannot be combined. Without
+range, source offset and length must both be zero. Range header offset, size
+and CRC must be zero. Replies and DATA retain opcodes 9..15; range GET_INFO
+carries range length, range CRC and zero offset. Extended PUT follows the
+original firmware/ordinary-file dispatch and authority policy.
+
+Status requests have no path/data and all header payload fields zero; flags
+select 0=client or 1=server. Responses echo the query request ID, set flag bit 0
+while active, and put bytes done, total and rate B/s in the header offset,
+total_size and crc32 fields respectively. The eight-byte data payload holds
+BE32 transfer request ID followed by the last signed errno encoded as BE32
+two's complement. The header status is the query result, separate from the
+transfer's retained last error. Malformed queries receive INVALID_REQUEST.
+
+Old clients continue using original requests on new servers; new clients use
+original requests on old servers when no options are requested. An old server's
+codec rejects opcodes above 17 and replies GET_RESULT/UNSUPPORTED with request
+ID zero. Extended requests and status recognize that refusal and return
+`-ENOTSUP`, with no retry or fallback that could silently ignore a range or
+pacing constraint. Tests cover both mixed-version wire directions using the
+frozen pre-B071 codec and scripted transport; they do not simulate two live CSP
+routers.
+
 ### Resuming a transfer
 
 A transfer interrupted by a lost link continues when the same file is asked
