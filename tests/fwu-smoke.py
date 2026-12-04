@@ -66,6 +66,9 @@ def build_nodes(work, protocol, version, env, default_ground):
         if name != 'kfsw-ops' or not default_ground:
             settings.update(KFSW_EXTRA_KCONFIG=common,
                             KFSW_EXTRA_OVERLAY=str(REPO / 'tests/support/fwu-native.overlay'))
+        if name == 'kfsw-gnd-uhf':
+            # This fixture uploads from node 19 through the target's KISS ingress.
+            settings['KFSW_EXTRA_KCONFIG'] += '\nCONFIG_KFSW_AUTHORITY_ACTIVATION="19@KISS"'
         with config.open('a') as stream:
             for key, value in settings.items():
                 stream.write(f'{key}={shlex.quote(value)}\n')
@@ -138,11 +141,17 @@ def lite_transfer(source, target, path, size, contacts):
     else:
         raise AssertionError('Upload did not finish within the bounded contact attempts')
     require(state[1] == 'receiving' and accepted == size, 'Upload implicitly verified or activated')
-    source.command('fwu_lite flash 16', r'Image activation failed')
+    source.command('fwu_lite flash 16', r'Image activation (?:failed|outcome-unknown)')
+    target.command('fwu_lite status', r'state: receiving')
     source.command('fwu_lite validate 16', r'Stored image verified; activation not requested', timeout=30)
     target.command('fwu_lite status', r'state: verified')
     for _ in range(2):
-        source.command('fwu_lite flash 16', r'Node 16 image ready; swap scheduled: no', timeout=30)
+        activation = source.command(
+            'fwu_lite flash 16',
+            r'Node 16 activation accepted; swap scheduled: no|Image activation outcome-unknown',
+            timeout=30)[0]
+        if activation.startswith('Image activation outcome-unknown'):
+            break  # Reconcile the target state below, without retrying activation.
     target.command('fwu_lite status', r'state: ready')
     if contacts:
         require(any(0 < accepted < size for accepted in progress), 'No partial contact was observed')

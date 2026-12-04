@@ -308,7 +308,7 @@ node1_expected=(
     # Remote commands answer one field per line, after the node they came from.
     "node: 2"
     "free_bytes: "
-    "recorded: "
+    "rec: "
     "data: "
     "event_tail: failed, no record at age 999"
     "ready: 1"

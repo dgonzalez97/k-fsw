@@ -189,7 +189,7 @@ interface; two Linux nodes talk through a PTY pair or a virtual CAN bus.
 
 ## Interrupt UART transport
 
-`CONFIG_KFSW_CSP_UART_INTERRUPT_DRIVEN` enables whole-frame TX admission in
+`CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT` enables whole-frame TX admission in
 kfsw-comms. The caller encodes one KISS frame into static storage, including
 the same CRC and escaping as libcsp. A successful send means the complete
 frame was admitted, and the CSP packet is released. Admission failure keeps
@@ -255,7 +255,7 @@ scheduler latency; the provisional zero-wait default avoids blocking.
 
 Board verification has **NOT RUN** for this change. With the existing dedicated
 UART wiring, record `comms uart info` before and after bidirectional
-`comms uart test <peer>`, the existing UART/KISS functional smoke test, maximum
+`comms uart test <node>`, the existing UART/KISS functional smoke test, maximum
 escaped frames, queue overload, and a disconnected or stalled transmitter.
 Confirm no partial-frame admission, continued RX after load, bounded ISR timing,
 and visible timeout/error counters. Compare sustained goodput with the prior
@@ -489,7 +489,8 @@ node 10                         router                         node 11
 
 ## Route table
 
-`CONFIG_KFSW_CSP_ROUTE_TABLE` uses the libcsp parser's syntax:
+The persistent `route_table` parameter uses the libcsp parser's syntax.
+`CONFIG_KFSW_CSP_ROUTE_TABLE` supplies its factory default:
 
 ```text
 destination[/prefix-length] interface [via], next-entry
@@ -505,12 +506,15 @@ prefixes. Two entries with the same destination and prefix are both used, not
 tried in order. `via` is the link-layer next hop; KISS ignores it, but `csp
 routes` still shows it.
 
-Ground node files can set the same table with `KFSW_CSP_ROUTES`. At startup
-the table is checked with `csp_rtable_check()`, the interface names, the
-parser's 99-character limit and the table size, and only then loaded. A bad
-table fails initialization.
+Ground node files can set the factory default with `KFSW_CSP_ROUTES`. A saved,
+nonempty `route_table` takes precedence; changing it takes effect at the next boot.
+Use `param get route_table` to inspect the configured value and `csp routes`
+to inspect the active routes. At startup the table is checked with
+`csp_rtable_check()`, the interface names, the parser's 99-character limit and
+the table size, and only then loaded. A bad compiled table fails initialization;
+a rejected saved table logs an error and restores the compiled routes. An empty
+parameter selects the compiled routes. Golden uses only the compiled routes.
 
-`KFSW_CSP_ROUTES` selects routes, and `csp routes` shows the result.
 `comms uart test <node>` requires the destination and checks that its route
 uses a UART. The optional `KFSW_LOCAL_LINK` in a ground node file connects
 two local processes; it never enters firmware configuration.
@@ -526,8 +530,8 @@ packets to the router. KISS doesn't guarantee delivery or ordering; K-FSW uses C
 CRC32 to detect corruption and RDP for file transfers.
 
 - KFSW-Linux uses libcsp's Zephyr USART driver on a native_sim PTY.
-- The NUCLEO-L496ZG passes USART3 bytes from the interrupt handler to libcsp's
-  KISS decoder, which avoids overruns.
+- The NUCLEO-L496ZG uses the interrupt UART transport above: USART3 RX bytes
+  are buffered in the interrupt handler and decoded in worker context.
 
 The reference profiles use 115200 8N1 and the Holybro profiles 57600. See the
 [KISS interface](https://github.com/dgonzalez97/kfsw-libcsp/blob/kfsw/include/csp/interfaces/csp_if_kiss.h)
