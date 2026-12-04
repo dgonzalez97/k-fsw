@@ -83,11 +83,13 @@ config SHELL_PROMPT_BUFF_SIZE
 	default 40 if KFSW_DEBUG_SHELL
 
 # Startup supervision ordering (provisional, pending characterisation):
-# CSP router 0, health supervisor 1, main 2, system workqueue 3. The main
-# thread runs below the supervisor, so a startup stage that spins cannot hide
-# its own expiry.
+# CSP router 0, health supervisor 1, system workqueue 2, main 3. The supervisor
+# is above both, so neither a spinning work item nor a spinning startup stage
+# hides from it; the workqueue is above main, so a long non-blocking startup
+# stage (a flash walk) cannot starve the sys_workq heartbeat and be misread as
+# a stuck queue.
 configdefault MAIN_THREAD_PRIORITY
-	default 2 if KFSW_HEALTH
+	default 3 if KFSW_HEALTH
 
 source "Kconfig.zephyr"
 
@@ -108,7 +110,10 @@ if KFSW_APP_STARTUP_SUPERVISION
 
 config KFSW_APP_STAGE_IDENTITY_MS
 	int "Budget: identity and composition inspection (provisional)"
-	default 1000
+	default 2000
+	help
+	  Starts when startup supervision begins, so it includes the takeover
+	  wait (CONFIG_KFSW_HEALTH_TAKEOVER_TIMEOUT_MS); keep it above that.
 	range 10 600000
 
 config KFSW_APP_STAGE_STORAGE_MS

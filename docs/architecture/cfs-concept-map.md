@@ -140,11 +140,11 @@ items on Zephyr's system workqueue:
 
 | Priority | Runs there |
 | --- | --- |
-| System workqueue (3 when health is on, else cooperative) | Watchdog keep-alive until health takes over, health `sys_workq` heartbeat, resource monitor, scrub, ground watchdog |
+| System workqueue (2 when health is on, else cooperative) | Watchdog keep-alive until health takes over, health `sys_workq` heartbeat, resource monitor, scrub, ground watchdog |
 | 0 | CSP router (`KFSW_CSP_ROUTER_PRIORITY`) |
 | 1 | Health supervisor (`KFSW_HEALTH_SUPERVISOR_PRIORITY`), PARAM descriptor server |
-| 2 | The `main()` loop when health is on (0 otherwise), command server, FTP |
-| 3 | PARAM value server, HK server, remote execution, FWU lite, radio codec |
+| 2 | Command server, FTP |
+| 3 | The `main()` loop when health is on (0 otherwise), PARAM value server, HK server, remote execution, FWU lite, radio codec |
 | 4 | HK collector, limits (own workqueue) |
 | 5 and below | File based operations, the temperature example, the journal, the remote log server |
 

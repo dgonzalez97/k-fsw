@@ -1422,8 +1422,8 @@ why it is the independent watchdog and not `watchdog0`.
 Health decides when the hardware watchdog is fed. Evaluation runs in a
 preemptible thread named `health`, at `CONFIG_KFSW_HEALTH_SUPERVISOR_PRIORITY`
 (default 1). It does not run on the system workqueue. Provisional priority
-order, lowest number first: CSP router 0, supervisor 1, main 2, system
-workqueue 3. When the queue heartbeat is on, the build requires the system
+order, lowest number first: CSP router 0, supervisor 1, system workqueue 2,
+main 3. When the queue heartbeat is on, the build requires the system
 workqueue's priority number to be greater than the supervisor's.
 
 Each watched component has a deadline. While all of them report in time,

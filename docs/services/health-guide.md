@@ -21,9 +21,11 @@ service on explicitly on `native_sim`.
 Deadline checks run in a preemptible thread named `health`, at
 `CONFIG_KFSW_HEALTH_SUPERVISOR_PRIORITY` (default 1). They do not run on the
 system workqueue. Provisional priority order, lowest number first: CSP
-router 0 (`CONFIG_KFSW_CSP_ROUTER_PRIORITY`), supervisor 1, main 2
-(`CONFIG_MAIN_THREAD_PRIORITY` when health is on), system workqueue 3
-(`CONFIG_SYSTEM_WORKQUEUE_PRIORITY` when the queue heartbeat is on). The
+router 0 (`CONFIG_KFSW_CSP_ROUTER_PRIORITY`), supervisor 1, system
+workqueue 2 (`CONFIG_SYSTEM_WORKQUEUE_PRIORITY` when the queue heartbeat is
+on), main 3 (`CONFIG_MAIN_THREAD_PRIORITY` when health is on). The queue sits
+above main so a long non-blocking startup stage cannot starve the `sys_workq`
+heartbeat and be reported as a stuck queue. The
 build requires the supervisor priority to be 0 or above. When the queue
 heartbeat is on, it also requires the system workqueue's priority number to
 be greater than the supervisor's, so a busy work item cannot starve the
@@ -135,7 +137,7 @@ except the boot-delay allowance, which is 10 to 60000 ms.
 
 | ID | Name | What the budget covers | Symbol | Default |
 | --- | --- | --- | --- | --- |
-| 1 | `identity` | Identity and composition inspection | `CONFIG_KFSW_APP_STAGE_IDENTITY_MS` | 1000 ms |
+| 1 | `identity` | Takeover wait, identity and composition inspection | `CONFIG_KFSW_APP_STAGE_IDENTITY_MS` | 2000 ms (above the 1000 ms takeover limit) |
 | 2 | `storage` | Persistent storage initialization and mount | `CONFIG_KFSW_APP_STAGE_STORAGE_MS` | 30000 ms |
 | 3 | `boot` | Boot diagnostics and image confirmation | `CONFIG_KFSW_APP_STAGE_BOOT_MS` | 5000 ms |
 | 4 | `tmp` | Temporary filesystem mount | `CONFIG_KFSW_APP_STAGE_TMP_MS` | 5000 ms |

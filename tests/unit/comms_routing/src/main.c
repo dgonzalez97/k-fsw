@@ -71,6 +71,22 @@ ZTEST(comms_routing, test_strict_syntax_rejects_what_libcsp_would_let_through)
 	zassert_equal(kfsw_csp_route_table_check("4294967306 KISS_1", NULL), CSP_ERR_INVAL);
 	zassert_equal(kfsw_csp_route_table_check("", NULL), CSP_ERR_INVAL);
 
+	/* The netmask limit is this CSP version's host bits: one past it, and a
+	 * single digit above a small limit (CSP 1 has 5), are refused. */
+	zassert_equal(kfsw_csp_route_table_syntax_check("0/0 KISS_1", NULL), CSP_ERR_NONE);
+	if (KFSW_CSP_HOST_BITS < 10U) {
+		char table[16];
+
+		snprintk(table, sizeof(table), "0/%u KISS_1", KFSW_CSP_HOST_BITS);
+		zassert_equal(kfsw_csp_route_table_syntax_check(table, NULL), CSP_ERR_NONE);
+		snprintk(table, sizeof(table), "0/%u KISS_1", KFSW_CSP_HOST_BITS + 1U);
+		zassert_equal(kfsw_csp_route_table_syntax_check(table, NULL), CSP_ERR_INVAL,
+			      "a netmask above the host bits passed");
+		zassert_equal(kfsw_csp_route_table_syntax_check("0/9 KISS_1", NULL), CSP_ERR_INVAL,
+			      "a single digit above the host bits passed");
+	}
+	zassert_equal(kfsw_csp_route_table_syntax_check("0/99 KISS_1", NULL), CSP_ERR_INVAL);
+
 	/* Every form the configs use is still accepted. */
 	zassert_equal(kfsw_csp_route_table_syntax_check("0/0 KISS_1", &entries), CSP_ERR_NONE);
 	zassert_equal(entries, 1U);
