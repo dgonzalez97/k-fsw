@@ -15,6 +15,8 @@
 #include <kfsw/services/parameter.h>
 #include <kfsw/testing/parameter_definitions.h>
 
+#include "../fixtures/v1_2_3_snapshot.h"
+
 #include "parameter_internal.h"
 
 #define STORAGE_PARTITION_NODE DT_CHOSEN(kfsw_storage_partition)
@@ -23,7 +25,8 @@
 #define SNAPSHOT_PATH SNAPSHOT_DIRECTORY "/parameters.dat"
 #define SNAPSHOT_HEADER_SIZE 20U
 #define SNAPSHOT_CRC_OFFSET 16U
-#define SNAPSHOT_MAX_SIZE 256U
+/* Room for the v1.2.3 fixture and a current-schema save of every table here. */
+#define SNAPSHOT_MAX_SIZE 1024U
 /* Entry overhead in the snapshot: the name length, the type, and the value
  * length as a big-endian u16. */
 #define SNAPSHOT_ENTRY_HEADER_SIZE 4U
@@ -165,6 +168,133 @@ static size_t find_snapshot_entry(const char *name, size_t size)
 	return SIZE_MAX;
 }
 
+/* ------------------------------------------------ v1.2.3 snapshot migration
+ *
+ * The current schema of core table 23 ("migration"). Each entry evolved from
+ * the old schema the release writer saved (fixtures/v1_2_3_writer.c) in one
+ * way; KPAR v1 best-effort loading decides each entry's outcome. The full
+ * outcome table is in fixtures/README.md.
+ */
+#define M_DEFAULT 7U
+static uint32_t m_same, m_moved, m_new_name, m_validated, m_unpersisted, m_owner, m_read_only,
+	m_hex, m_added;
+static int32_t m_signed;
+static uint8_t m_data[6];
+static char m_str_fit[8];
+static char m_str_long[8];
+static unsigned int same_changed;
+static unsigned int signed_changed;
+
+static void on_same_changed(const union kfsw_param_scalar *value)
+{
+	ARG_UNUSED(value);
+	same_changed++;
+}
+
+static void on_signed_changed(const union kfsw_param_scalar *value)
+{
+	ARG_UNUSED(value);
+	signed_changed++;
+}
+
+/* The current release accepts at most 10; the old one saved 50. */
+static int validate_small(const union kfsw_param_scalar *value)
+{
+	return (value->u32 <= 10U) ? 0 : -EINVAL;
+}
+
+#define M_U32(off, var, nm, fl)                                                                    \
+	{                                                                                          \
+		.offset = (off), .type = KFSW_PARAM_U32, .flags = (fl), .name = (nm),              \
+		.value = &(var), .default_value = {                                                \
+			.u32 = M_DEFAULT                                                           \
+		}                                                                                  \
+	}
+
+static const struct kfsw_param_definition migration_current[] = {
+	{.offset = 0x00,
+	 .type = KFSW_PARAM_U32,
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
+	 .name = "m_same",
+	 .value = &m_same,
+	 .default_value = {.u32 = M_DEFAULT},
+	 .changed = on_same_changed},
+	/* m_removed is gone; m_old_name became m_new_name. */
+	M_U32(0x0c, m_new_name, "m_new_name", KFSW_PARAM_FLAG_PERSISTENT),
+	{.offset = 0x10,
+	 .type = KFSW_PARAM_I32,
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
+	 .name = "m_signed",
+	 .value = &m_signed,
+	 .default_value = {.i32 = (int32_t)M_DEFAULT},
+	 .changed = on_signed_changed},
+	{.offset = 0x14,
+	 .type = KFSW_PARAM_U32,
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
+	 .name = "m_validated",
+	 .value = &m_validated,
+	 .default_value = {.u32 = M_DEFAULT},
+	 .validate = validate_small},
+	M_U32(0x18, m_unpersisted, "m_unpersisted", 0U),
+	M_U32(0x1c, m_owner, "m_owner", KFSW_PARAM_FLAG_PERSISTENT | KFSW_PARAM_FLAG_OWNER_STORE),
+	M_U32(0x20, m_read_only, "m_read_only",
+	      KFSW_PARAM_FLAG_PERSISTENT | KFSW_PARAM_FLAG_READ_ONLY),
+	{.offset = 0x24,
+	 .type = KFSW_PARAM_X32,
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
+	 .name = "m_hex",
+	 .value = &m_hex,
+	 .default_value = {.u32 = M_DEFAULT}},
+	{.offset = 0x28,
+	 .type = KFSW_PARAM_DATA,
+	 .capacity = sizeof(m_data),
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
+	 .name = "m_data",
+	 .value = m_data},
+	{.offset = 0x40,
+	 .type = KFSW_PARAM_STRING,
+	 .capacity = sizeof(m_str_fit),
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
+	 .name = "m_str_fit",
+	 .value = m_str_fit,
+	 .default_text = "dflt"},
+	{.offset = 0x48,
+	 .type = KFSW_PARAM_STRING,
+	 .capacity = sizeof(m_str_long),
+	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
+	 .name = "m_str_long",
+	 .value = m_str_long,
+	 .default_text = "dflt"},
+	/* Moved from offset 0x04: the snapshot is keyed by name, not ID. */
+	M_U32(0x50, m_moved, "m_moved", KFSW_PARAM_FLAG_PERSISTENT),
+	/* New in the current schema; absent from the old file. */
+	M_U32(0x54, m_added, "m_added", KFSW_PARAM_FLAG_PERSISTENT),
+};
+
+static const struct kfsw_param_definition_set migration_current_set = {
+	.table = 23U,
+	.name = "migration",
+	.definitions = migration_current,
+	.count = ARRAY_SIZE(migration_current),
+};
+
+/* Every migration value set to one number, written straight to the storage
+ * the test owns: restore_defaults skips non-persistent and owner-store
+ * entries, and the read-only one cannot be set through the API. */
+static void seed_migration(uint32_t number, const char *text)
+{
+	m_same = m_moved = m_new_name = m_validated = m_unpersisted = number;
+	m_owner = m_read_only = m_hex = m_added = number;
+	m_signed = (int32_t)number;
+	memset(m_data, (int)(number & 0xffU), sizeof(m_data));
+	(void)strncpy(m_str_fit, text, sizeof(m_str_fit) - 1U);
+	m_str_fit[sizeof(m_str_fit) - 1U] = '\0';
+	(void)strncpy(m_str_long, text, sizeof(m_str_long) - 1U);
+	m_str_long[sizeof(m_str_long) - 1U] = '\0';
+	same_changed = 0U;
+	signed_changed = 0U;
+}
+
 static void *persistence_setup(void)
 {
 	const struct kfsw_param_definition_set *const parameter_sets[] = {
@@ -172,6 +302,8 @@ static void *persistence_setup(void)
 		&kfsw_test_param_definitions,
 		/* Include the service's own table, which has param_autosave. */
 		&kfsw_param_param_definitions,
+		/* The current schema the v1.2.3 fixture is loaded into. */
+		&migration_current_set,
 	};
 
 	erase_storage_partition();
@@ -221,7 +353,10 @@ static bool accumulate_entry_size(const struct kfsw_param_info *info, void *cont
 	size_t *total = context;
 	size_t value_size;
 
-	if (((info->flags & KFSW_PARAM_FLAG_PERSISTENT) == 0U) || (info->node != 0U)) {
+	/* Owner-store values live with their owner, not in the snapshot; a
+	 * persistent read-only value is still in it. */
+	if (((info->flags & KFSW_PARAM_FLAG_PERSISTENT) == 0U) || (info->node != 0U) ||
+	    ((info->flags & KFSW_PARAM_FLAG_OWNER_STORE) != 0U)) {
 		return true;
 	}
 
@@ -399,20 +534,37 @@ ZTEST(param_persistence, test_restored_log_level_is_applied)
 
 ZTEST(param_persistence, test_invalid_owner_value_is_ignored)
 {
+	static uint8_t checked[sizeof(snapshot)];
 	struct kfsw_param_value value;
 	size_t entry_offset;
+	size_t value_offset;
 	size_t size;
+
+	/* Off before anything is set: with autosave on, setting the sentinel below
+	 * saved a fresh snapshot over the crafted one, so the load read a valid 3
+	 * and the test passed without ever loading the invalid value. */
+	set_u8("param_autosave", 0U);
 
 	set_u8("log_level", 2U);
 	zassert_ok(kfsw_param_persist_save(), "save failed");
 	size = read_snapshot();
 	entry_offset = find_snapshot_entry("log_level", size);
 	zassert_not_equal(entry_offset, SIZE_MAX, "log level entry missing");
-	snapshot[entry_offset + 4U + strlen("log_level")] = 5U;
+	value_offset = entry_offset + 4U + strlen("log_level");
+	snapshot[value_offset] = 5U;
 	update_snapshot_crc(size);
 	write_snapshot(size);
 
 	set_u8("log_level", 3U);
+
+	/* Right before loading: the file on disk is still the crafted one, with a
+	 * valid CRC and the invalid owner value. */
+	zassert_equal(read_snapshot(), size, "the snapshot changed size before the load");
+	zassert_equal(snapshot[value_offset], 5U, "the invalid value is no longer on disk");
+	memcpy(checked, snapshot, size);
+	update_snapshot_crc(size);
+	zassert_mem_equal(checked, snapshot, size, "the crafted snapshot's CRC is not valid");
+
 	zassert_ok(kfsw_param_persist_load(), "an invalid value rejected the snapshot");
 	zassert_ok(kfsw_param_get("log_level", &value));
 	zassert_equal(value.scalar.u8, 3U, "an invalid value changed the stored value");
@@ -653,4 +805,96 @@ ZTEST(param_persistence, test_a_remote_persistent_write_is_reported_for_saving)
 		zassert_false(kfsw_param_take_persistent_accepted(),
 			      "a value that is not persistent was reported for saving");
 	}
+}
+static void write_fixture(void)
+{
+	zassert_true(sizeof(v1_2_3_snapshot) <= sizeof(snapshot), "fixture larger than buffer");
+	memcpy(snapshot, v1_2_3_snapshot, sizeof(v1_2_3_snapshot));
+	write_snapshot(sizeof(v1_2_3_snapshot));
+}
+
+static void assert_fixture_on_disk(const char *when)
+{
+	zassert_equal(read_snapshot(), sizeof(v1_2_3_snapshot), "fixture length changed %s", when);
+	zassert_mem_equal(snapshot, v1_2_3_snapshot, sizeof(v1_2_3_snapshot),
+			  "fixture bytes changed %s", when);
+}
+
+/* Outcomes after loading the v1.2.3 file over RAM value `kept` / text `kept_text`. */
+static void assert_migration_outcomes(uint32_t kept, const char *kept_text)
+{
+	struct kfsw_param_value value;
+	uint8_t kept_data[sizeof(m_data)];
+
+	/* Restored. */
+	zassert_equal(m_same, 1001U, "same name and encoding was not restored");
+	zassert_equal(m_moved, 1002U, "a moved ID was not restored by name");
+	zassert_equal(m_read_only, 1012U, "a persistent read-only value was not restored");
+	zassert_equal(m_hex, 0xDEADBEEFU, "U32 bits were not restored into X32");
+	zassert_str_equal(m_str_fit, "short", "a string that still fits was not restored");
+
+	/* Retained. */
+	zassert_equal(m_new_name, kept, "a renamed entry took the old name's value");
+	zassert_equal(m_signed, (int32_t)kept, "U32 was restored into I32");
+	zassert_equal(m_validated, kept, "a value the current validator rejects was restored");
+	zassert_equal(m_unpersisted, kept, "a no longer persistent value was restored");
+	zassert_equal(m_owner, kept, "an owner-store value was restored from the snapshot");
+	zassert_equal(m_added, kept, "a new entry changed although the file lacks it");
+	memset(kept_data, (int)(kept & 0xffU), sizeof(kept_data));
+	zassert_mem_equal(m_data, kept_data, sizeof(m_data), "DATA of another capacity restored");
+	zassert_str_equal(m_str_long, kept_text, "a string too long for its capacity was restored");
+
+	/* Removed and renamed names do not reappear. */
+	zassert_equal(kfsw_param_get("m_removed", &value), -ENOENT);
+	zassert_equal(kfsw_param_get("m_old_name", &value), -ENOENT);
+
+	/* Callbacks: only for entries that were applied. */
+	zassert_true(same_changed > 0U, "a restored entry did not notify its owner");
+	zassert_equal(signed_changed, 0U, "a skipped entry notified its owner");
+
+	/* Inherited entries from the release tables. */
+	zassert_equal(get_u32("test_u32"), 777U, "test_u32 was not restored");
+	zassert_equal(get_i32("test_i32"), -7, "test_i32 was not restored");
+	zassert_ok(kfsw_param_get("test_hex", &value));
+	zassert_equal(value.scalar.u32, 0xA5A5A5A5U, "test_hex was not restored");
+	zassert_ok(kfsw_param_get("log_level", &value));
+	zassert_equal(value.scalar.u8, 4U, "log_level was not restored");
+	zassert_equal(kfsw_log_get_level(), 4U, "the restored log level was not applied");
+	zassert_false(kfsw_param_autosave_enabled(), "the saved autosave setting was not restored");
+}
+
+static void load_fixture_over(uint32_t kept, const char *kept_text)
+{
+	set_u8("param_autosave", 0U);
+	write_fixture();
+	seed_migration(kept, kept_text);
+	assert_fixture_on_disk("before the load");
+
+	zassert_ok(kfsw_param_persist_load(), "the v1.2.3 snapshot was rejected");
+	assert_migration_outcomes(kept, kept_text);
+	assert_fixture_on_disk("by the first load");
+
+	/* A repeated load ends in the same state and leaves the file alone. */
+	seed_migration(kept, kept_text);
+	zassert_ok(kfsw_param_persist_load(), "a repeated load failed");
+	assert_migration_outcomes(kept, kept_text);
+	assert_fixture_on_disk("by the repeated load");
+}
+
+ZTEST(param_persistence, test_v1_2_3_snapshot_over_compiled_defaults)
+{
+	load_fixture_over(M_DEFAULT, "dflt");
+}
+
+ZTEST(param_persistence, test_v1_2_3_snapshot_over_ram_sentinels)
+{
+	/* Neither the defaults nor anything saved, so a retained value is
+	 * told apart from a reset. */
+	load_fixture_over(99U, "sent");
+}
+
+ZTEST(param_persistence, test_v1_2_3_fixture_is_the_frozen_release_artifact)
+{
+	zassert_equal(sizeof(v1_2_3_snapshot), 383U);
+	zassert_mem_equal(v1_2_3_snapshot, "KPAR", 4U, "not a KPAR snapshot");
 }
