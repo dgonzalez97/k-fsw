@@ -60,6 +60,25 @@ def check(build, partition_label, board=None):
             f"image exceeds golden partition by {size - limit} bytes: "
             "the complete recovery image must fit where it is stored"
         )
+    if board == "nucleo_l496zg":
+        for symbol, expected in (("KFSW_HEALTH_SUPERVISOR_PRIORITY", "1"),
+                                 ("SYSTEM_WORKQUEUE_PRIORITY", "2"),
+                                 ("MAIN_THREAD_PRIORITY", "3")):
+            if config.get(f"CONFIG_{symbol}") != expected:
+                failures.append(f"CONFIG_{symbol} must be {expected} for startup supervision")
+        import struct
+        image = (zephyr / "zephyr.signed.bin").read_bytes()
+        header_size = struct.unpack_from("<H", image, 8)[0]
+        body_size = struct.unpack_from("<I", image, 12)[0]
+        reset = struct.unpack_from("<I", image, header_size + 4)[0]
+        start = 0x08000000 + partition.regs[0].addr
+        # The bound the MCUboot hook applies: a thumb address inside the image
+        # body, not merely inside the partition (header and tail excluded).
+        body_start = start + header_size
+        if not (reset & 1 and body_start <= (reset & ~1) < body_start + body_size):
+            failures.append(f"reset vector {reset:#x} is outside the Golden image body")
+        if edt.chosen_node("zephyr,code-partition") != partition:
+            failures.append("Golden must link to its own code partition")
     if failures:
         print("rejected")
         for failure in failures:
@@ -74,6 +93,9 @@ def check(build, partition_label, board=None):
 BOARD_REQUIRED = {
     "nucleo_l496zg": {
         "KFSW_HEALTH": "a recovery image that hangs while starting must reset",
+        "KFSW_CSP_CAN": "recovery must retain the CAN link",
+        "KFSW_CSP_KISS_UART": "recovery must retain the KISS link",
+        "KFSW_BOOT_STORE": "ground must be able to refill the retained flight budget",
         "KFSW_APP_STARTUP_SUPERVISION": "startup stages must be timed in recovery too",
         "KFSW_HEALTH_QUEUE_HEARTBEAT": "a stalled system workqueue must be diagnosed",
         "KFSW_GNDWDT": "the ground watchdog stays separate from health",
@@ -82,7 +104,9 @@ BOARD_REQUIRED = {
 BOARD_FORBIDDEN = {
     "nucleo_l496zg": {
         "KFSW_CSP_LIVENESS": "the CSP probe stays off in recovery",
+        "KFSW_BOOT_BUDGET": "Golden must never schedule its own stable refill",
         "KFSW_HEALTH_TIMING": "timing capture is a bench tool, not flight code",
+        "KFSW_BOOT_CONFIRM_AT_START": "Golden must never confirm slot0",
     },
 }
 
@@ -91,7 +115,8 @@ RECOVERY = {
     "nucleo_l496zg": {
         "confs": ("nucleo-mcuboot.conf", "nucleo-golden.conf"),
         "overlays": ("nucleo-mcuboot-flash.overlay", "nucleo-mcuboot.overlay",
-                     "nucleo-mcuboot-fwu.overlay", "nucleo-can.overlay"),
+                     "nucleo-mcuboot-fwu.overlay", "nucleo-can.overlay",
+                     "nucleo-golden.overlay"),
         "mcuboot_overlays": ("nucleo-mcuboot-flash.overlay",),
         "partition": "kfsw_golden_partition",
         "cmake_args": "",

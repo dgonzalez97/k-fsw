@@ -81,7 +81,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `gndwdt timeout` | 1 | Set the silence allowed: timeout &lt;seconds&gt; | always | `k-fsw/app/src/shell/shell_gndwdt.c` |
 | `golden` | - | Recovery image and the startups left before it. | always | `k-fsw/app/src/shell/shell_golden.c` |
 | `golden status` | 0 | Whether the golden partition holds an image | always | `k-fsw/app/src/shell/shell_golden.c` |
-| `golden install` | 1-2 | Install it and restart: install [node] &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_golden.c` |
+| `golden enter` | 1-2 | Enter recovery and restart: enter [node] &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_golden.c` |
 | `golden attempts` | 0-1 | Startups left before recovery: attempts [count] | always | `k-fsw/app/src/shell/shell_golden.c` |
 | `health` | - | Health monitoring. | always | `k-fsw/app/src/shell/shell_health.c` |
 | `health block-workqueue` | 0-1 | Block the system workqueue until reset: block-workqueue confirm | always | `k-fsw/app/src/shell/shell_health.c` |
@@ -186,7 +186,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 21 | `fbo_sched_add` | 3 | yes | - | Release a command later: fbo_sched_add &lt;+s\|&#64;utc&gt; &lt;node&gt; "&lt;command&gt;". | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 22 | `fbo_sched_cancel` | 1 | yes | - | Cancel a scheduled entry: fbo_sched_cancel &lt;index&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 23 | `fbo_sched_clear` | 0 | yes | - | Empty the queue; a release in flight finishes. | always | `kfsw-services/src/fbo/fbo_commands.c` |
-| 24 | `golden_install` | 1 | yes | activation | Install the recovery image and restart: golden_install &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 24 | `golden_enter` | 1 | yes | activation | Enter recovery in place and restart: golden_enter &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 40 | `gpredict_select` | 1 | yes | - | Judge the next bearing by a profile: gpredict_select &lt;index&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 41 | `gpredict_enable` | 2 | yes | - | Allow or forbid selecting a profile: gpredict_enable &lt;index&gt; &lt;1\|0&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 42 | `gpredict_park` | 0 | yes | - | Send the antenna to its park position now. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
@@ -210,7 +210,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 29 | `ftp` | 7 | File transfers and limits | always | `kfsw-services/src/ftp-parameters/ftp_table.c` |
 | 30 | `fwu` | 13 | Firmware update state and checks | always | `kfsw-services/src/fwu-parameters/fwu_table.c` |
 | 31 | `health` | 17 | Health monitor and watchdog feeds | always | `kfsw-services/src/health-parameters/health_table.c` |
-| 32 | `boot` | 15 | Running image, revisions, restarts | always | `kfsw-services/src/boot-parameters/boot_table.c` |
+| 32 | `boot` | 16 | Running image, revisions, restarts | always | `kfsw-services/src/boot-parameters/boot_table.c` |
 | 33 | `hk` | 14 | Housekeeping reports and counters | always | `kfsw-services/src/hk-parameters/hk_table.c` |
 | 34 | `fbo` | 19 | Procedure runs, progress and the time-tagged queue | always | `kfsw-services/src/fbo-parameters/fbo_table.c` |
 | 35 | `gndwdt` | 8 | Ground watchdog countdown | always | `kfsw-services/src/gndwdt-parameters/gndwdt_table.c` |
@@ -347,7 +347,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `health` | 0x3c | `health_can_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
 | `health` | 0x40 | `health_sys_workq_state` | u8 | r | - | 0 ok, 1 overdue, 2 absent |
 | `health` | 0x44 | `health_sys_workq_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
-| `boot` | 0x3e | `boot_golden_blocked` | u8 | r | - | Golden guard: 0 eligible, 1 pending, 255 unavailable |
+| `boot` | 0x3f | `boot_golden_reason` | u8 | r | - | PROVISIONAL: 0 primary, 1 budget, 2 invalid, 255 unavailable |
+| `boot` | 0xb0 | `boot_golden_entries` | u16 | r | - | PROVISIONAL: Golden entries; 65535 saturated or unavailable |
 | `boot` | 0x2b | `boot_attempts_left` | u8 | wpol | - | Attempts remaining; ground writes persist in early flash |
 | `boot` | 0x3c | `boot_attempts_max` | u8 | wpol | - | Boot attempt limit: 3, 5 or 10; raising never refills |
 | `boot` | 0x2c | `boot_attempts` | u32 | r | - | Persisted unconfirmed boots of this image; UINT32_MAX invalid |

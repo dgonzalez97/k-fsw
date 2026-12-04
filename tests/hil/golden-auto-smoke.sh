@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# The budget reaching zero installs the recovery image without being told to.
-#
-# tests/hil/golden-recovery-smoke.sh proves the commanded path: an operator asks
-# for the install. This proves the path that matters when nobody is asking,
-# which boot_budget.c reaches by calling kfsw_golden_check() once the attempts
-# are spent. A revert pending in the bootloader takes precedence over that
-# check, so the running image is confirmed first.
-#
-#   tests/hil/golden-auto-smoke.sh
+# MCUboot selects Golden in place on the startup after the last attempt.
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,7 +19,8 @@ ground="${KFSW_CAN_GROUND_NODE:-17}"
 fail() { echo "GOLDEN AUTO RESULT: FAIL - $*"; exit 1; }
 skip() { echo "GOLDEN AUTO RESULT: NOT RUN - $*"; exit 0; }
 
-probe="${KFSW_L496_STLINK:-0670FF3732504E3043093407}"
+probe="${KFSW_STLINK_SERIAL:-${KFSW_L496_STLINK:-}}"
+[[ -n "$probe" ]] || skip "set KFSW_STLINK_SERIAL from the bench environment"
 console="$(ls "/dev/serial/by-id/"*"$probe"*-if02 2>/dev/null | head -1 || true)"
 [[ -n "$console" ]] || skip "no L496 console; is it plugged in?"
 [[ -f "$HOME/.config/kfsw/mcuboot-signing-key.pem" ]] || skip "no MCUboot signing key"
@@ -119,16 +112,14 @@ grep -q "attempts left: 1 of" "$work/attempts.log" ||
 	fail "the budget was not set to one attempt; see $work/attempts.log"
 echo "GOLDEN AUTO: one attempt left, image confirmed, recovery image present"
 
-# An openocd reset is a reset with no commanded note, so it spends the attempt.
+# Every primary start spends one attempt, including a commanded reset.
 reset_board() {
 	timeout 60 openocd -f "$openocd_cfg" -c "adapter serial $probe" \
 		-c "init; reset run; exit" >"$work/reset-$1.log" 2>&1 ||
 		fail "could not reset the board; see $work/reset-$1.log"
 }
 
-# Two resets, because kfsw_boot_budget_start() decides on the value it loaded,
-# before the decrement: the startup that spends the last attempt still runs the
-# application, and the one after it finds nothing left.
+# The last attempt runs primary; the next reset selects Golden.
 reset_board one
 capture_boot 60 >"$work/spend.log" 2>&1 || true
 grep -q "left=0" "$work/spend.log" ||
@@ -139,9 +130,6 @@ reset_board two
 capture_boot 120 >"$work/boot.log" 2>&1 || true
 grep -q "image=golden" "$work/boot.log" ||
 	fail "the node did not come up as the recovery image; see $work/boot.log"
-grep -q "Boot attempts exhausted; recovering" "$work/boot.log" ||
-	fail "the node did not report exhausting its attempts; see $work/boot.log"
-grep -q "Recovery image installed" "$work/boot.log" ||
-	fail "the node did not report installing the recovery image; see $work/boot.log"
-echo "GOLDEN AUTO RESULT: PASS - an exhausted budget installed the recovery image unasked"
+grep -q "reason=1" "$work/boot.log" || fail "no budget reason reported"
+echo "GOLDEN AUTO RESULT: PASS - exhausted budget selected Golden in place"
 echo "GOLDEN AUTO: the board is now running Golden; restore the application with west flash"

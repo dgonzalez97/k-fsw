@@ -324,7 +324,7 @@ ZTEST(services_gndwdt, test_expiry_resets_the_node_once)
 
 	zassert_ok(kfsw_boot_budget_refill());
 	store_fails = true;
-	zassert_equal(kfsw_boot_budget_start(false), -EIO);
+	zassert_equal(kfsw_boot_budget_set_left(0U), -EIO);
 	unsigned int writes_before_reset = store_writes;
 
 	zassert_ok(kfsw_gndwdt_start());

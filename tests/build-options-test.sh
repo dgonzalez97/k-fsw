@@ -1,6 +1,38 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# Inspect a real NUCLEO sysbuild separately from the mocked CLI checks below.
+if [[ "${1:-}" == --check-mcuboot ]]; then
+ python3 - "$2" <<'PYBUILD'
+from pathlib import Path
+import subprocess
+import sys
+
+build = Path(sys.argv[1])
+
+def config(path):
+    return dict(line.split("=", 1) for line in path.read_text().splitlines()
+                if line.startswith("CONFIG_") and "=" in line)
+
+boot = build / "mcuboot/zephyr"
+app = config(build / "app/zephyr/.config")
+loader = config(boot / ".config")
+for symbol in ("KFSW_MCUBOOT_HOOK", "BOOT_GO_HOOKS", "KFSW_BOOT_STORE",
+               "BOOT_SWAP_USING_OFFSET", "BOOT_VALIDATE_SLOT0"):
+    assert loader.get(f"CONFIG_{symbol}") == "y", symbol
+assert loader["CONFIG_KFSW_BOOT_ATTEMPTS_MAX"] == app["CONFIG_KFSW_BOOT_ATTEMPTS_MAX"]
+assert loader["CONFIG_KFSW_BOOT_ATTEMPTS_MAX"] in ("3", "5", "10")
+size = (boot / "zephyr.bin").stat().st_size
+assert size <= 0x10000, size
+symbols = subprocess.check_output(["nm", str(boot / "zephyr.elf")], text=True)
+assert " T boot_go_hook" in symbols, "hook must override the weak default"
+assert " T kfsw_boot_choose" in symbols
+print(f"MCUBOOT CHECK: PASS; {size}/65536 bytes, attempts max "
+      f"{loader['CONFIG_KFSW_BOOT_ATTEMPTS_MAX']} in both images")
+PYBUILD
+ exit
+fi
+
 repo_dir="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
 work_dir="$(mktemp -d /tmp/kfsw-build-options.XXXXXX)"
 trap 'rm -rf -- "$work_dir"' EXIT

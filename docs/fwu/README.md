@@ -12,8 +12,8 @@ monitoring stops feeding it.
 
 On the NUCLEO swap profile the flash holds three images. Slot 0 is the one
 that runs. Slot 1 receives an upload and, after a swap, keeps the image that
-ran before it. The Golden partition holds the recovery image as data; MCUboot
-never boots it from there, and nothing on the node writes it. It is flashed
+ran before it. The Golden partition holds an executable recovery image; MCUboot
+can boot it directly in place, and nothing on the node writes it. It is flashed
 once per board with `tools/golden.sh flash`, which @ref development covers,
 and every runtime path only reads it. @ref targets has the addresses.
 
@@ -27,8 +27,8 @@ stateDiagram-v2
     Staged --> Trial: reset, MCUboot checks slot 1 and swaps
     Trial --> Confirmed: ground writes boot_confirmed
     Trial --> Confirmed: reset before confirmation, MCUboot reverts
-    Confirmed --> GoldenTrial: no boot attempts left, Golden copied to slot 1
-    GoldenTrial --> Golden: Golden confirms itself at start
+    Confirmed --> Golden: budget exhausted or primary invalid
+    Golden --> Confirmed: ground refills budget and reboots
     Golden --> Staged: operator uploads a new image
 ```
 
@@ -45,28 +45,18 @@ node resets for any reason before that, and MCUboot swaps the previous image
 back. While MCUboot still needs slot 1 for that revert, the update service
 refuses a new upload and an abort with `busy`.
 
-The boot budget is the second path, in builds with
-`CONFIG_KFSW_BOOT_BUDGET` (the MCUboot update profile). Every reset that was
-not a commanded reboot spends one attempt before `main()` runs. When none is left, the early
-boot service copies the Golden partition into slot 1 and requests a trial
-swap, exactly as an upload would. If a revert is still pending it reboots
-first and lets MCUboot revert, so Golden is only installed over an image that
-has had its chance. Golden confirms itself once it has started, because no
-operator is there to do it, and waits for the ground to upload a replacement.
-Installing an image through either update front end refills the budget.
+The MCUboot hook is the second recovery path. After swaps and reverts it
+consumes an attempt before jumping to the primary, including on commanded
+resets. A valid trial runs even at zero; a confirmed image with zero budget,
+or an invalid slot0, selects Golden. MCUboot validates its signature and bounds
+and executes it from `0x080c0000`, leaving the flight image in slot0.
 
-The install that brings Golden in refills the record, but that write is allowed
-to fail without failing the install, and no later path retries it. Golden
-therefore refills again from a `SYS_INIT` at its own startup
-(`kfsw-services/src/boot_budget.c`, `POST_KERNEL` 52, compiled only when
-`CONFIG_KFSW_GOLDEN_IMAGE`). A failure there is logged and startup continues:
-Golden spends no attempts itself, so an unwritable record costs it nothing, and
-the next successful write restores the count for whatever it installs.
-`tests/boot-budget-smoke.sh` drains the record and restarts Golden to prove it.
-
-`fwu abort` from `Staged` erases slot 1, which also removes the previous
-image kept there, and the node goes on running what it ran before, Golden
-included. After the next upload the previous image is gone anyway.
+Golden remains latched at zero and never confirms slot0. It runs B013 startup
+and system workqueue supervision, plus the separate 24 h ground watchdog.
+Ground can refill `boot_attempts_left`, or activate a new flight image through
+FWU, then reboot. Both front ends refill at activation. A trial that reverts
+returns to the previous slot0 flight image, subject to the remaining budget;
+Golden is never stored in either swap slot.
 
 ## An update from the ground
 
@@ -456,132 +446,96 @@ repeat from step 2.
 
 ## Boot budget and MCUboot
 
-The NUCLEO swap composition uses two recovery mechanisms in this order:
+The NUCLEO composition completes swaps and reverts before selecting an image.
+`CONFIG_KFSW_MCUBOOT_HOOK` is enabled only in MCUboot with swap-using-offset
+and both chosen partitions. F746 firmware-loader mode and the other boards do
+not enable this hook. `CONFIG_KFSW_BOOT_BUDGET` now schedules the stable flight
+refill; it performs no application-side counting. Linux does not count boots.
 
-1. MCUboot runs first. It swaps a trial image in and reverts an unconfirmed
-   image on the following reset. The application cannot override that decision.
-2. After flash and reset-cause drivers initialize, before `main()` and any
-   filesystem mount, K-FSW reads the early flash record and consumes one attempt
-   for an unexplained reset. Confirmation and reversion never refill it. A
-   stable run does: after `CONFIG_KFSW_BOOT_BUDGET_STABLE_S` (600 s by
-   default) with health supervision running, where the image has it, and no
-   deadline fault in that window, the count goes back to the live maximum. An
-   image that keeps resetting before then still runs out.
-3. At zero, K-FSW calls `kfsw_golden_install()`. A pending revert returns
-   `-EBUSY`: K-FSW resets immediately and lets MCUboot revert first. The reverted
-   application's zero budget then installs Golden. A missing Golden image or
-   an installation error is reported once at startup and normal startup proceeds.
-4. Golden has no budget and cannot install itself. It confirms its trial image
-   at startup, refills the record, and remains reachable for an operator to
-   install a replacement. Its ground watchdog restarts it into itself after a
-   day without a feed.
-5. Either front end refills the budget, because both reach it through the same
-   activation. Golden runs the lite front end, so the image it installs starts
-   with a full budget.
+Every primary start spends one attempt, including a commanded reset. The last
+attempt still runs. At zero, a valid unconfirmed trial still runs so MCUboot
+can revert it on the next reset. Otherwise MCUboot validates Golden using its
+own hash/signature/TLV validator with populated swap geometry. The complete
+image must fit 192,512 bytes, and its reset vector must point into its body in
+the Golden partition. Both images invalid means panic followed by the 30 s
+IWDG reset, with no store writes. Invalid Golden with valid primary continues
+the primary. A store I/O fault disables counting and writes for that boot;
+a store that is empty or has no valid budget uses the compiled maximum.
 
-`boot_golden_blocked` is a read-only u8 at table 32, offset `0x3e`:
+`boot_attempts_left` (table 32, `0x2b`) and `boot_attempts_max` (`0x3c`) remain
+read/write u8 parameters. Accepted maxima are 3, 5 and 10; default 3. Raising
+the maximum never refills, lowering clamps. `golden attempts 3` or
+`param set boot_attempts_left 3` refills immediately in the owner NVS store;
+`param save` is unnecessary. Snapshots and defaults never overwrite it.
+Operators refill before planned reboots if they need to preserve the budget.
+Stable healthy flight runs refill after 600 s by default. Golden never
+schedules this refill. FWU activation refills; failures are reported without
+invalidating activation.
 
-```text
-param get boot_golden_blocked
-boot_golden_blocked = 1
-```
+`golden_enter <pin>` (command ID 24), or shell `golden enter [node] <pin>`,
+sets the budget to zero and schedules a commanded reboot. It does not copy an
+image or request a swap. MCUboot trial/revert precedence still applies.
 
-Values are `0` eligible, `1` awaiting successful Golden confirmation, and `255`
-when storage is unavailable or the state is not established. Sampling reads a
-cache and performs no flash I/O. FWU persists pending after admission checks,
-before the first installation erase. A failed destructive attempt stays blocked;
-subsequent requests return `-EALREADY` without installation, cleanup, activation
-or reboot. An explicit abort of the owned session can clean it up but cannot
-rearm Golden. A pending revert or other pre-admission refusal consumes no guard.
+Read-only evidence in table 32:
 
-Only successful confirmation by an executing Golden clears pending. Application
-confirmation, stable runs, FWU budget refills, limit changes, defaults and
-snapshots never clear it. Acknowledgement failure is logged without changing the
-successful MCUboot confirmation result. Update the provisioned Golden to include
-acknowledgement before relying on rearming; older Golden images cannot rearm it.
+| Parameter | Offset | Meaning |
+| --- | --- | --- |
+| `boot_golden_reason` | `0x3f` (PROVISIONAL) | 0 primary, 1 budget, 2 primary invalid, 255 unavailable |
+| `boot_golden_entries` | `0xb0` (PROVISIONAL) | PRIMARY to GOLDEN transitions, saturating at 65535; 65535 also unavailable |
 
-Damaged early-store mounts are refused without formatting, leaving budget and
-guard unavailable until authorized repair. A damaged budget record in a store
-that mounts continues from the newest good count still in NVS history
-(`CONFIG_KFSW_BOOT_STORE_HISTORY_MAX` older records are tried); only when none
-is left does the budget restart from `CONFIG_KFSW_BOOT_ATTEMPTS_MAX`, so a
-damaged record cannot grant a failing image a fresh budget. A malformed guard also refuses
-installation; successful Golden confirmation can replace it if the store mounts
-and accepts the write. Fresh or legacy stores with no guard remain compatible.
-Complete out-of-band erasure or arbitrary loss of all metadata cannot be
-recognized as prior pending history. This guard does not repair an unbootable
-primary or failures before the early boot check, authenticate Golden in the
-application, or prove sustained health or physical transport availability.
+A blank entry history starts with primary and zero transitions. Repeated Golden
+starts leave the count unchanged. NVS ID 3 stores `G`, version 2, last image,
+reason, little-endian u16 entries and CRC32. Reads walk valid history, including
+an interrupted append. Budget ID 1 and B204 history recovery are unchanged.
+The two 2 KiB NVS pages remain at `0xef000..0xeffff`; no mount error formats them.
 
-`boot_attempts_left` (table 32, offset `0x2b`) and `boot_attempts_max`
-(offset `0x3c`) are readable and writable u8 parameters. The compiled maximum
-is `CONFIG_KFSW_BOOT_ATTEMPTS_MAX=3`; accepted maxima are 3, 5 and 10. Raising
-it does not refill the count. Lowering it clamps the count. Remaining attempts
-must be between zero and the live maximum. A watchdog feed refills nothing;
-a stable run refills the count as described above, and writes only when an
-attempt was spent. FWU activation refills the record to the live maximum after
-installing an image; a store failure is reported without invalidating the image.
+B007's guard only protected the removed app-side copy path: check/claim/ack,
+the FWU local-install claim and Golden-confirm acknowledgement are removed.
+Legacy guard ID 2 is reserved and ignored. `boot_golden_blocked` is retired;
+offset `0x3e` remains reserved. No legacy G/version-1 record can be read as
+entry evidence. Golden confirmation, including a manual parameter write, is
+refused so an in-place recovery image cannot confirm slot0's trial.
 
-`golden attempts` reads the count and `golden attempts 3` writes it, in the
-style of `gndwdt timeout`; it touches that parameter and nothing else. The
-equivalent parameter operation is `param set boot_attempts_left 3`, followed by
-`param save`.
-These two parameters persist on an accepted write through their owner, so save
-is harmless but unnecessary for them. They are excluded from filesystem
-snapshot save, restore and `param defaults`: restoring an older snapshot must
-never undo early boot consumption. Golden carries no budget of its own, but it
-does serve both parameters, because an operator who has just recovered a node
-needs to see and prime the budget of the image they are about to install.
-
-The NUCLEO record uses the two 2 KiB erase pages at `0xEF000..0xEFFFF`, taken
-from Golden's end. Boot and slot boundaries stay unchanged. Golden has 188 KiB
-and the filesystem still starts at `0xF0000`. Zephyr NVS appends an 8-byte
-versioned, CRC32-protected record and an 8-byte allocation entry, about 16 bytes
-per changed budget on this target, plus sector-management entries. Garbage
-collection rotates the two pages; an interrupted append leaves the preceding
-committed record available. native_sim uses two 4 KiB erase pages because its
-flash geometry differs. A read or write failure is reported and never prevents
-a later reset; durable consumption cannot be guaranteed while flash is faulty.
-
-A commanded reboot is exempt only with both a software reset mask and a
-CRC-valid `KFSW_LASTWORDS_COMMANDED` note. STM32 can also report the PIN flag
-with a software reset; any watchdog, brownout, power-on or unknown bit defeats
-the exemption. Ground-watchdog expiry calls `sys_reboot()` without writing a
-commanded note. native_sim cannot preserve the retained note across its process
-restart and always spends an attempt, including on commanded reboot. NUCLEO
-has the reset-mask and retained-note mechanism, but the note is ordinary
-`.noinit` RAM without a bootloader-reserved handoff region. Its survival through
-MCUboot is not established. Missing or invalid evidence spends an attempt,
-which drains toward Golden instead of permitting an endless crash loop.
-A power cut correctly spends an attempt regardless of any old note.
-
-A budget of three is three startups. Blank budget flash starts at the compiled
-maximum, so the application observes 2, then 1, then 0, and the startup that
-spends the last attempt still runs: the one after it finds nothing left and
-installs Golden. FWU writes the maximum before the reset, so the ground reads 3
-on the image it has just installed. An image that never reaches the flash-ready
-initialization cannot spend anything, and MCUboot's trial revert is what
-answers for it.
+Build Golden with `nucleo-golden.overlay` and provision it before the new
+bootloader. An older image linked for slot0 fails the vector check. The flash
+layout is unchanged. Build checks enforce hook configuration, equal compiled
+attempt limits, MCUboot's 64 KiB limit, Golden composition, size and vector.
 
 Software checks:
 
 ```sh
 ./k-fsw/tests/boot-budget-smoke.sh
-./k-fsw/tools/ci/unit.sh -s kfsw.services.boot_budget -s kfsw.services.gndwdt
+./k-fsw/tools/ci/golden.py --board nucleo_l496zg
 ```
 
-The smoke uses the real flash record, early boot service, FWU writer and Golden
-installer across process restarts. Its hosted bootloader model verifies the
-copied bytes and then selects the Golden executable. It does not execute
-MCUboot or validate a signature. The unit fixture supplies MCUboot TEST/REVERT
-responses to prove that an outstanding revert protects the secondary slot and
-does not refill the budget. NUCLEO acceptance must still exercise the actual
-bootloader, commanded reboot, watchdog expiry and interrupted flash updates.
+The hosted model calls the real decision functions and NVS across process
+restarts; it proves three primary starts, Golden latch, refill exit, unchanged
+image partitions and byte cuts during an entry append. It does not execute
+MCUboot or prove physical transport behaviour.
 
-On the bench, install Golden first, read both table 32 budget parameters,
-set the maximum to 3, then write `boot_attempts_left 3`. Record a commanded
-reboot and its reset mask/lastwords note, then withhold watchdog contact across
-restarts until Golden is reached. Repeat with real power cuts during record
-updates and page rotation, checking that the previous valid record remains
-readable. This sequence resets and replaces the application; run it only in
-the owner's bench session with the recovery image and links verified.
+### B002 hardware acceptance (NOT RUN)
+
+Use the bench `.env` identities, ST-Link, console by-id, CAN at 500 kbit/s and
+KISS UART. Golden routes remain `3 CAN,17 CAN,16 KISS,0/0 KISS`. Record repository
+SHAs, dirty diffs, hook configuration, image sizes, both budget parameters,
+reason and entries. Capture effective routes, CAN/KISS tx/rx/txerr/rxerr/drop/frame
+and bidirectional pings in flight and Golden. Hardware scripts require the
+owner's bench session and must not be run as software checks.
+
+- G3: use `tests/hil/golden-hang-smoke.sh confirmed`. The confirmed image spins
+  in PRE_KERNEL_1, before the old budget init. After N+1 watchdog resets expect
+  `@BOOT ... image=golden`, reason 1. Compare slot0 dumps after the completed
+  swap and after recovery: identical bytes.
+- G6: `tests/hil/golden-slot0-smoke.sh` flips one byte at `0x08010400`; expect
+  Golden on the next reset, reason 2. Compare the full slot0 dump, allowing
+  only that byte to differ.
+- G6b: corrupt Golden too. Expect ~30 s resets. Dump budget twice: identical.
+- Latch: reset Golden and expire its ground watchdog. Expect Golden again and
+  the same transition count.
+- Exit: refill `boot_attempts_left` to 3 and reboot. Expect the retained flight
+  image with 2 left, unless invalid.
+- FWU from Golden: upload through FWU lite, activate, reboot into the new trial
+  and confirm it from the flight image. Repeat interrupted CAN uploads; each
+  primary boot after a cut spends exactly one attempt.
+
+HIL: NOT RUN. No physical acceptance is claimed by the software checks.

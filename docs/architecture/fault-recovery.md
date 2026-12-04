@@ -5,7 +5,7 @@
 K-FSW has no single fault service. Each mechanism watches one thing and does
 one thing when it goes wrong, and most only tell the ground. The ones that act
 escalate in a fixed order: report, then a command the operator wrote in
-advance, then a reset, and after enough unexplained resets, the recovery
+advance, then a reset, and after enough unsuccessful startups, the recovery
 image. @ref services describes each one.
 
 ```mermaid
@@ -22,7 +22,7 @@ flowchart TD
     IWDG["Hardware watchdog reset"]
     REBOOT["Software reboot"]
     BOOT["Next boot: reset cause, note, boot attempts"]
-    GOLDEN["Golden installed"]
+    GOLDEN["Golden executing in place"]
 
     MONITORS --> EVENT
     LIMITS --> EVENT
@@ -82,12 +82,12 @@ default. At zero it reboots the node, on the assumption that a node nobody
 has reached for a day has lost its way and should start again from a known
 state.
 The Golden recovery image runs it too, with the same timeout: its only
-other supervision is a keep-alive that feeds the hardware watchdog while the
-scheduler runs, which a wedged link does not stop.
+startup and system workqueue supervision also run, as in the flight image.
 
 A fatal error writes the faulting address into the last words note
 (`app/src/fatal.c`) and halts the CPU, and the hardware watchdog resets it.
-A fault before `main()` arms the watchdog has nothing to reset it.
+On the NUCLEO MCUboot profile the bootloader arms the 30 s IWDG before jumping,
+so a fault before `main()` still resets.
 
 ## Across a reset
 
@@ -100,50 +100,43 @@ and table 32 shows both (`last_reason`, `last_detail`, `last_uptime_ms`,
 `boot_reset_cause`). A power cut clears the RAM, so no note means either a
 power loss or a reset nothing explained.
 
-With `CONFIG_KFSW_BOOT_BUDGET`, every reset that is not a commanded reboot
-spends one boot attempt before `main()`. A run of resets the node cannot
-explain therefore ends with the Golden recovery image installed, after the
-bootloader has had the chance to revert an unconfirmed update. A run that
-stays healthy for `CONFIG_KFSW_BOOT_BUDGET_STABLE_S` refills the count, so
-only startups that never became stable add up.
+On the NUCLEO swap profile, `CONFIG_KFSW_MCUBOOT_HOOK` moves counting and
+selection into MCUboot. MCUboot first completes swaps and reverts, then spends
+one attempt before executing a valid primary. Every reset counts, including a
+commanded reboot. With three attempts the primary runs with 2, 1, then 0 left;
+the next reset executes Golden directly from its partition. An unconfirmed
+trial runs even at zero so MCUboot's revert keeps precedence. An invalid primary
+enters Golden immediately, including when it cannot reach application startup.
 
-A durable installation guard prevents repeated attempts with a wrongly signed
-Golden. After admission checks and before the first secondary-slot erase, FWU
-persists pending. Each later install request returns `-EALREADY` before copying,
-cleanup erases, activation or a reboot request. A failed destructive attempt
-consumes eligibility. Only successful image confirmation by the running Golden
-clears it; application confirmation, refills, defaults and parameter snapshots
-do not. A failed acknowledgement is logged and leaves the guard unavailable.
+MCUboot validates Golden with its own signature and TLV validation, checks the
+partition bound and reset vector, and leaves slot0 untouched. Golden stays
+latched until a ground refill or FWU activation; it never confirms slot0 or
+refills itself. Its startup supervision still starts. A stable flight run
+refills after `CONFIG_KFSW_BOOT_BUDGET_STABLE_S`, with a healthy supervision
+window when health is enabled. Linux has no MCUboot and no automatic consumption.
 
-Read `boot_golden_blocked` in table 32: `0` means eligible, `1` means awaiting
-successful Golden confirmation, and `255` means unavailable. Damaged early-store
-mounts are refused without formatting; startup continues with automatic Golden
-recovery unavailable until authorized repair. Deploy an updated Golden with
-acknowledgement support before relying on rearming. Complete out-of-band erasure
-or arbitrary loss of all store metadata is outside this guard's guarantee.
+Table 32 reports `boot_golden_reason` (0 primary, 1 budget, 2 primary invalid,
+255 unavailable) and `boot_golden_entries` (saturating transition count; 65535
+also means unavailable). Evidence uses NVS ID 3, magic G, version 2, CRC32 and
+history fallback. B007's installation guard was removed with the application
+copy path. Its NVS ID 2 and parameter offset `0x3e` (`boot_golden_blocked`) are
+retired and reserved; existing guard records are ignored, never migrated into
+entry evidence. A blank entry history starts with zero entries and primary as
+the preceding image. PROVISIONAL parameter offsets are `0x3f` for reason and
+`0xb0` for entries; these do not overlap the revisions string.
 
-A refused Golden ends the chain. The install checks the recovery image's own
-SHA-256 before it erases the secondary slot, so a damaged one is refused with
-the slot untouched; `tests/unit/services_golden` covers that case as
-`test_damaged_image_refused_before_the_slot_erase`. The node then keeps running
-the image that was failing to confirm, with no attempts left to spend and
-nothing further to try on its own.
+A store open/read fault disables consumption and evidence writes for that boot
+and lets a valid primary run with the compiled budget. Empty or damaged budget
+history uses the compiled maximum; B204 still recovers the newest valid budget
+record. No mount failure formats the store. A failed write is logged; durable
+consumption cannot be guaranteed with faulty flash.
 
-That is not a dead node. The flight image is still running and still
-commandable, so the ground can upload a new one and recover the node over the
-link. What the ground cannot repair is the golden partition itself. Nothing in
-the node ever writes it: the service only reads it, to check its digest, to
-copy it into the secondary slot, and for the scrub to compare a CRC32. It is
-written by a programmer, through `tools/golden.sh flash`, and by nothing else.
-So a damaged recovery image stays damaged until the board is in front of
-someone, and the scrub is how an operator learns that before it matters.
-
-Neither of those mechanisms exists in the recovery image: `KFSW_BOOT_BUDGET`
-depends on `!KFSW_GOLDEN_IMAGE`, so Golden compiles neither the spend at
-startup nor the stable-run refill. Golden spends no attempts and refills the
-record once at its own startup, which is the retry for an install-time refill
-that failed.
-@ref firmware_update has the sequence.
+An invalid Golden falls back to a valid primary. If both images are invalid,
+MCUboot panics and its 30 s IWDG resets it without writing the early store.
+Neither the application nor the hook writes Golden or stages it into slot1.
+Provision the newly linked Golden before deploying this MCUboot: an old Golden
+linked for slot0 is rejected by the reset-vector check. @ref firmware_update
+has operator commands and the hardware acceptance contract.
 
 The persistent journal (`KFSW_JOURNAL`) keeps boot reports and events of
 warning severity and above in flash, and the trial diagnostics in `/kfsw/boot-trial.dat` count

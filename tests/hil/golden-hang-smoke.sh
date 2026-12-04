@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# An image that spins at the top of main() still ends in a known image.
+# An image that spins in PRE_KERNEL_1 still ends in a known image.
 #
 #   tests/hil/golden-hang-smoke.sh trial       the bootloader's watchdog resets
 #                                              it and the trial is reverted
 #   tests/hil/golden-hang-smoke.sh confirmed   made permanent, it spends the
 #                                              boot budget and Golden comes up
 #
-# The hang image (tests/hil/golden/hang) carries the real boot budget and
-# Golden installer and arms no watchdog of its own, so the reset can only come
-# from the bootloader's.
+# The hang image never reaches flash drivers. MCUboot counts and selects Golden.
 set -Eeuo pipefail
 
 mode="${1:-}"
@@ -26,7 +24,8 @@ trap 'echo "GOLDEN HANG: evidence in $work"' EXIT
 fail() { echo "GOLDEN HANG RESULT: FAIL - $*"; exit 1; }
 skip() { echo "GOLDEN HANG RESULT: NOT RUN - $*"; exit 0; }
 
-probe="${KFSW_L496_STLINK:-0670FF3732504E3043093407}"
+probe="${KFSW_STLINK_SERIAL:-${KFSW_L496_STLINK:-}}"
+[[ -n "$probe" ]] || skip "set KFSW_STLINK_SERIAL from the bench environment"
 console="$(ls "/dev/serial/by-id/"*"$probe"*-if02 2>/dev/null | head -1 || true)"
 [[ -n "$console" ]] || skip "no L496 console; is it plugged in?"
 key="${KFSW_MCUBOOT_KEY:-$HOME/.config/kfsw/mcuboot-signing-key.pem}"
@@ -42,8 +41,8 @@ profiles="$root/config/profiles"
 # sector in.
 slot1_image=0x08068800
 budget="${KFSW_GOLDEN_HANG_ATTEMPTS:-3}"
-# The bootloader's watchdog, a margin for the bootloader, and the Golden copy.
-reset_s=25
+# The bootloader IWDG timeout, plus timing margin.
+reset_s=35
 
 board() {
 	python3 - "$console" "$1" <<'PYTHON'
@@ -122,7 +121,7 @@ openocd_run -c "reset halt" -c "flash erase_address 0x08068000 0x58000" \
 capture 60 "@READY" >"$work/second-boot.log" || true
 request="mcuboot request_upgrade"
 [[ "$mode" == confirmed ]] && request="mcuboot request_upgrade permanent"
-board "$request;kernel reboot cold" >"$work/request.log" || true
+board "golden attempts $budget;$request;kernel reboot cold" >"$work/request.log" || true
 
 if [[ "$mode" == trial ]]; then
 	capture "$((reset_s + 60))" "@READY" >"$work/revert.log" || true
@@ -137,10 +136,14 @@ if [[ "$mode" == trial ]]; then
 	exit 0
 fi
 
-# Each hang costs one watchdog period; the startup after the last one copies
-# Golden. N attempts, the startup that finds none, and Golden's own start.
+# Capture the primary after the swap has completed, while the CPU is spinning.
+openocd_run -c "halt" -c "dump_image $work/slot0-before.bin 0x08010000 0x58000" -c "resume"
+# Each hang costs one watchdog period; the next startup selects Golden in place.
 capture "$(((budget + 3) * reset_s + 60))" "image=golden" >"$work/recovery.log" || true
 grep -q "image=golden" "$work/recovery.log" ||
 	fail "Golden did not come up after the hangs; see $work/recovery.log"
-echo "GOLDEN HANG RESULT: PASS - a permanent image that hangs in main() ended in Golden"
+grep -q "reason=1" "$work/recovery.log" || fail "Golden did not report budget entry"
+openocd_run -c "halt" -c "dump_image $work/slot0-after.bin 0x08010000 0x58000" -c "resume"
+cmp "$work/slot0-before.bin" "$work/slot0-after.bin" || fail "slot0 changed entering Golden"
+echo "GOLDEN HANG RESULT: PASS - PRE_KERNEL_1 hang reached Golden; slot0 unchanged"
 echo "GOLDEN HANG: the board is running Golden; restore the application with west flash"

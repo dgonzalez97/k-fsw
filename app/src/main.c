@@ -214,7 +214,7 @@ int main(void)
 #endif
 
 	STARTUP_STAGE(STAGE_BOOT, "boot", CONFIG_KFSW_APP_STAGE_BOOT_MS);
-#if CONFIG_BOOTLOADER_MCUBOOT && CONFIG_MCUBOOT_IMG_MANAGER
+#if CONFIG_BOOTLOADER_MCUBOOT && CONFIG_MCUBOOT_IMG_MANAGER && !CONFIG_KFSW_GOLDEN_IMAGE
 	result = kfsw_boot_diagnostics_start();
 	if (result != 0) {
 		startup_failures++;

@@ -194,11 +194,11 @@ ZTEST_SUITE(boot_diagnostics, NULL, NULL, NULL, NULL, NULL);
 #include <kfsw/services/boot_budget.h>
 
 static int confirm_error;
-static bool fail_acknowledgement;
-static bool malformed_guard;
+static unsigned int confirmation_writes;
 
 int boot_write_img_confirmed(void)
 {
+	confirmation_writes++;
 	return confirm_error;
 }
 
@@ -217,56 +217,27 @@ uint8_t boot_fetch_active_slot(void)
 	return PARTITION_ID(slot0_partition);
 }
 
-ssize_t __real_nvs_write(struct nvs_fs *fs, uint16_t id, const void *data, size_t size);
-ssize_t __wrap_nvs_write(struct nvs_fs *fs, uint16_t id, const void *data, size_t size)
-{
-	return id == 2U && fail_acknowledgement ? -EIO : __real_nvs_write(fs, id, data, size);
-}
-
-ssize_t __real_nvs_read(struct nvs_fs *fs, uint16_t id, void *data, size_t size);
-ssize_t __wrap_nvs_read(struct nvs_fs *fs, uint16_t id, void *data, size_t size)
-{
-	ssize_t result = __real_nvs_read(fs, id, data, size);
-
-	if (id == 2U && malformed_guard && result == 8) {
-		((uint8_t *)data)[0] = 0U;
-	}
-	return result;
-}
-
-ZTEST(zz_boot_confirmation, test_only_successful_golden_confirmation_rearms)
+ZTEST(zz_boot_confirmation, test_golden_never_confirms_primary)
 {
 	const struct kfsw_param_definition_set *sets[] = {&kfsw_boot_param_definitions};
 	struct kfsw_param_value value = {.type = KFSW_PARAM_U8, .size = 1U, .scalar.u8 = 1U};
 
-	zassert_ok(kfsw_boot_budget_golden_claim());
+#if CONFIG_KFSW_GOLDEN_IMAGE
+	zassert_equal(kfsw_boot_confirm_image(), -ENOTSUP);
+	zassert_equal(kfsw_boot_diagnostics_start(), -ENOTSUP);
+	zassert_equal(confirmation_writes, 0U);
+	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
+	zassert_equal(kfsw_param_set("boot_confirmed", &value), -ENOTSUP);
+	zassert_equal(confirmation_writes, 0U);
+#else
 	confirm_error = -EIO;
 	zassert_equal(kfsw_boot_confirm_image(), -EIO);
-	zassert_equal(kfsw_boot_budget_golden_check(), -EALREADY);
 	confirm_error = 0;
 	zassert_ok(kfsw_boot_confirm_image());
-#if CONFIG_KFSW_GOLDEN_IMAGE
-	zassert_ok(kfsw_boot_budget_golden_check());
-	zassert_ok(kfsw_boot_budget_golden_claim());
-	fail_acknowledgement = true;
-	zassert_ok(kfsw_boot_confirm_image());
-	zassert_equal(kfsw_boot_budget_golden_blocked(), UINT8_MAX);
-	fail_acknowledgement = false;
-	zassert_equal(kfsw_boot_budget_golden_check(), -EALREADY);
-	malformed_guard = true;
-	zassert_equal(kfsw_boot_budget_golden_check(), -EBADMSG);
-	zassert_ok(kfsw_boot_confirm_image());
-	malformed_guard = false;
-	zassert_ok(kfsw_boot_budget_golden_check());
-	zassert_ok(kfsw_boot_budget_golden_claim());
-#else
-	zassert_equal(kfsw_boot_budget_golden_check(), -EALREADY);
-#endif
 	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
 	zassert_ok(kfsw_param_set("boot_confirmed", &value));
-	zassert_equal(kfsw_boot_budget_golden_check(),
-		      IS_ENABLED(CONFIG_KFSW_GOLDEN_IMAGE) ? 0 : -EALREADY);
+	zassert_equal(confirmation_writes, 3U);
+#endif
 }
-
 ZTEST_SUITE(zz_boot_confirmation, NULL, NULL, NULL, NULL, NULL);
 #endif

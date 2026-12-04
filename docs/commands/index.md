@@ -523,7 +523,7 @@ the service's header.
 | 16 | `ground_wtd` | `kfsw-services`, `gndwdt.h` |
 | 17 to 19 | free | |
 | 20 to 23 | `fbo_run`, `fbo_sched_add`, `fbo_sched_cancel`, `fbo_sched_clear` | `kfsw-services`, `fbo.h` |
-| 24 | `golden_install` | `k-fsw` composition |
+| 24 | `golden_enter` | `k-fsw` composition |
 | 40 to 43 | `gpredict_select`, `gpredict_enable`, `gpredict_park`, `gpredict_clear` | `kfsw-modules`, `gpredict.h` |
 | 64 | `temp_clear` | `kfsw-modules`, `temperature_sensor_example.h` |
 
@@ -686,7 +686,7 @@ the ground bridge.
 | `fwu_lite flash` | `<node>` | Activate a validated image |
 | `fwu_lite abort` | `<node>` | Erase this sender's transfer |
 | `golden status` | none | Whether the golden partition holds an image |
-| `golden install` | `[node] <pin>` | Install the recovery image and restart |
+| `golden enter` | `[node] <pin>` | Enter recovery in place and restart |
 | `golden attempts` | `[count]` | Read or set the startups left before recovery |
 
 `fwu_lite` needs `CONFIG_KFSW_FWU_LITE_CSP`. `fwu_lite send` reports how many
@@ -702,12 +702,12 @@ the procedures.
 
 ```text
 golden status              whether the golden partition holds an image
-golden install [node] <pin>  install it and restart
+golden enter [node] <pin>  enter it in place and restart
 golden attempts [count]    startups left before recovery, or set the budget
 ```
 
-`install` takes a confirmation pin, so a mistyped command cannot replace the
-running image. `attempts` without a count reads the budget; with one it writes
+`enter` takes a confirmation pin and sets the budget to zero before reboot.
+MCUboot enters Golden in place; slot0 remains the flight image. `attempts` without a count reads the budget; with one it writes
 it, and the value is persisted. @ref fault_recovery has what spends an attempt.
 
 ## Watchdog and health

@@ -3,3 +3,9 @@ tests:
     tags: [unit, services, fwu, boot]
     platform_allow: [native_sim/native/64]
     integration_platforms: [native_sim/native/64]
+  kfsw.services.boot_budget.stable:
+    tags: [unit, services, boot]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_configs:
+      - CONFIG_KFSW_BOOT_BUDGET_STABLE_S=1

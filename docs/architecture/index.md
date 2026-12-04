@@ -127,8 +127,8 @@ flowchart TD
     MCUBOOT["MCUboot: validate slot0, swap or revert"]
     DRIVERS["Zephyr PRE_KERNEL and POST_KERNEL drivers"]
     CAPTURE["POST_KERNEL 51: reset cause and last words"]
-    BUDGET{"POST_KERNEL 52: boot attempts left?"}
-    GOLDEN["Copy Golden into slot1, request a trial swap"]
+    BUDGET{"MCUboot hook: primary valid and attempts left?"}
+    GOLDEN["Validate and execute Golden in place"]
     WDT["main: arm the watchdog, keep-alive on the system workqueue"]
     SUPER["health thread takes the watchdog over and times startup stages"]
     STORE["Storage, boot diagnostics, PARAM and saved values"]
@@ -139,12 +139,12 @@ flowchart TD
     LOOP["Main loop reports to health"]
 
     RESET --> MCUBOOT
-    MCUBOOT --> DRIVERS
+    MCUBOOT --> BUDGET
+    BUDGET -- "invalid primary or zero budget" --> GOLDEN
+    BUDGET -- "primary or trial" --> DRIVERS
+    GOLDEN --> DRIVERS
     DRIVERS --> CAPTURE
-    CAPTURE --> BUDGET
-    BUDGET -- "none left" --> GOLDEN
-    GOLDEN -- "reboot" --> RESET
-    BUDGET -- "yes, or no budget configured" --> WDT
+    CAPTURE --> WDT
     WDT --> SUPER
     SUPER --> STORE
     STORE --> SERVICES
@@ -159,14 +159,17 @@ KFSW-Linux and the plain NUCLEO build the image starts directly. It checks the
 signature of the primary slot on every boot, swaps in a trial image when one
 is requested, and reverts an unconfirmed trial on the reset after it.
 
-Two K-FSW functions run before `main()`, as `SYS_INIT` hooks.
+The NUCLEO MCUboot hook counts each primary start after swaps/reverts. At
+zero budget or with an invalid primary it validates and runs Golden in place.
+A valid trial keeps precedence at zero. Store faults keep a valid primary
+running without counting. Linux and plain non-MCUboot builds do not count.
+
 `capture_reset` (`kfsw-services/src/boot.c`, `POST_KERNEL` 51) reads and clears
-the hardware reset cause and takes the last-words note from retained RAM. With
-`CONFIG_KFSW_BOOT_BUDGET`, `early_budget` (`kfsw-services/src/boot_budget.c`,
-`POST_KERNEL` 52) spends one boot attempt for every reset that was not a
-commanded reboot. When none is left it installs the Golden image through the
-update service and reboots; MCUboot then swaps Golden in as a trial. The
-budget is explained in @ref firmware_update.
+the hardware reset cause and takes the last-words note from retained RAM.
+`load_entry` (`boot_budget.c`, `POST_KERNEL` 52) caches MCUboot entry evidence;
+it does not count or select an image. An APPLICATION init schedules the stable
+flight refill. Golden does not refill itself. @ref firmware_update gives the
+budget and error paths.
 
 `main()` (`app/src/main.c`) then runs these stages, each only when its
 feature is enabled. The diagram is the path with
@@ -186,8 +189,10 @@ provisional.
    startup failure and starves the watchdog. Later progress cannot feed it
    again. Without startup supervision this step is skipped, and health
    takes the watchdog over when it starts in step 10.
-3. Mount storage, record the boot in the trial diagnostics, and confirm the
-   image if the build confirms itself at start (Golden does).
+3. Mount storage and record the boot in the trial diagnostics. A flight
+   build that confirms itself at start does so here. Golden never confirms:
+   it runs in place while slot0 keeps its unconfirmed trial, and the flight
+   image is confirmed only by the ground (`boot_confirmed`).
 4. Register the parameter tables, restore saved values and count the restart.
 5. Initialize device modules and file based operations.
 6. Register command definitions.

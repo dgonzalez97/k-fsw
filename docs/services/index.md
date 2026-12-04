@@ -1114,7 +1114,7 @@ requirement; an ingress allowlist does not replace authentication.
 Definitions with `KFSW_COMMAND_FLAG_IRREVERSIBLE` require authority before their
 handler runs. Their `authority` field selects reboot, image activation, table
 adoption or the default irreversible class. This also covers future irreversible
-registry commands. Reboot and golden install are marked in the registry.
+registry commands. Reboot and golden enter are marked in the registry.
 The same policy gates FWU-lite START_FLASHING, standard FTP firmware activation,
 shell FWU finish and shell table load/revert. An ordinary FTP file upload does not adopt
 a table. The libcsp reboot service is not bound by this composition.
@@ -1124,7 +1124,7 @@ Each class has a build-time allowlist:
 | Kconfig symbol | Effect |
 | --- | --- |
 | `KFSW_AUTHORITY_REBOOT` | Commanded reset |
-| `KFSW_AUTHORITY_ACTIVATION` | FWU swap and golden install trigger |
+| `KFSW_AUTHORITY_ACTIVATION` | FWU swap and golden enter trigger |
 | `KFSW_AUTHORITY_TABLE` | Adoption of uploaded parameter tables |
 | `KFSW_AUTHORITY_IRREVERSIBLE` | Other irreversible registry commands |
 

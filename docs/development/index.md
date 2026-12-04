@@ -379,29 +379,24 @@ changes.
 
 #### How recovery works
 
-The bootloader only boots the slots, so the image in the golden partition is
-never run from there. Installing it means copying it into the secondary slot
-and asking for a swap, which is what the update service already does for an
-uploaded image, so recovery reuses it rather than writing to flash itself.
+MCUboot validates and runs Golden directly from its partition after completing
+swaps and reverts. Provision the newly linked Golden before the bootloader;
+older slot0-linked recovery images fail the reset-vector check.
 
-Two things can ask for that:
+`golden_enter <pin>` requests recovery by setting the budget to zero and
+rebooting. MCUboot also selects Golden at zero budget or with an invalid
+primary, including failures before application initialization. Every primary
+start spends an attempt, including commanded reboots. A valid trial has
+precedence at zero so MCUboot can revert it.
 
-- `golden_install <pin>`, a command like `reboot`, over CSP or from the shell.
-  An operator who already knows the image is bad does not have to wait.
-- The early boot service, when `boot_attempts_left` reaches zero. The count
-  and `boot_attempts_max` live in a dedicated flash record, independent of the
-  parameter snapshot. The boot budget section of @ref firmware_update has the
-  details.
+Golden remains latched until ground refills the budget or activates a new
+flight image. It runs startup supervision, never confirms slot0 and never
+refills itself. The early budget survives confirmation and revert; stable
+flight runs can refill it. @ref firmware_update describes the counters,
+persistent entry evidence, error paths and the HIL contract.
 
-The swap is a trial, so if the recovery image cannot boot either, the
-bootloader reverts. The recovery image confirms itself once it has finished
-starting (`CONFIG_KFSW_BOOT_CONFIRM_AT_START`), because a node in trouble may
-have no operator to confirm it. An image the operator confirms leaves that
-option off.
-
-The early budget survives both confirmation and MCUboot revert. A node with
-no ground contact can exhaust it even when MCUboot restores the previous image.
-`tests/boot-budget-smoke.sh` exercises that budget and installation through a
-hosted bootloader model, and `tests/hil/golden-recovery-smoke.sh` installs the
-image on command and checks the recovery parameter set over CAN. Automatic
-expiry and real power cuts are bench work.
+`tests/boot-budget-smoke.sh` checks decisions and persistent NVS across process
+restarts, including interrupted entry writes. It does not execute MCUboot.
+`tests/hil/golden-hang-smoke.sh confirmed` covers an early hang and
+`tests/hil/golden-slot0-smoke.sh` covers invalid slot0 and both-invalid behaviour.
+HIL requires a separate authorized bench session and both CAN and KISS evidence.

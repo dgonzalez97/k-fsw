@@ -150,12 +150,14 @@ storage partition stays at `0xF0000`, so an existing filesystem survives the
 move to MCUboot; the rollback test checks that a stored value is still there
 after every swap.
 
-The golden partition holds the recovery image built by `tools/golden.sh` from
-`config/profiles/nucleo-golden.conf`: CSP, parameters, the command server and
-both update routes, and nothing else. It is signed and linked like any other
-image. The bootloader only boots the slots, so installing it means copying it
-into the secondary slot and swapping. `golden_install` does that on command,
-and the boot service does it on its own once `boot_attempts_left` reaches zero.
+The Golden partition holds an executable recovery image built by
+`tools/golden.sh` with `nucleo-golden.conf` and `nucleo-golden.overlay`.
+It provides CSP, parameters, commands, FWU lite and startup supervision.
+MCUboot completes swaps/reverts, counts each primary start, then validates and
+executes Golden in place at zero budget or with an invalid primary. The flight
+image remains in slot0. `golden_enter` requests entry by setting the budget to
+zero and rebooting. Golden stays latched until a ground refill or activation,
+and never confirms slot0. @ref firmware_update has the acceptance procedure.
 
 #### Signing
 

@@ -54,7 +54,7 @@ static int handler(const struct kfsw_command_arg *args, size_t count,
 	return 0;
 }
 
-/* Reports success the way reboot and golden_install do: scheduled. */
+/* Reports success the way reboot and golden_enter do: scheduled. */
 static int accepting_handler(const struct kfsw_command_arg *args, size_t count,
 			     const struct kfsw_command_source *source,
 			     struct kfsw_command_result *result)
