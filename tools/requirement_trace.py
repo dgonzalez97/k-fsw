@@ -4,6 +4,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 
 from jsonschema import Draft202012Validator
@@ -22,6 +23,38 @@ def unique_keys(pairs):
     return result
 
 
+def check_selector(test, verification, identifier):
+    suite, case = verification['suite'], verification['case']
+    content = test.read_text()
+    if test.suffix == '.c' and verification['kind'] == 'software':
+        # Ignore declarations mentioned in comments and string literals.
+        content = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+                         ' ', content, flags=re.DOTALL)
+        declarations = re.findall(r'\bZTEST\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)', content)
+        if declarations.count((suite, case)) == 1:
+            return
+    elif test.suffix == '.robot':
+        cases = {}
+        in_cases = False
+        current = None
+        for line in content.splitlines():
+            if line.startswith('***'):
+                in_cases = line.strip() == '*** Test Cases ***'
+                current = None
+            elif in_cases and line.strip() and not line.startswith(('#', ' ', '\t')):
+                current = line.strip()
+                if current in cases:
+                    raise ValueError(f'{identifier}: duplicate Robot case: {current}')
+                cases[current] = set()
+            elif current and line.strip().startswith('[Tags]'):
+                cases[current].update(re.split(r'\s{2,}|\t+', line.strip())[1:])
+        kind = 'physical' if verification['kind'] in ('physical', 'hil') else 'software'
+        if (suite == test.stem.replace('_', ' ').title() and case in cases
+                and cases[case] & {'software', 'physical'} == {kind}):
+            return
+    raise ValueError(f'{identifier}: missing or mismatched selector/kind: {suite}.{case} in {test.name}')
+
+
 def load_requirements(path=REQUIREMENTS, schema_path=SCHEMA, root=REPO):
     schema = json.loads(schema_path.read_text(), object_pairs_hook=unique_keys)
     Draft202012Validator.check_schema(schema)
@@ -38,12 +71,16 @@ def load_requirements(path=REQUIREMENTS, schema_path=SCHEMA, root=REPO):
         identifiers.add(identifier)
         for verification in requirement['verification']:
             name = verification['test']
+            if name == 'none':
+                continue
             path = Path(name)
             if path.is_absolute() or '..' in path.parts or path.as_posix() != name:
                 raise ValueError(f'{identifier}: invalid test path: {name}')
             test = (root / path).resolve()
             if not test.is_relative_to((root / 'tests').resolve()) or not test.is_file():
                 raise ValueError(f'{identifier}: missing or external test: {name}')
+            if 'suite' in verification:
+                check_selector(test, verification, identifier)
     return records
 
 

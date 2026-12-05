@@ -2,6 +2,8 @@
 """Exercise requirement schema and test reference failures."""
 
 import copy
+from collections import Counter
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -11,6 +13,9 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 TOOL = REPO / 'tools/requirement_trace.py'
+SPEC = importlib.util.spec_from_file_location('requirement_trace', TOOL)
+TRACE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(TRACE)
 
 
 class Requirements(unittest.TestCase):
@@ -29,6 +34,11 @@ class Requirements(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('PASS', result.stdout)
+
+    def test_legacy_hil_kind(self):
+        self.spec['requirements'][0]['verification'][0]['kind'] = 'hil'
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_invalid_schema(self):
         for spec in ({}, {'version': True, 'requirements': []},
@@ -76,6 +86,213 @@ class Requirements(unittest.TestCase):
         result = subprocess.run([sys.executable, str(TOOL), str(self.path)],
                                 capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 1)
+
+    def test_flowdown_matrix_and_counts_match_manifest(self):
+        records = TRACE.load_requirements(
+            REPO / 'tests/requirements/boot-update/requirements.json')['requirements']
+        document = (REPO / 'docs/testing/boot-update-flowdown.md').read_text()
+        matrix = document.split('## Traceability matrix\n', 1)[1].split('\n## ', 1)[0]
+        rows = [line for line in matrix.splitlines() if '**KFSW-' in line]
+        self.assertEqual(len(rows), len(records))
+        counts = Counter()
+        for record in records:
+            with self.subTest(identifier=record['id']):
+                row = next(line for line in rows if f"**{record['id']}**" in line)
+                existing = any(v['test'] != 'none' for v in record['verification'])
+                missing = any(v['test'] == 'none' for v in record['verification'])
+                disposition = record['disposition']
+                if disposition == 'deviation':
+                    status = 'DEVIATION'
+                elif disposition == 'not_applicable':
+                    status = 'not applicable'
+                else:
+                    status = 'partially' if existing and missing else 'gap' if missing else 'covered'
+                counts[status] += 1
+                self.assertTrue(row.endswith(f'| {status} |'), row)
+                for verification in record['verification']:
+                    if verification['test'] != 'none':
+                        self.assertIn(verification['test'], row)
+                        self.assertIn(verification['case'], row)
+                    elif disposition == 'applicable':
+                        self.assertIn(verification['reason'], document)
+                for parent in record['parents']:
+                    self.assertIn(parent.get('requirement', parent['section']), row)
+        count_table = document.split('## Counts\n', 1)[1].split('## Traceability matrix', 1)[0]
+        for status, count in counts.items():
+            self.assertIn(f'| {status} | {count} |', count_table)
+        parents = {(p['document'], p['section'], p.get('requirement'))
+                   for record in records for p in record['parents']}
+        self.assertIn(f'| Total unique parents | {len(parents)} |', count_table)
+        rfc = {requirement for doc, section, requirement in parents if doc == 'RFC 9124'}
+        self.assertEqual(len(rfc), 35)
+        self.assertEqual(sum(name.startswith('REQ.SEC.') for name in rfc), 21)
+        self.assertEqual(sum(name.startswith('REQ.USE.') for name in rfc), 14)
+
+
+class Flowdown(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='kfsw-flowdown-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.path = self.root / 'requirements.json'
+        self.unit = self.root / 'tests/unit/demo/src/main.c'
+        self.unit.parent.mkdir(parents=True)
+        self.unit.write_text('/* ZTEST(demo, fake) */\n'
+                             'const char *s = "ZTEST(demo, string)";\n'
+                             '// ZTEST(demo, commented)\n'
+                             'ZTEST( demo,\n good ) {}\n')
+        robot = self.root / 'tests/hil/demo.robot'
+        robot.parent.mkdir(parents=True)
+        robot.write_text('*** Settings ***\nDocumentation    Description\n'
+                         '*** Test Cases ***\nReal Case\n'
+                         '    [Tags]    physical\n    No Operation\n'
+                         'Hosted Case\n    [Tags]    software\n    No Operation\n'
+                         '*** Keywords ***\nNot A Case\n    No Operation\n')
+        self.record = {
+            'id': 'KFSW-BOOT-001', 'description': 'Check the image.',
+            'parents': [{'document': 'RFC 9019', 'section': '4.1'}],
+            'disposition': 'applicable',
+            'verification': [{'kind': 'software', 'test': 'tests/unit/demo/src/main.c',
+                              'suite': 'demo', 'case': 'good'}],
+        }
+
+    def check(self):
+        self.path.write_text(json.dumps({'version': 1, 'requirements': [self.record]}))
+        return TRACE.load_requirements(self.path, root=self.root)
+
+    def test_valid_unit_and_physical_robot(self):
+        self.record['verification'].append({
+            'kind': 'physical', 'test': 'tests/hil/demo.robot',
+            'suite': 'Demo', 'case': 'Real Case'})
+        self.check()
+        self.record['verification'][1]['kind'] = 'hil'
+        self.check()
+
+    def test_hosted_robot_is_software(self):
+        self.record['verification'] = [{
+            'kind': 'software', 'test': 'tests/hil/demo.robot',
+            'suite': 'Demo', 'case': 'Hosted Case'}]
+        self.check()
+        self.record['verification'][0]['kind'] = 'physical'
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_justified_gap_and_exemptions(self):
+        self.record['verification'] = [{'kind': 'physical', 'test': 'none',
+                                        'reason': 'Boot / Reject Bad Image is missing.'}]
+        self.check()
+        for disposition in ('not_applicable', 'deviation'):
+            self.record['disposition'] = disposition
+            self.record['rationale'] = 'The selected product omits this mechanism.'
+            if disposition == 'deviation':
+                self.record['decision'] = 'B019, owner 2026-12-05'
+            self.check()
+
+    def test_missing_flowdown_fields(self):
+        for field in ('parents', 'disposition'):
+            with self.subTest(field=field):
+                value = self.record.pop(field)
+                with self.assertRaises(ValueError):
+                    self.check()
+                self.record[field] = value
+
+    def test_invalid_parent(self):
+        for parents in ([], [{'document': 'RFC 9019'}],
+                        [{'document': ' ', 'section': '4'}],
+                        [{'document': 'RFC 9019', 'section': '4', 'extra': True}]):
+            with self.subTest(parents=parents):
+                self.record['parents'] = parents
+                with self.assertRaises(ValueError):
+                    self.check()
+
+    def test_unjustified_exemptions(self):
+        for disposition in ('deviation', 'not_applicable'):
+            self.record['disposition'] = disposition
+            with self.assertRaises(ValueError):
+                self.check()
+        self.record['rationale'] = 'No guard.'
+        self.record['disposition'] = 'deviation'
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_invalid_gap(self):
+        for reason in (None, '', ' '):
+            self.record['verification'] = [{'kind': 'software', 'test': 'none'}]
+            if reason is not None:
+                self.record['verification'][0]['reason'] = reason
+            with self.assertRaises(ValueError):
+                self.check()
+
+    def test_missing_or_mismatched_selector(self):
+        original = copy.deepcopy(self.record['verification'][0])
+        for change in ({'suite': 'other'}, {'case': 'missing'}, {'case': 'fake'},
+                       {'case': 'string'}, {'case': 'commented'}, {'test': 'tests/hil/demo.robot',
+                        'suite': 'Demo', 'case': 'Not A Case'}):
+            with self.subTest(change=change):
+                self.record['verification'][0] = original | change
+                with self.assertRaises(ValueError):
+                    self.check()
+        for field in ('suite', 'case'):
+            self.record['verification'][0] = dict(original)
+            del self.record['verification'][0][field]
+            with self.assertRaises(ValueError):
+                self.check()
+
+    def test_robot_suite_and_kind(self):
+        for suite, kind in (('Other', 'physical'), ('Demo', 'software')):
+            self.record['verification'] = [{'kind': kind, 'test': 'tests/hil/demo.robot',
+                                            'suite': suite, 'case': 'Real Case'}]
+            with self.assertRaises(ValueError):
+                self.check()
+
+    def test_selector_rejects_other_file_types(self):
+        other = self.root / 'tests/fixture.py'
+        other.write_text('ZTEST(demo, good)')
+        self.record['verification'][0]['test'] = 'tests/fixture.py'
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_duplicate_declaration_is_ambiguous(self):
+        self.unit.write_text('ZTEST(demo, good) {}\nZTEST(demo, good) {}\n')
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_duplicate_robot_case_is_ambiguous(self):
+        (self.root / 'tests/hil/demo.robot').write_text(
+            '*** Test Cases ***\nReal Case\n    [Tags]    physical\n'
+            'Real Case\n    [Tags]    physical\n')
+        self.record['verification'] = [{'kind': 'physical', 'test': 'tests/hil/demo.robot',
+                                        'suite': 'Demo', 'case': 'Real Case'}]
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_conflicting_robot_evidence_tags(self):
+        (self.root / 'tests/hil/demo.robot').write_text(
+            '*** Test Cases ***\nReal Case\n    [Tags]    physical    software\n')
+        self.record['verification'] = [{'kind': 'physical', 'test': 'tests/hil/demo.robot',
+                                        'suite': 'Demo', 'case': 'Real Case'}]
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_unknown_verification_field_and_incomplete_selector(self):
+        original = copy.deepcopy(self.record['verification'][0])
+        for change in ({'extra': True}, {'reason': 'This is not a gap.'},
+                       {'kind': 'physical'}):
+            self.record['verification'][0] = original | change
+            with self.assertRaises(ValueError):
+                self.check()
+        self.record['verification'] = [{'kind': 'software', 'test': 'none',
+                                        'reason': 'Missing test.', 'suite': 'demo', 'case': 'good'}]
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_symlink_cannot_escape_tests(self):
+        external = self.root / 'external.c'
+        external.write_text('ZTEST(demo, good) {}')
+        self.unit.unlink()
+        self.unit.symlink_to(external)
+        with self.assertRaises(ValueError):
+            self.check()
 
 
 if __name__ == '__main__':

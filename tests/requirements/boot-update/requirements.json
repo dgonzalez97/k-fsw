@@ -1,0 +1,1794 @@
+{
+  "version": 1,
+  "requirements": [
+    {
+      "id": "KFSW-BOOT-001",
+      "description": "Authenticate the flight image before MCUboot invokes it; a transfer checksum alone shall not authorize execution.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.4",
+          "requirement": "REQ.SEC.AUTHENTIC"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.3.8",
+          "requirement": "REQ.SEC.AUTH.EXEC"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        },
+        {
+          "document": "MCUboot design.md",
+          "section": "Integrity check"
+        },
+        {
+          "document": "MCUboot design.md",
+          "section": "Security"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "mcuboot_auth.test_flight_signature_and_primary_tamper: run the real boot verifier with valid, wrong-key and altered primary images; the hook fixture mocks boot_go."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Boot / Wrong Key And Altered Primary Never Execute: exercise both candidates and an already-installed altered primary on NUCLEO. The standalone rollback.sh is supporting evidence, not a Robot selector."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-002",
+      "description": "Validate Golden bounds, reset vector and signature before selecting its fixed execution address in place (B002); reject both-invalid images without mounting the boot store.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.3.8",
+          "requirement": "REQ.SEC.AUTH.EXEC"
+        },
+        {
+          "document": "MCUboot design.md",
+          "section": "Integrity check"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "suite": "mcuboot_hook",
+          "case": "test_reject_slot0_vector_body_overflow_and_tlv_overflow"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "suite": "mcuboot_hook",
+          "case": "test_bad_signature_and_both_invalid_skip_mount"
+        },
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "mcuboot_hook.test_real_signed_golden_selection: exercise real bootutil_img_validate and execution address selection together; current hook signature validation is mocked."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Boot / Golden Starts At Its Linked Address Without Copying Flight: verify the program counter, rejected Golden signature and unchanged flight slot."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-003",
+      "description": "Place a normal candidate after the offset sector and reserve the MCUboot trailer without altering adjacent flash.",
+      "parents": [
+        {
+          "document": "MCUboot design.md",
+          "section": "Swap using offset (without using scratch)"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_write_offset_skips_a_whole_sector"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_max_size_reserves_the_offset_and_the_trailer"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_full_capacity_preserves_adjacent_flash"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "CAN Update Keeps Both Images Readable"
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-004",
+      "description": "Trial an unconfirmed candidate, revert it on the next reset, and retain a confirmed candidate on later resets.",
+      "parents": [
+        {
+          "document": "MCUboot design.md",
+          "section": "Boot swap types"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "mcuboot_swap.test_trial_revert_and_confirm: exercise real MCUboot trailer transitions and offset swaps; application API mocks cannot verify them."
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "CAN Update Keeps Both Images Readable"
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-005",
+      "description": "Allow application confirmation and report write failures; Golden shall never confirm the primary image.",
+      "parents": [
+        {
+          "document": "MCUboot design.md",
+          "section": "Boot swap types"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_boot_diagnostics/src/main.c",
+          "suite": "zz_boot_confirmation",
+          "case": "test_golden_never_confirms_primary",
+          "configuration": "kfsw.services.boot_diagnostics.application; CONFIRMATION_TEST=ON; CONFIG_KFSW_GOLDEN_IMAGE=n"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_boot_diagnostics/src/main.c",
+          "suite": "zz_boot_confirmation",
+          "case": "test_golden_never_confirms_primary",
+          "configuration": "kfsw.services.boot_diagnostics.golden; CONFIRMATION_TEST=ON; CONFIG_KFSW_GOLDEN_IMAGE=y"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "CAN Update Keeps Both Images Readable"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Boot / Golden Cannot Confirm Primary: attempt confirmation through the Golden API/parameter and read the unchanged primary trailer."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-006",
+      "description": "Spend one available boot attempt per primary entry, including a trial, while allowing a trial at zero budget so MCUboot can complete its trial/revert policy.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        },
+        {
+          "document": "MCUboot design.md",
+          "section": "Boot swap types"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_boot_choice/src/main.c",
+          "suite": "boot_choice",
+          "case": "test_decision_table"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "suite": "mcuboot_hook",
+          "case": "test_primary_trial_and_last_attempt"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "Interrupted CAN Updates Spend One Boot Attempt Per Reset"
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-007",
+      "description": "Recover the last valid budget and entry records from bounded history; use the compiled budget for absent/damaged records, and avoid repair erases on store refusal.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_boot_store/src/main.c",
+          "suite": "boot_store",
+          "case": "test_mount_refusal_and_entry_upgrade"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_boot_store/src/main.c",
+          "suite": "boot_store",
+          "case": "test_with_history_a_damaged_budget_record_continues"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "suite": "mcuboot_hook",
+          "case": "test_store_fault_never_selects_golden_or_writes"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "suite": "mcuboot_hook",
+          "case": "test_empty_or_damaged_budget_uses_compiled_maximum"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Boot / Damaged Budget History And Refused Store Preserve Evidence: inject short/bad-CRC records and a mount failure; verify fallback, unchanged records and no repair erase."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-008",
+      "description": "Select valid Golden after budget exhaustion or invalid primary; latch repeated Golden entries and saturate the transition counter.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_boot_choice/src/main.c",
+          "suite": "boot_choice",
+          "case": "test_entries_and_latch"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "suite": "mcuboot_hook",
+          "case": "test_golden_latch_and_invalid_primary"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Boot / Golden Starts In Place After Budget Exhaustion: prove the latch, one transition count, invalid-primary fallback and unchanged flight slot."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-009",
+      "description": "Refill the attempt budget on explicit ground action, successful activation or configured stable run; bounds changes and persistence restoration shall not grant fresh attempts.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_boot_budget/src/main.c",
+          "suite": "boot_budget",
+          "case": "test_ground_parameter_refills_and_limits"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_boot_budget/src/main.c",
+          "suite": "boot_budget",
+          "case": "test_fwu_install_refills"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_boot_budget/src/main.c",
+          "suite": "boot_budget",
+          "case": "test_stable_run_refills_a_spent_budget"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_boot_budget/src/main.c",
+          "suite": "boot_budget",
+          "case": "test_scheduled_stable_refill",
+          "configuration": "kfsw.services.boot_budget.stable; CONFIG_KFSW_BOOT_BUDGET_STABLE_S=1"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_boot_budget/src/main.c",
+          "suite": "boot_budget",
+          "case": "test_failed_write_preserves_cached_budget"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Boot / Budget Refills Only At Authorized Boundaries: compare ground, activation, stable timer and snapshot restore across real resets, including a failed store write."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-010",
+      "description": "Supervise healthy startup stages and transfer watchdog feeding to runtime after readiness (B013).",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "4"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_startup_supervision/src/main.c",
+          "suite": "startup_supervision",
+          "case": "test_healthy_stages_reach_runtime",
+          "configuration": "kfsw.services.startup_supervision.healthy; SCENARIO=1"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Boot / Silicon Stage Budgets And Watchdog Feed Handoff: check silicon stage budgets and the watchdog-feed handoff to runtime."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-011",
+      "description": "Latch startup expiry or watchdog takeover failure and stop feeding; diagnose a stalled system workqueue and report feed failures (B013).",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "4"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_startup_supervision/src/main.c",
+          "suite": "startup_supervision",
+          "case": "test_an_expired_stage_latches_and_starves",
+          "configuration": "kfsw.services.startup_supervision.stage_expiry; SCENARIO=2"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_startup_supervision/src/main.c",
+          "suite": "startup_supervision",
+          "case": "test_a_stalled_system_workqueue_is_diagnosed",
+          "configuration": "kfsw.services.startup_supervision.queue_blocked; SCENARIO=3; kfsw.services.startup_supervision.queue_busy; SCENARIO=4"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_startup_supervision/src/main.c",
+          "suite": "startup_supervision",
+          "case": "test_a_failed_takeover_latches_and_starves",
+          "configuration": "kfsw.services.startup_supervision.takeover_failure; SCENARIO=5"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_startup_supervision/src/main.c",
+          "suite": "startup_supervision",
+          "case": "test_a_failed_feed_is_reported",
+          "configuration": "kfsw.services.startup_supervision.feed_failure; SCENARIO=6"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Boot / Expired Startup Stage Withdraws Watchdog Feeds: observe watchdog reset and recorded stage; also inject takeover/feed refusal and blocked/busy queue."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-012",
+      "description": "Complete interrupted MCUboot swaps and reverts before the boot hook exposes Golden recovery.",
+      "parents": [
+        {
+          "document": "MCUboot design.md",
+          "section": "Resumed swaps"
+        },
+        {
+          "document": "MCUboot design.md",
+          "section": "Reset recovery"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "mcuboot_swap.test_resume_before_golden_choice: cut each offset-swap/revert phase and verify resumption before hook selection; boot_go is mocked by current hook tests."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Boot / Interrupted Offset Swap Resumes Before Golden: cut power during swap and revert sectors, then prove coherent images and effective recovery routes. Existing CAN interruptions cut staging, not swaps."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-013",
+      "description": "Expose persisted image identity, trial attempts, revert reason and Golden entry evidence; reject damaged diagnostic records.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_boot_diagnostics/src/main.c",
+          "suite": "boot_diagnostics",
+          "case": "test_write_restart_recover_verify",
+          "configuration": "kfsw.services.boot_diagnostics; restart with the same flash file to exercise recovery branch"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_boot_budget/src/main.c",
+          "suite": "boot_budget",
+          "case": "test_evidence_parameters_and_reserved_offset"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Boot / Trial And Golden Diagnostics Survive Reset: compare image digest, attempt count, revert reason and Golden transitions before/after reset and after corrupting the record."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-BOOT-014",
+      "description": "Keep an update consumer available in the NUCLEO Golden composition and stage images at offset 1, with FWU lite linked and confirm-at-start off (config/profiles/nucleo-golden.conf).",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "golden_config.test_nucleo_golden_offset_and_lite: add a build/config check of the NUCLEO Golden image for offset 1 and the lite consumer linked; tools/ci/golden.py is the natural home."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Golden Recovers Flight Over CAN And UART KISS: upload, verify and restart into flight from Golden over each required transport; inspect effective routes. Standalone Golden recovery scripts have no Robot case."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-001",
+      "description": "Bound staging to the configured slot, reject empty/oversize/out-of-order writes, and preserve adjacent flash.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        },
+        {
+          "document": "MCUboot design.md",
+          "section": "Swap using offset (without using scratch)"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_begin_rejects_an_empty_image"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_begin_rejects_an_image_larger_than_the_slot"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_write_rejects_a_gap"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_accepted_image_reaches_flash_at_the_write_offset"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_full_capacity_preserves_adjacent_flash"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "CAN Update Keeps Both Images Readable"
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-002",
+      "description": "Read back the declared stored bytes and verify transfer integrity before explicit activation; digest or CRC failure shall retain a diagnosable failed session.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_digest_verifies_exact_stored_bytes_then_explicit_activation"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_correct_crc_with_wrong_digest_is_rejected_and_owner_retained"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_validation_rejects_flash_read_failure"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Digest Or CRC Failure Retains A Diagnosable Failed Session: inject a digest or CRC failure and prove the failed session stays diagnosable."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-003",
+      "description": "Bind a session to its owner, descriptor and generation; reject stale mutations and cross-owner conflicts without erasing a successor.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.3.21",
+          "requirement": "REQ.SEC.MFST.CONST"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_remote_owner_excludes_local_and_other_principals"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_digest_begin_resumes_only_exact_owner_identity_and_descriptor"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_abort_tombstone_and_stale_handles_cannot_mutate_successor"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Competing Owners And Stale Generations Cannot Erase Successor: interleave FTP, lite and local requests on both transports, then compare slot bytes and generation."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-004",
+      "description": "Parse bounded FWU-lite messages with exact lengths and versions and correlate replies with the current request, transfer and generation.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.5.13",
+          "requirement": "REQ.USE.PARSE"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "6"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite/src/main.c",
+          "suite": "services_fwu_lite",
+          "case": "test_wire_layout"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite/src/main.c",
+          "suite": "services_fwu_lite",
+          "case": "test_codec_rejects_trailing_and_truncation"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite/src/main.c",
+          "suite": "services_fwu_lite",
+          "case": "test_oversize_before_narrowing"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite/src/main.c",
+          "suite": "services_fwu_lite",
+          "case": "test_unsupported_version"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite_client/src/main.c",
+          "suite": "fwu_lite_client",
+          "case": "test_wrong_generation"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite_client/src/main.c",
+          "suite": "fwu_lite_client",
+          "case": "test_wrong_request"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite_client/src/main.c",
+          "suite": "fwu_lite_client",
+          "case": "test_wrong_transfer"
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-005",
+      "description": "Bound retries and reply deadlines, reconcile lost transfer replies, validate resumed prefixes, and report a lost activation reply as unknown without repeating activation.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite_client/src/main.c",
+          "suite": "fwu_lite_client",
+          "case": "test_exhaustion_then_later_invocation_resume"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite_client/src/main.c",
+          "suite": "fwu_lite_client",
+          "case": "test_resume_prefix_crc_checked"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite_client/src/main.c",
+          "suite": "fwu_lite_client",
+          "case": "test_stale_replies_share_absolute_deadline"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite_client/src/main.c",
+          "suite": "fwu_lite_client",
+          "case": "test_lost_activation_reply_reports_unknown_without_retry"
+        },
+        {
+          "kind": "software",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "Direct Upload Recovers From A Link That Drops Bytes"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Lost Activation Reply Has Unknown Outcome Without Retry: drop the reply on CAN and UART/KISS; prove one scheduling effect and bounded completion, then reconcile status."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-006",
+      "description": "Route only the exact reserved firmware path to the update service and retain peer ownership through FTP completion and cleanup.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_ftp/src/main.c",
+          "suite": "services_ftp",
+          "case": "test_reserved_firmware_path_matches_exactly"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_ftp_transfer/src/main.c",
+          "suite": "services_ftp_transfer",
+          "case": "test_firmware_uses_peer_owner_and_preserves_normal_finish"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_ftp_transfer/src/main.c",
+          "suite": "services_ftp_transfer",
+          "case": "test_stale_firmware_cleanup_cannot_erase_successor"
+        },
+        {
+          "kind": "software",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "File Transfer Route Reaches The Update Service"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "CAN Update Keeps Both Images Readable"
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-007",
+      "description": "Apply the B041 activation ingress policy independently of transport authentication and session ownership for both FTP and FWU lite.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.13",
+          "requirement": "REQ.SEC.ACCESS_CONTROL"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "7"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite/src/main.c",
+          "suite": "services_fwu_lite",
+          "case": "test_activation_requires_ingress_independent_of_authentication"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_ftp_transfer/src/main.c",
+          "suite": "services_ftp_transfer",
+          "case": "test_changed_ingress_cannot_activate_open_firmware"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_command_authority/src/main.c",
+          "suite": "command_authority",
+          "case": "test_authentication_address_shell_and_authority_are_separate"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Wrong Ingress Cannot Activate A Verified Image: try FTP and lite activation from a denied ingress and owner; prove refusal and no scheduling, then succeed from the authorized ingress."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-008",
+      "description": "Expose bounded read-only firmware files and prevent secondary-slot erase, activation or abort while readers hold that slot.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.3.21",
+          "requirement": "REQ.SEC.MFST.CONST"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_files/src/main.c",
+          "suite": "services_fwu_files",
+          "case": "test_slot_files_reject_writes"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_files/src/main.c",
+          "suite": "services_fwu_files",
+          "case": "test_reader_blocks_erase_until_last_close"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_files/src/main.c",
+          "suite": "services_fwu_files",
+          "case": "test_owned_activation_and_abort_respect_secondary_reader"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "CAN Update Keeps Both Images Readable"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Open Slot Reader Excludes Mutation: hold two secondary readers over a bus transfer and prove erase/activation/abort refuse until the last close."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-009",
+      "description": "Retain the original error and owner when flash write, read, flush or abort cleanup fails; restart with no active RAM session and preserve partial bytes for diagnosis.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_failed_abort_retains_details_until_cleanup_succeeds"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_remote_read_and_flush_failures_retain_handle"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu_restart",
+          "case": "test_restart_is_idle_with_partial_image",
+          "configuration": "kfsw.services.fwu.recovery; CONFIG_KFSW_FWU_RECOVERY=y; check_recovery.py restarts the fixture using the same flash file"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Flash Failure Retains Owner And Original Error: inject write/flush/cleanup failure, query status and retry owned abort without clearing the failure or erasing a successor."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-010",
+      "description": "Permit optional B020 Golden replacement only from confirmed flight, with no pending swap, an authorized owner, a verified stage and no secondary reader.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.3.13",
+          "requirement": "REQ.SEC.ACCESS_CONTROL"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_confirmed_flight_and_no_pending_swap"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_authority_owner_and_stale_handle"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_incomplete_or_unverified_stage"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_reader_refuses_replacement"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Golden Replacement Refuses Unsafe Preconditions: reject unconfirmed flight, pending swap, wrong ingress, stale generation and open reader without erasing Golden."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-011",
+      "description": "Before erasing Golden, validate its real signature, hash, complete TLV structure, bounds and Golden-linked reset vector.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.4",
+          "requirement": "REQ.SEC.AUTHENTIC"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.3.5",
+          "requirement": "REQ.SEC.AUTH.IMG_TYPE"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.3.6",
+          "requirement": "REQ.SEC.AUTH.IMG_LOC"
+        },
+        {
+          "document": "MCUboot design.md",
+          "section": "Security"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_success_real_signature_copy_and_idempotence"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_bad_signature_hash_header_and_tlv_never_erase"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_signed_wrong_link_or_reset_outside_body"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_oversize_never_erases"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Golden Rejects Invalid Signed And Mislinked Images Before Erase: compare Golden bytes after wrong-key, corrupt-body, malformed-TLV, oversized and wrong-link candidates."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-012",
+      "description": "Copy optional Golden body before its header, validate readback, report flash failures and make repeated completion idempotent.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_success_real_signature_copy_and_idempotence"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_erase_write_and_readback_failures_reported"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_lite_endpoint_uses_ingress_and_returns_completion"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Golden Replacement Copies And Revalidates Once: compare complete readback and completion counters, replay the request, and inject erase/write/readback failures."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-013",
+      "description": "After interruption of the non-atomic Golden replacement window, retain confirmed flight when Golden is erased, partially written or invalid (B020).",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "suite": "mcuboot_hook",
+          "case": "test_interrupted_golden_copy_keeps_confirmed_flight"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Interrupted Golden Replacement Retains Confirmed Flight: cut power after erase, body writes and partial header; prove confirmed flight boots and record the lost-Golden recovery limit."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-014",
+      "description": "Refuse Golden operations when the optional service is disabled; report a lost Golden completion reply as unknown without an automatic retry.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite_client/src/main.c",
+          "suite": "fwu_lite_client",
+          "case": "test_golden_disabled_receiver_refuses"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite_client/src/main.c",
+          "suite": "fwu_lite_client",
+          "case": "test_lost_golden_reply_reports_unknown_without_retry"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Disabled Golden And Lost Completion Reply Are Safe: test disabled/enabled builds, lose the completion reply and prove no automatic second replacement."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-015",
+      "description": "Report transfer state, stored size/checksum, explicit activation outcome and optional Golden completion/failure counters to operators.",
+      "parents": [
+        {
+          "document": "RFC 9019",
+          "section": "3"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "4.1"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_status_reports_a_completed_transfer"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_success_real_signature_copy_and_idempotence"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_erase_write_and_readback_failures_reported"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "CAN Update Keeps Both Images Readable"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Golden Counters And Failure Status Match Readback: query completion/failure evidence for an enabled Golden update; the existing CAN case covers flight status only."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-016",
+      "description": "Accept only firmware for the intended vendor, model, hardware revision and software compatibility class, with authenticated compatibility identifiers.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.2",
+          "requirement": "REQ.SEC.COMPATIBLE"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.3.10",
+          "requirement": "REQ.SEC.AUTH.COMPATIBILITY"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "fwu_compatibility.test_authenticated_device_class: define and enforce signed vendor/model/hardware/software class matching, then reject a valid signature for another class. Slot bounds and a Golden reset vector are insufficient."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Signed Incompatible Device Class Is Rejected: present same-key images for a different model and hardware/software revision and prove no invocation. Compatibility policy is not implemented."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-017",
+      "description": "Authenticate the allowed payload role and target storage location for every image, including a normal flight candidate.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.5",
+          "requirement": "REQ.SEC.AUTH.IMG_TYPE"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.3.6",
+          "requirement": "REQ.SEC.AUTH.IMG_LOC"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "suite": "golden_update",
+          "case": "test_signed_wrong_link_or_reset_outside_body"
+        },
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "fwu_auth.test_signed_role_and_destination: define signed flight/Golden role and destination checks, then reject a correctly signed cross-role candidate; Golden vector checks cover only part of this obligation."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Signed Cross Role Image Cannot Be Installed: try both flight-as-Golden and Golden-as-flight through FTP/lite and prove refusal before invocation."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-018",
+      "description": "Require cryptographic proof of an actor identity before treating actor-specific update rights as authenticated authority.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.11",
+          "requirement": "REQ.SEC.RIGHTS"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "7"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "fwu_authority.test_actor_proof_bound_to_operation: define authenticated actor-to-right binding and reject spoofed node/ingress claims; B041 node and ingress policy does not prove identity."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Spoofed Actor Cannot Exercise Update Rights: send the same node address on allowed/denied links with absent or invalid cryptographic proof; prove refusal. General actor-proof enforcement is not implemented."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-019",
+      "description": "Support confidential delivery of firmware payloads to their intended recipients when payload confidentiality is required.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.12",
+          "requirement": "REQ.SEC.IMG.CONFIDENTIALITY"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "7"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "fwu_confidentiality.test_recipient_encrypted_payload: define encrypted-image/key handling and test wrong-recipient refusal; the selected full-image path has no encrypted-payload support."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Encrypted Payload Is Readable Only By Intended Recipient: capture both update transports and test a wrong recipient/key; radio link encryption alone is not end-to-end payload confidentiality."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-020",
+      "description": "Protect sensitive update metadata in transit with selective/envelope encryption or a suitably protected transport.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.14",
+          "requirement": "REQ.SEC.MFST.CONFIDENTIALITY"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "fwu_confidentiality.test_protected_metadata: define sensitive metadata and require its encrypted transport/envelope; generic CSP update metadata is not confidential by default."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Sensitive Metadata Is Confidential On Both Links: inspect CAN and UART/KISS captures and reject an unprotected metadata exchange."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-021",
+      "description": "Cover the full fixed-size executable storage region, including unused erased space, with authenticated integrity evidence or an explicitly justified alternative.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.15",
+          "requirement": "REQ.SEC.IMG.COMPLETE_DIGEST"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "mcuboot_auth.test_authenticated_unused_slot_space: define coverage of the unused partition tail and reject extra unsigned data. The stored-transfer digest and MCUboot signed-image digest do not cover all unused partition space."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Boot / Unsigned Bytes After Image Are Rejected: alter unused executable partition bytes after a valid signed image and verify the chosen complete-region protection. No accepted alternative is recorded."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-022",
+      "description": "Send remote update reports over a channel that authenticates and conceals their content.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.16",
+          "requirement": "REQ.SEC.REPORTING"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "fwu_reporting.test_authenticated_confidential_status: enforce report-channel security and reject plaintext, forged and replayed status; generic CSP status does not establish this protection."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Status Cannot Be Read Or Forged On Either Link: capture and modify status traffic over CAN and UART/KISS and prove confidentiality and authentication."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-023",
+      "description": "Provide a controlled signing-key replacement/delegation process rooted in an existing trust anchor.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.18",
+          "requirement": "REQ.SEC.KEY.ROTATION"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.5.14",
+          "requirement": "REQ.USE.DELEGATION"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "fwu_keys.test_authorized_rotation_and_revocation: define trusted key replacement/delegation, then reject revoked and unauthorized delegates. The selected boot/Golden validators use build-time public keys."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Authorized Key Rotation Rejects Old And Foreign Keys: provision a delegate, rotate it and verify post-reset acceptance/refusal without losing recovery."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-024",
+      "description": "Before distribution, verify the update package and let the operator determine its compatibility, intended actions and installation preconditions.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.19",
+          "requirement": "REQ.SEC.MFST.CHECK"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.5.1",
+          "requirement": "REQ.USE.MFST.PRE_CHECK"
+        },
+        {
+          "document": "RFC 9124",
+          "section": "4.5.2",
+          "requirement": "REQ.USE.MFST.TEXT"
+        },
+        {
+          "document": "RFC 9019",
+          "section": "6"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "fwu_package.test_predeployment_description_and_checks: define package metadata and an offline check of signer, class, role, size and intended actions; reject mismatches before upload. Release evidence tests do not establish this boot/update obligation."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-025",
+      "description": "Keep authenticated image metadata and its interpreted values immutable from validation until use, including interference outside the session API.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.21",
+          "requirement": "REQ.SEC.MFST.CONST"
+        }
+      ],
+      "disposition": "applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu/src/main.c",
+          "suite": "services_fwu",
+          "case": "test_write_after_finish_is_rejected"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_files/src/main.c",
+          "suite": "services_fwu_files",
+          "case": "test_slot_files_reject_writes"
+        },
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "fwu_auth.test_metadata_immutable_until_use: define isolation/revalidation against another task, debugger or direct flash writer; session ownership and read-only files do not protect every mutation path."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Fwu / Metadata Tamper Between Verify And Use Cannot Execute: inject changed authenticated metadata after verification and prove refusal or enforced isolation."
+        }
+      ]
+    },
+    {
+      "id": "KFSW-FWU-026",
+      "description": "Allow signed version/security-counter downgrades under B019 instead of enforcing update sequence or rollback prevention.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.1",
+          "requirement": "REQ.SEC.SEQUENCE"
+        },
+        {
+          "document": "MCUboot design.md",
+          "section": "Downgrade prevention"
+        }
+      ],
+      "disposition": "deviation",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "DEVIATION: no sequence/downgrade guard is required by B019; no compliance test is claimed."
+        }
+      ],
+      "rationale": "Signed downgrades remain allowed. RFC manifest replay sequencing is distinct from image version comparison: K-FSW also has no monotonic manifest sequence mechanism. This records nonconformance to the parent, not equivalence between the two controls.",
+      "decision": "B019: no downgrade guard, owner 2026-12-05 (board item 177 input; app/sysbuild/mcuboot.conf)"
+    },
+    {
+      "id": "KFSW-FWU-027",
+      "description": "Tailor REQ.SEC.EXP outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.3",
+          "requirement": "REQ.SEC.EXP"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: Expiration enforcement is conditional on a secure clock and expiring update metadata; this path has neither an expiration field nor a secure update-expiry clock."
+        }
+      ],
+      "rationale": "Expiration enforcement is conditional on a secure clock and expiring update metadata; this path has neither an expiration field nor a secure update-expiry clock."
+    },
+    {
+      "id": "KFSW-FWU-028",
+      "description": "Tailor REQ.SEC.AUTH.REMOTE_LOC outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.7",
+          "requirement": "REQ.SEC.AUTH.REMOTE_LOC"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: The target accepts pushed bytes and does not dereference a payload URI; there is no remote resource location to authenticate."
+        }
+      ],
+      "rationale": "The target accepts pushed bytes and does not dereference a payload URI; there is no remote resource location to authenticate."
+    },
+    {
+      "id": "KFSW-FWU-029",
+      "description": "Tailor REQ.SEC.AUTH.PRECURSOR outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.9",
+          "requirement": "REQ.SEC.AUTH.PRECURSOR"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: Only complete images are transferred; differential compression and precursor-image matching are absent."
+        }
+      ],
+      "rationale": "Only complete images are transferred; differential compression and precursor-image matching are absent."
+    },
+    {
+      "id": "KFSW-FWU-030",
+      "description": "Tailor REQ.SEC.KEY.PROTECTION outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.17",
+          "requirement": "REQ.SEC.KEY.PROTECTION"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: Private signing-key custody and signing-facility isolation are outside the on-device boot/update scope; devices verify with public keys. This remains a system-level operational obligation."
+        }
+      ],
+      "rationale": "Private signing-key custody and signing-facility isolation are outside the on-device boot/update scope; devices verify with public keys. This remains a system-level operational obligation."
+    },
+    {
+      "id": "KFSW-FWU-031",
+      "description": "Tailor REQ.SEC.MFST.TRUSTED outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.3.20",
+          "requirement": "REQ.SEC.MFST.TRUSTED"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: Protection of the package construction/signing facility is outside the on-device boot/update scope and needs separate operational evidence."
+        }
+      ],
+      "rationale": "Protection of the package construction/signing facility is outside the on-device boot/update scope and needs separate operational evidence."
+    },
+    {
+      "id": "KFSW-FWU-032",
+      "description": "Tailor REQ.USE.MFST.COMPONENT outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.5.4",
+          "requirement": "REQ.USE.MFST.COMPONENT"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: No composite multi-component manifest or dependency tree is consumed; flight and optional Golden are separate full-image operations."
+        }
+      ],
+      "rationale": "No composite multi-component manifest or dependency tree is consumed; flight and optional Golden are separate full-image operations."
+    },
+    {
+      "id": "KFSW-FWU-033",
+      "description": "Tailor REQ.USE.MFST.MULTI_AUTH outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.5.5",
+          "requirement": "REQ.USE.MFST.MULTI_AUTH"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: The selected image path has one signing authority and no co-signature installation rule; B041 ingress checks are not a second signature."
+        }
+      ],
+      "rationale": "The selected image path has one signing authority and no co-signature installation rule; B041 ingress checks are not a second signature."
+    },
+    {
+      "id": "KFSW-FWU-034",
+      "description": "Tailor REQ.USE.IMG.FORMAT outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.5.6",
+          "requirement": "REQ.USE.IMG.FORMAT"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: The scope fixes the MCUboot binary image format; arbitrary ELF, HEX, compressed and configuration payloads are not update inputs. Authenticated type checks remain applicable separately."
+        }
+      ],
+      "rationale": "The scope fixes the MCUboot binary image format; arbitrary ELF, HEX, compressed and configuration payloads are not update inputs. Authenticated type checks remain applicable separately."
+    },
+    {
+      "id": "KFSW-FWU-035",
+      "description": "Tailor REQ.USE.IMG.NESTED outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.5.7",
+          "requirement": "REQ.USE.IMG.NESTED"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: No nested/compressed/encrypted payload processing chain is consumed by this update composition."
+        }
+      ],
+      "rationale": "No nested/compressed/encrypted payload processing chain is consumed by this update composition."
+    },
+    {
+      "id": "KFSW-FWU-036",
+      "description": "Tailor REQ.USE.IMG.VERSIONS outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.5.8",
+          "requirement": "REQ.USE.IMG.VERSIONS"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: Full replacement images have no precursor version-list/range dependency; this is separate from the B019 downgrade deviation."
+        }
+      ],
+      "rationale": "Full replacement images have no precursor version-list/range dependency; this is separate from the B019 downgrade deviation."
+    },
+    {
+      "id": "KFSW-FWU-037",
+      "description": "Tailor REQ.USE.IMG.SELECT outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.5.9",
+          "requirement": "REQ.USE.IMG.SELECT"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: The device does not choose among equivalent XIP payloads listed by address; flight uses a fixed swap target and Golden uses a separate fixed-address operation."
+        }
+      ],
+      "rationale": "The device does not choose among equivalent XIP payloads listed by address; flight uses a fixed swap target and Golden uses a separate fixed-address operation."
+    },
+    {
+      "id": "KFSW-FWU-038",
+      "description": "Tailor REQ.USE.EXEC outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.5.10",
+          "requirement": "REQ.USE.EXEC"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: No executable manifest, kernel command line or general OS launch metadata is interpreted; MCUboot header/vector invocation is fixed and allocated to the boot requirements (KFSW-BOOT-001, KFSW-BOOT-002)."
+        }
+      ],
+      "rationale": "No executable manifest, kernel command line or general OS launch metadata is interpreted; MCUboot header/vector invocation is fixed and allocated to the boot requirements (KFSW-BOOT-001, KFSW-BOOT-002)."
+    },
+    {
+      "id": "KFSW-FWU-039",
+      "description": "Tailor REQ.USE.LOAD outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.5.11",
+          "requirement": "REQ.USE.LOAD"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: No general load-time relocation, decompression or cryptographic processing metadata is consumed; the selected path executes an MCUboot XIP image."
+        }
+      ],
+      "rationale": "No general load-time relocation, decompression or cryptographic processing metadata is consumed; the selected path executes an MCUboot XIP image."
+    },
+    {
+      "id": "KFSW-FWU-040",
+      "description": "Tailor REQ.USE.PAYLOAD outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.5.12",
+          "requirement": "REQ.USE.PAYLOAD"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: No SUIT manifest envelope supporting optional integrated payloads is consumed; the transfer object is a complete signed MCUboot image."
+        }
+      ],
+      "rationale": "No SUIT manifest envelope supporting optional integrated payloads is consumed; the transfer object is a complete signed MCUboot image."
+    },
+    {
+      "id": "KFSW-FWU-041",
+      "description": "Tailor REQ.USE.MFST.OVERRIDE_REMOTE outside the selected boot/update scope.",
+      "parents": [
+        {
+          "document": "RFC 9124",
+          "section": "4.5.3",
+          "requirement": "REQ.USE.MFST.OVERRIDE_REMOTE"
+        }
+      ],
+      "disposition": "not_applicable",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Not applicable: The target accepts pushed bytes and has no payload-fetch URI or second-manifest URI override mechanism."
+        }
+      ],
+      "rationale": "The target accepts pushed bytes and has no payload-fetch URI or second-manifest URI override mechanism."
+    }
+  ]
+}

@@ -19,6 +19,8 @@ quality_python="$KFSW_WORKSPACE_ROOT/.venv/bin/python"
 [[ -x "$quality_python" ]] || quality_python=python3
 echo "QUALITY: release evidence and requirement traceability"
 "$quality_python" "$KFSW_REPO_DIR/tools/requirement_trace.py"
+"$quality_python" "$KFSW_REPO_DIR/tools/requirement_trace.py" \
+	"$KFSW_REPO_DIR/tests/requirements/boot-update/requirements.json"
 "$quality_python" "$KFSW_REPO_DIR/tests/requirements-test.py"
 "$quality_python" "$KFSW_REPO_DIR/tests/release-test.py"
 echo "QUALITY: CAN load fixture tests"

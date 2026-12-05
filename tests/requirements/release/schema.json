@@ -14,7 +14,14 @@
         "required": ["id", "description", "verification"],
         "properties": {
           "id": {"type": "string", "pattern": "^KFSW-[A-Z]+-[0-9]{3}$"},
-          "description": {"type": "string", "pattern": "\\S"},
+          "description": {"$ref": "#/$defs/text"},
+          "parents": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"$ref": "#/$defs/parent"}
+          },
+          "disposition": {"enum": ["applicable", "deviation", "not_applicable"]},
+          "rationale": {"$ref": "#/$defs/text"},
+          "decision": {"$ref": "#/$defs/text"},
           "verification": {
             "type": "array",
             "minItems": 1,
@@ -24,12 +31,67 @@
               "additionalProperties": false,
               "required": ["kind", "test"],
               "properties": {
-                "kind": {"enum": ["software", "hil"]},
-                "test": {"type": "string", "pattern": "^tests/[^\\\\]+$"}
-              }
+                "kind": {"enum": ["software", "hil", "physical"]},
+                "test": {"type": "string", "pattern": "^(none|tests/[^\\\\]+)$"},
+                "suite": {"$ref": "#/$defs/text"},
+                "case": {"$ref": "#/$defs/text"},
+                "configuration": {"$ref": "#/$defs/text"},
+                "reason": {"$ref": "#/$defs/text"}
+              },
+              "dependentRequired": {"suite": ["case"], "case": ["suite"]},
+              "allOf": [{
+                "if": {"properties": {"test": {"const": "none"}}},
+                "then": {
+                  "required": ["reason"],
+                  "not": {"anyOf": [
+                    {"required": ["suite"]}, {"required": ["case"]},
+                    {"required": ["configuration"]}
+                  ]}
+                },
+                "else": {"not": {"required": ["reason"]}}
+              }]
             }
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"id": {"pattern": "^KFSW-(BOOT|FWU)-"}}},
+            "then": {
+              "required": ["parents", "disposition"],
+              "properties": {"verification": {"items": {
+                "if": {"properties": {"test": {"const": "none"}}},
+                "else": {"required": ["suite", "case"]}
+              }}}
+            }
+          },
+          {
+            "if": {
+              "required": ["disposition"],
+              "properties": {"disposition": {"enum": ["deviation", "not_applicable"]}}
+            },
+            "then": {"required": ["rationale"]}
+          },
+          {
+            "if": {
+              "required": ["disposition"],
+              "properties": {"disposition": {"const": "deviation"}}
+            },
+            "then": {"required": ["decision"]}
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "parent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document", "section"],
+      "properties": {
+        "document": {"$ref": "#/$defs/text"},
+        "section": {"$ref": "#/$defs/text"},
+        "requirement": {"$ref": "#/$defs/text"}
       }
     }
   }

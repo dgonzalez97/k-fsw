@@ -110,6 +110,11 @@ gets less exercise than the default CSP 2.
 
 ## Required evidence
 
+The @ref boot_update_flowdown "boot and update flowdown" maps public SUIT and
+MCUboot parents to local requirements, exact unit/Robot cases, deviations and
+verification gaps. Coverage describes available tests; it does not report
+physical execution.
+
 `tests/requirements/` maps a few requirements to named test cases.
 `software.json` selects two hosted Robot cases (boot and ready, parameters
 across a restart); `l496.json` selects two physical ones on the NUCLEO (boot
