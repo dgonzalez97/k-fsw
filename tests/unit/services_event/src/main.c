@@ -6,6 +6,7 @@
 #include <zephyr/irq_offload.h>
 
 #include <kfsw/services/event.h>
+#include <kfsw/services/health.h>
 
 /* The ring is sized to 8 by this test configuration, so wrap behaviour is
  * reachable without emitting an unreasonable number of records.
@@ -100,7 +101,7 @@ ZTEST(services_event, test_wrap_overwrites_oldest_and_counts_the_loss)
 ZTEST(services_event, test_invalid_input_is_rejected_and_counted)
 {
 	static const uint8_t oversized[KFSW_EVENT_MAX_PAYLOAD_SIZE + 1U] = {0};
-	static const enum kfsw_event_source invalid_sources[] = {0, 11, 200, 999};
+	static const enum kfsw_event_source invalid_sources[] = {0, 13, 200, 999};
 	struct kfsw_event_stats before;
 	struct kfsw_event_stats after;
 
@@ -142,6 +143,24 @@ ZTEST(services_event, test_table_scrub_and_limits_sources_are_recorded_and_named
 		zassert_equal(record.id, i);
 		zassert_equal(strcmp(kfsw_event_source_name(sources[i]), names[i]), 0);
 	}
+}
+
+/* Health faults have their own source and are kept as fault evidence. */
+ZTEST(services_event, test_health_source_is_named_and_a_fault_is_evidence)
+{
+	struct kfsw_event_record record;
+
+	kfsw_event_clear();
+	kfsw_event_emit(KFSW_EVENT_SOURCE_HEALTH, KFSW_EVENT_HEALTH_FAULT, KFSW_EVENT_CRITICAL,
+			"app", 3U);
+	zassert_ok(kfsw_event_get(0U, &record));
+	zassert_equal(record.source, KFSW_EVENT_SOURCE_HEALTH);
+	zassert_equal(strcmp(kfsw_event_source_name(KFSW_EVENT_SOURCE_HEALTH), "health"), 0);
+	zassert_equal(kfsw_event_retention(KFSW_EVENT_SOURCE_HEALTH, KFSW_EVENT_HEALTH_FAULT),
+		      KFSW_EVENT_FAULT);
+	/* The same ID from the shared app source stays ordinary. */
+	zassert_equal(kfsw_event_retention(KFSW_EVENT_SOURCE_APP, KFSW_EVENT_HEALTH_FAULT),
+		      KFSW_EVENT_ROUTINE);
 }
 
 ZTEST(services_event, test_empty_payload_is_valid)

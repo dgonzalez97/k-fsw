@@ -524,7 +524,8 @@ owner's band. Core means `k-fsw`, `kfsw-platform` and `kfsw-comms`.
 The command and event source bands are provisional: they were drawn around
 the numbers already in use, without moving any. Every event source in use
 belongs to the event service, including `app`, which the composition and
-modules share. Log modules have no bands: they index the level array and the
+modules share. Health faults have their own source, `health` (12); before
+ICD version 2 they used `app` (4) with the same event ID. Log modules have no bands: they index the level array and the
 stored levels, so new ones are appended to `enum kfsw_log_module` in
 `log.h`, up to 32, whichever repository adds them.
 

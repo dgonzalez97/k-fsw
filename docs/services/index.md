@@ -1797,8 +1797,8 @@ all classes in sequence order. Recording takes a bounded spinlock and visits
 run outside it, so emitting is safe from interrupt context.
 
 The protected event set is boot-ready and boot-lastwords; ground watchdog
-expiry; low-stack alerts; scrub mismatch; limits fired; and table rejected or
-reverted. Boot payloads are protected independently of severity. Unknown IDs,
+expiry; low-stack alerts; scrub mismatch; limits fired; health faults; and
+table rejected or reverted. Boot payloads are protected independently of severity. Unknown IDs,
 including unrelated CRITICAL traffic, use ordinary capacity. Fault/recovery
 records cannot replace either boot class. Boot evidence lives until a new
 report of the same class, an explicit RAM clear, or reset. Committed journal

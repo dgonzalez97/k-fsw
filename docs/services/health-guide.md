@@ -307,8 +307,9 @@ service and a slot, so `> 0` is the comparison for a `limits` rule.
 
 At its next check, health takes the first component past its deadline, sets
 `health_state` to faulted, names it in `health_faulted_by` and stops feeding
-the watchdog. It logs the fault once, emits `KFSW_EVENT_HEALTH_FAULT` with the
-name as payload, and writes a last-words note when `CONFIG_KFSW_LASTWORDS` is
+the watchdog. It logs the fault once, emits `KFSW_EVENT_HEALTH_FAULT` from
+source `health` (12; `app` before ICD version 2) with the name as payload, kept
+as protected fault evidence in the event ring and the journal, and writes a last-words note when `CONFIG_KFSW_LASTWORDS` is
 on.
 
 Health does not restart the component. If the component reports again before
