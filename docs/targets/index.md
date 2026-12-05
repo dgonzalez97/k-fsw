@@ -70,6 +70,27 @@ tests, the integration and Robot tests start one or two full processes, and
 Valgrind checks a normal boot and one with a corrupted snapshot.
 `tests/config/linux-node2.conf` configures the second test node.
 
+### Linux boards and ZMQ
+
+A Linux board can run the native_sim executable built for its host architecture
+(for example a Raspberry Pi Zero 2 W with a 64-bit Linux userspace and native
+build tools). Cross-building an ARM Linux executable from x86 and running on
+that board have not been verified. This is the Linux target, not the Pico W
+MCU target. Install the host libzmq development package and pkg-config, then:
+
+```bash
+KFSW_EXTRA_CONF_FILE="$PWD/k-fsw/config/profiles/linux-zmq.conf" \
+  ./k-fsw/tools/build.sh linux
+```
+
+Configure each node's CSP address separately. Start a reachable `zmqproxy`;
+the **PROVISIONAL** endpoints are `127.0.0.1:6000` for node TX and
+`127.0.0.1:7000` for node RX. Override `KFSW_CSP_ZMQ_HOST` and the two
+`KFSW_CSP_ZMQ_PROXY_*_PORT` options for a remote proxy. The profile uses
+`0/0 ZMQ`; persistent routes and ingress authority use that same name.
+See [Linux ZMQ interface](communications/index.md) for configuration and the
+hosted two-node smoke. The ordinary Linux composition keeps UART/KISS.
+
 ## NUCLEO-L496ZG
 
 The NUCLEO image carries storage, local and remote parameters, persistence,

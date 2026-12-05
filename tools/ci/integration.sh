@@ -94,4 +94,7 @@ for route in lite ftp; do
 	done
 done
 
+echo "INTEGRATION: Linux CSP over ZMQ (optional host dependency)"
+"$KFSW_REPO_DIR/tests/zmq-smoke.sh"
+
 echo "INTEGRATION RESULT: PASS"

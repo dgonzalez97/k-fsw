@@ -632,3 +632,38 @@ The optional host binaries can be fetched and built with `tools/host-tools.sh`
 (Rust required). `KFSW_HOST_TOOLS=1 tools/ci/robot.sh` opts into building them;
 prebuilt binaries are detected automatically. Set `KFSW_OUTPUT_ROOT=/tmp/kfsw-ci`
 to keep generated CI builds and reports outside the workspace.
+
+## Linux ZMQ interface
+
+`config/profiles/linux-zmq.conf` selects `CONFIG_KFSW_CSP_ZMQ=y`, disables
+KISS, and routes `0/0 ZMQ`. It is optional and available only for native_sim
+on Linux; Pico and NUCLEO compositions do not build or link it.
+The host needs `pkg-config` and the libzmq development package (`libzmq3-dev`
+on Debian/Ubuntu). The maintained libcsp `csp_if_zmqhub` handles CSP framing;
+its task runs in Zephyr with nonblocking host receives so native_sim keeps
+scheduling. The polling interval is **PROVISIONAL: 1 ms**, rounded to ticks.
+
+| Configuration | PROVISIONAL default | Meaning |
+| --- | --- | --- |
+| `KFSW_CSP_ZMQ_HOST` | `127.0.0.1` | Proxy hostname/IP; bracket IPv6 literals |
+| `KFSW_CSP_ZMQ_PROXY_SUB_PORT` | `6000` | Node publishes to the proxy's subscribe endpoint |
+| `KFSW_CSP_ZMQ_PROXY_PUB_PORT` | `7000` | Node subscribes to the proxy's publish endpoint |
+
+Run libcsp's `zmqproxy` with its XSUB endpoint on port 6000 and XPUB endpoint
+on port 7000. Each node needs a distinct `KFSW_CSP_ADDRESS` and the same CSP
+version. These TCP links provide no authentication or encryption; command
+admission still follows the B041 authority policy, whose default ingress
+allowlists already include `ZMQ`.
+
+The registered interface is always named `ZMQ`, visible in `csp interfaces`,
+`csp ifstat` and ingress provenance. B051's persistent `route_table` can
+name it; saved routes apply at boot after interface registration. Changing
+endpoints requires rebuilding; changing persisted routes requires rebooting.
+
+`tests/zmq-smoke.sh` builds two Linux nodes and libcsp's actual `zmqproxy`,
+then checks ping, PARAM get/set and an 8 KiB FTP upload/download with byte
+verification in both directions, rejects unauthorized reboots on ZMQ, and
+restores a saved ZMQ route after restart. It uses isolated flash files. It is called
+by `tools/ci/integration.sh`, but prints **ZMQ SMOKE: NOT RUN** if libzmq's
+development files or pkg-config are absent. The current workflow installs
+`socat`, not libzmq, so ZMQ is not exercised by that CI configuration.
