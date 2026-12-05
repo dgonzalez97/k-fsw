@@ -7,6 +7,7 @@ import os
 import pty
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -26,18 +27,121 @@ class RunnerShapes(unittest.TestCase):
         self.hil.mkdir(parents=True)
         for name in ("run.sh", "shapes.sh"):
             shutil.copy(REPO / "tests/hil" / name, self.hil)
+        # Exercise the real check and modifier with a minimal project catalog.
+        tools = self.repo / "tools/hil"
+        tools.mkdir(parents=True)
+        shutil.copy(REPO / "tools/hil/test_descriptions.py", tools)
+        (self.hil / "catalog.yaml").write_text(
+            json.dumps(
+                {
+                    "tests": [
+                        {
+                            "id": "fixture",
+                            "suite": "Empty",
+                            "test": "Safe",
+                            "purpose": "Fixture",
+                            "tags": [],
+                            "requirements": [],
+                            "hardware": ["none"],
+                            "duration_s": None,
+                            "destructive": False,
+                            "preconditions": [],
+                            "evidence": [],
+                        }
+                    ]
+                }
+            )
+        )
+        (self.hil / "empty.robot").write_text(
+            "*** Test Cases ***\nSafe\n    No Operation\n"
+        )
+        for name in (
+            "software.json",
+            "l496.json",
+            "boot-update/requirements.json",
+            "release/requirements.json",
+        ):
+            path = self.repo / "tests/requirements" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('{"requirements": []}')
         terminal = self.repo / "tests/platform/robot-terminal-runner/src"
         terminal.mkdir(parents=True)
         (terminal / "tmux_interaction_lib.py").touch()
         binary = self.root / ".venv/bin"
         binary.mkdir(parents=True)
-        robot = binary / "robot"
-        robot.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
-        robot.chmod(0o755)
+        BootSelection.tool(binary / "python", f'''
+if [[ "$1" == -m && "$2" == robot ]]; then
+    export PYTHONPATH="{binary}${{PYTHONPATH:+:$PYTHONPATH}}"
+fi
+exec {shlex.quote(sys.executable)} "$@"
+''')
+        (binary / "robot.py").write_text(
+            "import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+        BootSelection.tool(binary / "robot", "exit 99")
         BootSelection.tool(self.hil / "preflight.sh", "exit 0")
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith("KFSW_")}
         self.env["KFSW_ROBOT_OUT_DIR"] = str(self.root / "output")
+
+    @property
+    def modifier(self):
+        return f"{self.repo}/tools/hil/test_descriptions.py:{self.hil}/catalog.yaml"
+
+    def test_invalid_catalog_refuses_execution(self):
+        for text in ("tests: invalid", "tests: []\nunknown: true"):
+            with self.subTest(text=text):
+                (self.hil / "catalog.yaml").write_text(text)
+                result = self.run_shape("--dryrun")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn("--outputdir", result.stdout)
+
+    def test_missing_description_refuses_execution(self):
+        (self.hil / "new.robot").write_text(
+            "*** Test Cases ***\nUndescribed\n    No Operation\n"
+        )
+        result = self.run_shape("--dryrun")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Undescribed", result.stdout)
+        self.assertNotIn("--outputdir", result.stdout)
+
+    def test_missing_runner_dependencies_print_install_message(self):
+        for module in ("robot", "yaml"):
+            with self.subTest(module=module):
+                BootSelection.tool(self.root / ".venv/bin/python", f'''
+if [[ "$1" == -c && "$2" == 'import robot, yaml' ]]; then
+    echo "ModuleNotFoundError: No module named '{module}'" >&2
+    exit 1
+fi
+exit 99
+''')
+                result = self.run_shape("--dryrun")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("Robot Framework is required", result.stderr)
+                self.assertIn("PyYAML", result.stderr)
+                self.assertIn("-m pip install -r", result.stderr)
+                self.assertNotIn("ModuleNotFoundError", result.stderr)
+                self.assertNotIn("--outputdir", result.stdout)
+
+    def test_destructive_exclusion_is_forwarded(self):
+        result = self.run_shape("board", "--exclude", "destructive")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        args = json.loads(result.stdout.splitlines()[-1])
+        self.assertEqual(args.count("--prerunmodifier"), 1)
+        self.assertEqual(args[-3:-1], ["--exclude", "destructive"])
+
+    def test_without_venv_uses_checking_python_for_robot(self):
+        binary = self.root / ".venv/bin"
+        fallback = self.root / "bin"
+        fallback.mkdir()
+        shutil.copy(binary / "python", fallback / "python3")
+        shutil.copy(binary / "robot", fallback / "robot")
+        (binary / "python").unlink()
+        self.env["PATH"] = f"{fallback}:{self.env['PATH']}"
+        result = self.run_shape("board", "--exclude", "destructive")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        args = json.loads(result.stdout.splitlines()[-1])
+        self.assertIn(self.modifier, args)
+        self.assertEqual(args[-3:-1], ["--exclude", "destructive"])
 
     def run_shape(self, *arguments):
         return subprocess.run([str(self.hil / "run.sh"), *arguments], env=self.env,
@@ -61,6 +165,7 @@ class RunnerShapes(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(json.loads(result.stdout.splitlines()[-1]),
                                  ["--outputdir", self.env["KFSW_ROBOT_OUT_DIR"],
+                                  "--prerunmodifier", self.modifier,
                                   *selection, "--dryrun", str(self.hil)])
 
     def test_robot_options_pass_through(self):
@@ -68,6 +173,7 @@ class RunnerShapes(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout.splitlines()[-1]),
                          ["--outputdir", self.env["KFSW_ROBOT_OUT_DIR"],
+                          "--prerunmodifier", self.modifier,
                           "--dryrun", "--include", "holybro", str(self.hil)])
 
     def test_unknown_shape_is_rejected(self):

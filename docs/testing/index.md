@@ -267,3 +267,111 @@ A case that cannot run prints NOT RUN with its reason, and the final line
 names the skipped shapes and cases. Missing hardware, scripts or tools do not
 fail the command; a case that runs and fails does. Record every NOT RUN in the
 tag notes.
+
+### HIL description catalog
+
+`tests/hil/catalog.yaml` describes every Robot case under `tests/hil`, shell
+and Python bench tests under `tests/hil` and `testbench`, and the standalone
+bench entry points registered in `tools/hil/test_descriptions.py`:
+`hil-smoke.sh`, `hk-smoke.sh`, `uart-csp-smoke.sh`, `param-tables-smoke.sh`,
+`diagnostics-smoke.py`, `csp-iperf-smoke.py`, `command-retry-smoke.py`,
+`fbo-utc-smoke.py` and `journal-smoke.py`, all under `tests`.
+Wrappers and their Python entry points each have an entry. One script entry
+describes all its supported modes.
+
+From `k-fsw`, validate the catalog without running a test:
+
+```bash
+python tools/hil/test_descriptions.py check tests/hil/catalog.yaml tests/hil --repo-root .
+python tests/hil-descriptions-test.py
+```
+
+`quality.sh`, `tools/ci/robot.sh` and direct `tests/hil/run.sh` runs check the
+catalog before execution. Missing descriptions, removed tests, ambiguous Robot
+suite/case identities and invalid requirement links fail the check. The runner
+adds documentation and catalog tags with an absolute pre-run modifier path;
+existing Robot tags remain in the report.
+
+To add a test, copy a nearby catalog entry and give it a unique, stable `id`.
+Robot entries use the file suite name and exact case heading as `suite` and
+`test`. The suite name follows Robot's filename normalization, for example
+`diagnostics-reset.robot` becomes `Diagnostics-Reset`. Script entries use
+`kind: script` and a canonical repository-relative `path` instead:
+
+```yaml
+tests:
+  - id: script.example
+    kind: script
+    path: tests/hil/example.sh
+    purpose: Checks the board's response across the declared bench link.
+    tags: [bench]
+    requirements: []
+    hardware: [nucleo, can-adapter]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - A dedicated board with the required image, wiring and explicit device identities.
+    evidence:
+      - Console captures, effective routes, counters and functional results.
+```
+
+Every entry requires `purpose`, `tags`, `requirements`, `hardware`,
+`duration_s`, `destructive`, `preconditions` and `evidence`. Strings must be
+nonempty; list fields contain strings. Duration is a nonnegative finite number
+or `null` when unknown. Existing hosted durations came from the upstream
+2026-12-05 run; they are historical measurements, not acceptance evidence.
+Keep physical durations unknown until measured. Record actual wiring, image
+and configuration prerequisites, supported modes and evidence locations.
+
+Set `destructive: true` if any mode, setup or helper can reset, erase or flash
+a physical board or overwrite stored journal records. This includes wrappers
+that provision firmware before their checks. A fresh hosted flash file alone does not make a test destructive.
+For a bench run that excludes those Robot cases:
+
+```bash
+./k-fsw/tests/hil/run.sh board --exclude destructive
+```
+
+Remaining cases can still change clocks, parameters, files or interface state.
+Script entries describe scripts; the modifier neither executes them nor filters
+direct script invocations. Check a script's entry and options before running it.
+Manual button acceptance still needs human observation. Software checks do not
+establish physical acceptance. Preserve bench `.env` files and radio settings,
+and follow the scenario's restoration procedure.
+
+Preserve Robot selection requirement IDs from `tests/requirements/software.json`
+and `l496.json`. Add the full `KFSW-BOOT-nnn` or `KFSW-FWU-nnn` ID whenever
+`tests/requirements/boot-update/requirements.json` names the Robot case as a
+verification. The checker reads those manifests and the release requirement
+manifest using JSON. Every catalog requirement must exist; each explicit Robot
+verification must match its source file, suite and exact case and have its ID
+in the corresponding catalog entry. Robot IDs must exactly equal the IDs
+derived from those manifests. Script IDs must exactly equal the IDs from
+verification records naming that catalogued script path; missing and unbacked
+IDs are rejected. A `test: none` gap stays a gap.
+
+Discovery excludes six shell helpers, relative to `tests/hil`: `run.sh`,
+`preflight.sh`, `shapes.sh`, `resources/board.sh`,
+`stm32/nucleo-l496zg/can-up.sh` and `fwu/can-images.sh`. The Python
+`software-preflight.py`, `resources/Ground.py` and `resources/4800baud_link.py`
+are infrastructure too. New `.sh` and `.py` files in the declared roots need
+entries unless they are reviewed infrastructure exclusions. Register additional
+standalone bench paths in `STANDALONE_SCRIPTS` when adding them under `tests`.
+
+#### Format extension for upstream
+
+The vendored implementation comes from `dgonzalez97/robot-terminal-runner`
+commit `3ce5f98fc3e0b1216b97470c175b5f30391a5b8d`; its MIT notice is alongside
+`tools/hil/test_descriptions.py`. Changes to propose upstream:
+
+- Optional `kind: robot` preserves the legacy Robot shape and normalized output.
+- `kind: script` requires `path` and disallows `suite`/`test`. Common metadata
+  stays the same; script paths and IDs must be unique. Absolute, traversal,
+  noncanonical and escaping symlink paths are rejected.
+- The modifier indexes Robot entries only and keeps existing tags.
+- `run_check(catalog, robot_paths, *, repo_root=None)` and CLI `--repo-root`
+  retain the two-argument Robot API. Script coverage requires a repository root.
+  Project inventory and requirement checks are enabled explicitly by that root.
+  Coverage errors return 1, argument errors return 2, and success prints `ok`.
+- K-FSW's discovery roots, helper exclusions, standalone registry and requirement
+  manifests are project policy; other projects should supply their own inventory.

@@ -1,0 +1,2235 @@
+# HIL descriptions; format and inventory rules: docs/testing/index.md.
+#
+# Requirement IDs are derived from Robot selections and verification records in
+# tests/requirements/software.json, l496.json, boot-update/requirements.json
+# and release/requirements.json. Entries without manifest links have empty lists.
+# Durations are rounded up from the hosted software run of 2026-12-05;
+# board-only tests stay null until timed on the bench.
+
+tests:
+  - id: boot.nucleo-boot-ready
+    suite: Boot
+    test: NUCLEO Reports Boot And Ready
+    purpose: >
+      Checks that a NUCLEO-L496ZG prints @BOOT and @READY on the debug
+      UART and that the watchdog is armed before storage.
+    tags: [smoke, nucleo, physical, needs-nucleo]
+    requirements: [startup.l496]
+    hardware: [nucleo]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "The NUCLEO-L496ZG debug serial is available to hil-smoke.sh."
+    evidence:
+      - "Pass marker HIL RESULT: PASS."
+      - "Console text @BOOT, @READY, and watchdog armed before storage."
+
+  - id: boot.hosted-boot-ready
+    suite: Boot
+    test: Hosted Image Reports Boot And Ready
+    purpose: >
+      Checks that the hosted Linux image prints ordered boot markers and
+      that table 32 is readable. This does not show a silicon reset.
+    tags: [software, boot]
+    requirements: [startup.hosted]
+    hardware: ["none"]
+    duration_s: 1  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted zephyr.exe build is available."
+    evidence:
+      - "Pass marker HOSTED BOOT RESULT: PASS."
+      - "Console text that the markers are ordered and table 32 is readable."
+      - "Output directory hosted-boot."
+
+  - id: boot.hosted-restart-count
+    suite: Boot
+    test: Restart Count Advances On A Hosted Restart
+    purpose: >
+      Runs the hosted image again against one flash file and checks that
+      the saved boot count advances. This records the counter, not a reset cause.
+    tags: [software, boot, persistence]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 1  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted zephyr.exe build is available."
+    evidence:
+      - "Pass marker HOSTED BOOT RESULT: PASS."
+      - "Console text boot_count advanced."
+      - "Output directory hosted-restart."
+
+  - id: can.csp-over-can
+    suite: Can
+    test: CSP Reaches A Node Over CAN
+    purpose: >
+      Pings a NUCLEO-L496ZG over CAN, reads its identity and a remote
+      parameter, and checks that the adapter added no bus errors.
+    tags: [physical, can, nucleo, csp, needs-can]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo, can-adapter]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "A CAN transceiver and adapter share the bus with the NUCLEO-L496ZG."
+    evidence:
+      - "Pass marker CAN SMOKE RESULT: PASS."
+      - "Lines ident=yes, params=yes, and berr_unchanged=yes."
+      - "Process log can-smoke.out."
+
+  - id: can.csp-over-vcan
+    suite: Can
+    test: CSP Reaches A Node Over A Virtual CAN Bus
+    purpose: >
+      Pings hosted nodes over SocketCAN on vcan0. This uses no transceiver
+      and records no physical bitrate.
+    tags: [software, csp, can-virtual]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 98  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "iproute2 is installed and vcan0 exists."
+    evidence:
+      - "Pass marker CAN RESULT: PASS."
+      - "CSP ping 2 and CSP ping 17 succeed."
+      - "Remote node_id is 2 and last_can_error=0."
+      - "Process log virtual-can.out."
+
+  - id: can.unacked-frame-not-sent
+    suite: Can
+    test: A Frame Nobody Acknowledges Is Not Counted As Sent
+    purpose: >
+      With no node able to acknowledge, checks that the board counts the
+      transmission as failed rather than sent.
+    tags: [physical, can, nucleo, needs-can]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo, can-adapter]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: false
+    preconditions:
+      - "The CAN bus is down so no node can acknowledge a frame."
+    evidence:
+      - "Pass marker CAN TX ACCOUNTING RESULT: PASS."
+      - "Process log can-tx-accounting.out."
+
+  - id: can.mesh-csp2
+    suite: Can
+    test: CSP Reaches Every Node Over CAN On Version 2
+    purpose: >
+      Checks board-to-board and ground-to-board CSP reachability for every
+      node on one CAN bus using CSP version 2. Reflashes both boards and
+      rebuilds the ground node.
+    tags: [physical, can, nucleo, csp, needs-can]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["nucleo-l496zg", "nucleo-f746zg", "can-adapter"]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "Both boards and the ground node are on one CAN bus."
+      - "The run is allowed to reflash both boards."
+      - "A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities; restore recorded firmware after destructive modes."
+      - "Both CAN transceivers share a terminated 500 kbit/s bus; explicit probe/console identities for each board and effective routes for the selected CSP version."
+    evidence:
+      - "Pass marker CAN MESH RESULT: PASS csp=2."
+      - "Process log can-mesh-2.out."
+
+  - id: can.mesh-csp1
+    suite: Can
+    test: CSP Reaches Every Node Over CAN On Version 1
+    purpose: >
+      Repeats the three-node CAN reachability checks with a CSP version 1
+      header. The suite reflashes both boards and rebuilds the ground node.
+    tags: [physical, can, nucleo, csp, csp1, needs-can]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["nucleo-l496zg", "nucleo-f746zg", "can-adapter"]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "Both boards and the ground node are on one CAN bus."
+      - "The run is allowed to reflash both boards."
+      - "A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities; restore recorded firmware after destructive modes."
+      - "Both CAN transceivers share a terminated 500 kbit/s bus; explicit probe/console identities for each board and effective routes for the selected CSP version."
+    evidence:
+      - "Pass marker CAN MESH RESULT: PASS csp=1."
+      - "Process log can-mesh-1.out."
+
+  - id: clock.reset-keeps-time
+    suite: Clock
+    test: The Clock Outlives A Commanded Reset
+    purpose: >
+      Commands a reset on the NUCLEO and checks that the clock is still
+      counting afterwards, so clock-gated work continues without a pass.
+    tags: [physical, nucleo, clock, rtc, hk, needs-nucleo]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "The NUCLEO-L496ZG debug serial is available."
+    evidence:
+      - "Pass marker CLOCK SMOKE RESULT: PASS."
+      - "Console text the clock kept running across the reset."
+
+  - id: csp-iperf.linux-echo
+    suite: Csp-Iperf
+    test: CSP Benchmark Validates Linux Echo Replies
+    purpose: >
+      Runs a bounded CSP echo benchmark against the hosted Linux image
+      and checks that the echo replies validate.
+    tags: [software, diagnostics, csp, iperf]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 4  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "KFSW_CSP_IPERF_TEST_BINARY points at a built csp-iperf tool."
+      - "The hosted zephyr.exe build is available."
+    evidence:
+      - "Pass marker CSP IPERF SMOKE RESULT: PASS."
+      - "Output directory iperf-native."
+
+  - id: csp-iperf.bench-echo
+    suite: Csp-Iperf
+    test: CSP Benchmark Validates Bench Echo Replies
+    purpose: >
+      Runs the same CSP echo benchmark against a bench node over a KISS
+      device and checks that the replies validate.
+    tags: [physical, diagnostics, csp, iperf, needs-nucleo]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: false
+    preconditions:
+      - "KFSW_CSP_IPERF_TEST_BINARY and KFSW_DIAGNOSTICS_KISS are set."
+    evidence:
+      - "Pass marker CSP IPERF SMOKE RESULT: PASS."
+      - "Output directory iperf-bench."
+
+  - id: diagnostics-reset.reason-and-log
+    suite: Diagnostics-Reset
+    test: A Reset Leaves Its Reason And The Log Behind
+    purpose: >
+      Commands a reset and checks that the note says the reset was
+      commanded, the restart was counted, and the log ring kept its
+      sequence numbers.
+    tags: [physical, nucleo, lastwords, logs, persistence, needs-nucleo]
+    requirements: [reset.retention.l496]
+    hardware: [nucleo]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "The NUCLEO-L496ZG debug serial is available."
+      - "The check is on hardware. native_sim does not keep .noinit."
+    evidence:
+      - "Pass marker DIAGNOSTICS RESET SMOKE RESULT: PASS."
+      - "Lines for a commanded reset, a counted restart, continued ring numbering, and the window moving with the ring."
+
+  - id: diagnostics.linux-hk-replay
+    suite: Diagnostics
+    test: Linux Preserves Both HK Reports And Replays Their Bytes
+    purpose: >
+      Checks that the hosted image keeps both housekeeping reports and
+      can replay their bytes.
+    tags: [software, diagnostics, hk]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 8  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted zephyr.exe build is available."
+    evidence:
+      - "Pass marker DIAGNOSTICS SMOKE RESULT: PASS."
+      - "Output directory diagnostics-native."
+
+  - id: diagnostics.linux-csp-tools
+    suite: Diagnostics
+    test: CSP Tools Diagnose A Linux Node Through KISS
+    purpose: >
+      Uses the host CSP tools to run discovery and interface diagnostics
+      against the hosted node through KISS.
+    tags: [software, diagnostics, csp, host-tools, discover]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 11  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "KFSW_CSP_TOOLS_TEST_BINARY points at a built csp-kiss tool."
+      - "The hosted zephyr.exe build is available."
+    evidence:
+      - "Pass marker DIAGNOSTICS SMOKE RESULT: PASS."
+      - "Output directory diagnostics-tools."
+
+  - id: diagnostics.board-telemetry
+    suite: Diagnostics
+    test: Board Telemetry Can Be Captured And Replayed
+    purpose: >
+      Captures housekeeping from a bench board over its debug shell and
+      KISS link, then checks that the bytes can be replayed.
+    tags: [physical, diagnostics, hk, csp, discover, needs-nucleo]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: false
+    preconditions:
+      - "KFSW_DIAGNOSTICS_SHELL, KFSW_DIAGNOSTICS_KISS, and KFSW_CSP_TOOLS_TEST_BINARY are set."
+    evidence:
+      - "Pass marker DIAGNOSTICS SMOKE RESULT: PASS."
+      - "Output directory diagnostics-board."
+
+  - id: fbo.procedure-without-ground
+    suite: Fbo
+    test: A Procedure Crosses The Bus And The Queue Releases Without The Ground
+    purpose: >
+      Sends a procedure to a NUCLEO-L496ZG over CAN and checks that the
+      time-tagged queue releases a command after the ground node is gone.
+    tags: [physical, can, nucleo, fbo, remexec, needs-can]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo, can-adapter]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "The NUCLEO-L496ZG is on the CAN bus used by pass-plan.sh."
+    evidence:
+      - "Pass marker FBO CAN RESULT: PASS."
+      - "Line released_with_nobody_listening=yes."
+      - "Process log fbo-can.out."
+
+  - id: firmware-batches.command-retry-linux
+    suite: Firmware-Batches
+    test: Command Retries Execute Once Despite Lost Replies
+    purpose: >
+      Checks that the hosted image runs a retried command once when
+      replies are lost.
+    tags: [software, firmware-batches, command-retry]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 12  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted zephyr.exe build is available."
+    evidence:
+      - "Pass marker COMMAND RETRY SMOKE RESULT: PASS."
+      - "Output directory command-retry-native."
+
+  - id: firmware-batches.command-retry-board
+    suite: Firmware-Batches
+    test: Board Rejects Duplicate Command Execution
+    purpose: >
+      Checks that a bench board runs a retried command once and does not
+      execute the duplicate.
+    tags: [physical, firmware-batches, command-retry, needs-nucleo]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: false
+    preconditions:
+      - "KFSW_DIAGNOSTICS_SHELL and KFSW_DIAGNOSTICS_KISS are set."
+    evidence:
+      - "Pass marker COMMAND RETRY SMOKE RESULT: PASS."
+      - "Output directory command-retry-board."
+
+  - id: firmware-batches.utc-linux
+    suite: Firmware-Batches
+    test: UTC Procedures Run And Cancel On Linux
+    purpose: >
+      Checks that UTC procedures run and cancel on the hosted Linux image.
+    tags: [software, firmware-batches, fbo-utc]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 3  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted zephyr.exe build is available."
+    evidence:
+      - "Pass marker FBO UTC SMOKE RESULT: PASS."
+      - "Output directory fbo-utc-native."
+
+  - id: firmware-batches.utc-board
+    suite: Firmware-Batches
+    test: UTC Procedures Run And Cancel On A Dedicated Board
+    purpose: >
+      Checks that UTC procedures run and cancel on a dedicated bench
+      board console.
+    tags: [physical, firmware-batches, fbo-utc, needs-nucleo]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: false
+    preconditions:
+      - "KFSW_DIAGNOSTICS_SHELL is set to the dedicated bench console."
+      - "Board mode requires tests/procedures/utc-wait.txt uploaded to /ftp/procedures/utc-wait.txt first."
+    evidence:
+      - "Pass marker FBO UTC SMOKE RESULT: PASS."
+      - "Output directory fbo-utc-board."
+
+  - id: firmware-batches.journal-linux
+    suite: Firmware-Batches
+    test: Journal Retains Events Across Linux Process Restarts
+    purpose: >
+      Restarts the hosted Linux process and checks that journal events
+      are still there.
+    tags: [software, firmware-batches, journal]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 24  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted zephyr.exe build is available."
+    evidence:
+      - "Pass marker JOURNAL SMOKE RESULT: PASS."
+      - "Output directory journal-native."
+
+  - id: firmware-batches.journal-board
+    suite: Firmware-Batches
+    test: Board Commits And Returns An Important Event
+    purpose: >
+      Checks that a bench board commits an important journal event and
+      returns it over KISS, then floods 160 unknown commands to verify retention,
+      overwriting old stored records.
+    tags: [physical, firmware-batches, journal, needs-nucleo]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "KFSW_DIAGNOSTICS_SHELL and KFSW_DIAGNOSTICS_KISS are set."
+    evidence:
+      - "Pass marker JOURNAL SMOKE RESULT: PASS."
+      - "Output directory journal-board."
+
+  - id: firmware-batches.ground-staged-procedure
+    suite: Firmware-Batches
+    test: A Procedure Staged Through The Ground Node Runs On Flight
+    purpose: >
+      Stages a procedure on the hosted ground node, sends it to flight
+      over a pseudo-terminal, and checks that flight runs it locally.
+    tags: [software, firmware-batches, fbo, ground]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 68  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "FTP put of smoke.txt and check-in.txt succeeds."
+      - "fbo status reports lines run and lines failed for smoke.txt."
+      - "check-in.txt finishes at line 4."
+      - "A missing procedure returns -2."
+
+  - id: fwu.can-both-images
+    suite: Fwu
+    test: CAN Update Keeps Both Images Readable
+    purpose: >
+      Installs a baseline image, uploads over FTP and FWU lite on CAN,
+      checks both slots, reverts a trial, then confirms and reboots the
+      candidate.
+    tags: [physical, nucleo, can, fwu, ftp, needs-can]
+    requirements: [KFSW-BOOT-003, KFSW-BOOT-004, KFSW-BOOT-005, KFSW-FWU-001, KFSW-FWU-006, KFSW-FWU-008, KFSW-FWU-015]
+    hardware: [nucleo, can-adapter]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "The NUCLEO debug serial and CAN bus are available."
+      - "The run is allowed to install and reboot images on the board."
+    evidence:
+      - "Pass marker CAN FWU RESULT: PASS."
+      - "Process log named for the test under the output directory."
+
+  - id: fwu.can-interrupted
+    suite: Fwu
+    test: Interrupted CAN Updates Spend One Boot Attempt Per Reset
+    purpose: >
+      Cuts FTP and lite CAN updates at erase and write boundaries, resets
+      the board each time, and checks that each reset spends one boot
+      attempt and leaves the primary image readable.
+    tags: [physical, nucleo, can, fwu, needs-can]
+    requirements: [KFSW-BOOT-006]
+    hardware: [nucleo, can-adapter]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "The NUCLEO is on the CAN bus used by can-interruptions.sh."
+      - "The run is allowed to reset the board."
+    evidence:
+      - "Line CAN acceptance: PASS."
+      - "A PASS line for each ftp and lite reset at erase 1, erase 80, write 512, and write 65536."
+      - "Output directory can-interruptions."
+
+  - id: fwu.lite-direct
+    suite: Fwu
+    test: Direct Upload Carries An Image Between Two Nodes
+    purpose: >
+      Sends an image block by block over CSP between two hosted nodes
+      and checks the byte count and checksum.
+    tags: [software, fwu, fwu-lite, csp]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 99  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND FWU-LITE RESULT: PASS."
+      - "A crc32 line for 20017 bytes in 126 blocks."
+
+  - id: fwu.lite-lossy
+    suite: Fwu
+    test: Direct Upload Recovers From A Link That Drops Bytes
+    purpose: >
+      Repeats the block upload over a link that drops runs of bytes and
+      checks that at least one block is resent and the image still matches.
+    tags: [software, fwu, fwu-lite, csp, lossy]
+    requirements: [KFSW-FWU-005]
+    hardware: ["none"]
+    duration_s: 47  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND FWU-LITE RESULT: PASS."
+      - "A crc32 line with lossy=yes and a non-zero resent count."
+
+  - id: fwu.ftp-route
+    suite: Fwu
+    test: File Transfer Route Reaches The Update Service
+    purpose: >
+      Puts a file to the reserved name and checks that it lands in the
+      update slot instead of as a normal file.
+    tags: [software, fwu, ftp]
+    requirements: [KFSW-FWU-006]
+    hardware: ["none"]
+    duration_s: 54  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND FWU-FTP RESULT: PASS."
+      - "A crc32 line for 20017 bytes in 105 blocks."
+
+  - id: fwu.ftp-lossy
+    suite: Fwu
+    test: File Transfer Update Recovers From A Link That Drops Bytes
+    purpose: >
+      Repeats the file-transfer update over a pseudo-terminal that drops
+      bytes and checks that retries preserve the image.
+    tags: [software, fwu, ftp, lossy]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 45  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND FWU-FTP RESULT: PASS."
+      - "A crc32 line with lossy=yes and a non-zero resent count."
+
+  - id: fwu.csp1-lite
+    suite: Fwu
+    test: CSP 1 Direct Upload Reaches The Receiver
+    purpose: >
+      Repeats the block upload with CSP version 1 and checks the received
+      size and the actual and expected checksums.
+    tags: [software, csp1, fwu, fwu-lite]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 98  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND FWU-LITE RESULT: PASS with a crc32."
+      - "Parameters fwu_received, fwu_actual_crc, and fwu_expected_crc agree."
+
+  - id: fwu.csp1-lite-lossy
+    suite: Fwu
+    test: CSP 1 Direct Upload Recovers From Lost Bytes
+    purpose: >
+      Repeats the CSP version 1 block upload over a lossy link and checks
+      that the image and checksums still agree.
+    tags: [software, csp1, fwu, fwu-lite, lossy]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 47  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND FWU-LITE RESULT: PASS with lossy=yes and a non-zero resent count."
+      - "Parameters fwu_received, fwu_actual_crc, and fwu_expected_crc agree."
+
+  - id: fwu.csp1-ftp
+    suite: Fwu
+    test: CSP 1 File Transfer Update Reaches The Receiver
+    purpose: >
+      Repeats the file-transfer update with CSP version 1 and checks the
+      received size and checksums.
+    tags: [software, csp1, fwu, ftp]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 54  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND FWU-FTP RESULT: PASS with a crc32."
+      - "Parameters fwu_received, fwu_actual_crc, and fwu_expected_crc agree."
+
+  - id: fwu.csp1-ftp-lossy
+    suite: Fwu
+    test: CSP 1 File Transfer Update Recovers From Lost Bytes
+    purpose: >
+      Repeats the CSP version 1 file-transfer update over a lossy link
+      and checks that the image and checksums still agree.
+    tags: [software, csp1, fwu, ftp, lossy]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 45  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND FWU-FTP RESULT: PASS with lossy=yes and a non-zero resent count."
+      - "Parameters fwu_received, fwu_actual_crc, and fwu_expected_crc agree."
+
+  - id: ground-services.param-and-hk
+    suite: Ground-Services
+    test: Ground Parameters And Remote Housekeeping Keep Their Reply Checks
+    purpose: >
+      Checks parameter writes, read-only and range rejection, and remote
+      housekeeping definition, collection, and missing-report refusal on
+      the hosted ground.
+    tags: [software, ground, ground-services, param, hk]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 19  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker GROUND SERVICES RESULT: PASS."
+      - "Process log ground-services.out."
+
+  - id: ground-services.watchdog-expiry
+    suite: Ground-Services
+    test: Silence Expires The Ground Watchdog And Reboots The Node
+    purpose: >
+      Checks that silence past the ground watchdog reboots the hosted
+      node. Coarse native_sim ticks stand in for the normal two-hour minimum.
+    tags: [software, ground, ground-services, gndwdt]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 51  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker GNDWDT EXPIRY RESULT: PASS."
+
+  - id: ground.roles-and-routes
+    suite: Ground
+    test: The Ground Pair Comes Up With Its Roles And Routes
+    purpose: >
+      Brings up the hosted ground and flight nodes and checks their CSP
+      node ids, routes, and which services each one has.
+    tags: [software, ground, csp]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 66  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND CSP RESULT: PASS."
+      - "CSP node 16 and node 19, the KISS route, and fwu_lite present on node 19."
+
+  - id: ground.watchdog-peer
+    suite: Ground
+    test: Ground Watchdog Accepts A Peer And Refuses Itself
+    purpose: >
+      Arms the hosted flight watchdog, feeds it from ground over a
+      pseudo-terminal, and checks that the ground node refuses to feed itself.
+    tags: [software, ground, gndwdt]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 17  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "gndwdt feed reports fed: yes for the peer."
+      - "Flight shows the watchdog armed, one contact, and last_node 19."
+      - "Feeding node 19 is refused as this node."
+
+  - id: ground.file-both-ways
+    suite: Ground
+    test: A File Crosses The Ground Pair Both Ways
+    purpose: >
+      Copies a file both ways between the hosted ground pair and checks
+      the size and checksum.
+    tags: [software, ground, ftp]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 44  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND FTP RESULT: PASS."
+      - "A crc32 line for 256 bytes."
+
+  - id: ground.file-lossy
+    suite: Ground
+    test: A File Crosses A Link That Drops Bytes
+    purpose: >
+      Copies a file across a link that drops bytes and checks that the
+      transfer reports dropped and resent counts and still matches.
+    tags: [software, ground, ftp, lossy]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 36  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND FTP RESULT: PASS."
+      - "A crc32 line for 32768 bytes with lossy=yes, dropped, and resent."
+
+  - id: ground.download-resumes
+    suite: Ground
+    test: A Download Continues After The Pass Ends
+    purpose: >
+      Cuts a download in the middle, brings the link back, and checks
+      that the partial file continues instead of starting over.
+    tags: [software, ground, ftp, resume]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 55  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker K-GROUND FTP RESULT: PASS."
+      - "A crc32 line with interrupted=yes and resumed_at set."
+      - "The partial map down-copy.bin.part.map."
+
+  - id: ground.remote-log
+    suite: Ground
+    test: Remote Log Reads As Text And As A Dictionary
+    purpose: >
+      Reads the remote log and journal as text and as a dictionary and
+      checks that the same records decode to the same lines.
+    tags: [software, ground, log, journal]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 20  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Text log lines with timestamps and a dictionary form that still contains pkg=."
+      - "At least two sequence numbers whose decoded text matches the text log."
+      - "Journal seq lines that stay the same under both formats."
+
+  - id: ground.decoder-mismatch
+    suite: Ground
+    test: Decoder Rejects A Mismatched Rendered Message
+    purpose: >
+      Checks that the ground decoder accepts a capture whose rendered
+      text matches and rejects one whose CRC32 does not.
+    tags: [software, ground, log]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 17  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "A matching capture decodes with status 0 and no pkg= left in the text."
+      - "A mismatched capture exits 1 with rendered-text CRC32 mismatch."
+
+  - id: ground.csp-services
+    suite: Ground
+    test: CSP Services Keep Their Remote Regression Checks
+    purpose: >
+      Runs the hosted two-node CSP smoke over a pseudo-terminal and checks
+      the remote parameter, file transfer, and log replies.
+    tags: [software, csp, param, ftp, log]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 4  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker CSP RESULT: PASS."
+
+  - id: ground.csp1-params
+    suite: Ground
+    test: CSP 1 Nodes Exchange Remote Parameters
+    purpose: >
+      Repeats the two-node smoke with CSP version 1 and checks the remote
+      parameter replies.
+    tags: [software, csp1, csp, param]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 112  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker CSP RESULT: PASS."
+
+  - id: hk.beacon
+    suite: Hk
+    test: A Node Beacons And A Listening Ground Hears It
+    purpose: >
+      Checks that a hosted node beacons on its own and that a listening
+      ground hears the header, values, and advancing sequences.
+    tags: [software, hk, beacon]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 26  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker HK BEACON SMOKE RESULT: PASS."
+      - "Lines for a refused short interval, beacon contents, send counts, continued beacons, advancing sequences, and silence for two intervals."
+
+  - id: hk.samples-in-file
+    suite: Hk
+    test: Housekeeping Samples Survive In A File
+    purpose: >
+      Checks that housekeeping samples can be read back from a file and
+      that ground cannot write under /hk.
+    tags: [software, hk, storage]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 29  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker HK STORE SMOKE RESULT: PASS."
+      - "The stored window can be read back."
+      - "Ground downloaded sequences 0 through 9 with values 42 and -7."
+
+  - id: hk.bridge-agrees
+    suite: Hk
+    test: The Ground Bridge Agrees With The Node About A Sample
+    purpose: >
+      Checks that the ground bridge and the shell read the same
+      housekeeping values for one sample.
+    tags: [software, hk, bridge]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 3  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker HK YAMCS BRIDGE SMOKE RESULT: PASS."
+      - "Lines that the bridge and the shell match and that the frame is a header plus values."
+
+  - id: hk.class-priority
+    suite: Hk
+    test: The Ground Selects Classes And Receives Them In Priority Order
+    purpose: >
+      Checks that ground can select housekeeping classes and that the
+      replies arrive in priority order.
+    tags: [software, hk, classes]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 3  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Pass marker HK CLASS SMOKE RESULT: PASS."
+      - "Replies for mask 0x42 in order, with values 42, 42, and -7."
+
+  - id: holybro.raw-bytes
+    suite: Holybro
+    test: Holybro Raw Byte Link Succeeds
+    purpose: >
+      Checks that raw bytes cross the bench Holybro radio path to the
+      NUCLEO. This does not measure range.
+    tags: [physical, holybro, radio, raw, needs-radio]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["nucleo", "radio"]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "KGROUND_HOLYBRO_DEVICE is set."
+      - "The NUCLEO debug serial is available."
+      - "A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities; restore recorded firmware after destructive modes."
+      - "A paired Holybro radio on the board UART and host USB, matching baud/settings and existing bench.env wiring; preserve radio settings."
+    evidence:
+      - "Pass marker HOLYBRO RAW/NUCLEO RESULT: PASS."
+
+  - id: holybro.csp-kiss
+    suite: Holybro
+    test: Holybro CSP KISS Link Succeeds
+    purpose: >
+      Checks CSP over KISS on the Holybro radio path, including that a
+      refused parameter write is restored.
+    tags: [physical, holybro, radio, csp, uart, needs-radio]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["nucleo", "radio"]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "KGROUND_HOLYBRO_DEVICE is set."
+      - "The NUCLEO debug serial is available."
+      - "A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities; restore recorded firmware after destructive modes."
+      - "A paired Holybro radio on the board UART and host USB, matching baud/settings and existing bench.env wiring; preserve radio settings."
+    evidence:
+      - "Pass marker HOLYBRO CSP/KISS RESULT: PASS."
+      - "Line HOLYBRO PARAM REFUSAL: PASS preserved=yes restored=yes."
+
+  - id: holybro.fwu-over-radio
+    suite: Holybro
+    test: Firmware Update Over The Radio Changes The Running Image
+    purpose: >
+      Uploads a second image over UHF and checks that the node then
+      reports a different running image. First erases all NUCLEO flash over
+      ST-LINK and flashes the starting image. Takes tens of minutes.
+    tags: [physical, holybro, radio, fwu, slow, needs-radio]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["nucleo", "radio", "st-link"]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "KGROUND_HOLYBRO_DEVICE is set."
+      - "The run is allowed to erase all NUCLEO flash and change the running image."
+      - "A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities; restore recorded firmware after destructive modes."
+      - "Project signing key, paired Holybro radios on board UART and host USB, matching baud/settings and existing bench wiring; preserve radio settings."
+    evidence:
+      - "Pass marker FWU RADIO RESULT: PASS."
+      - "Lines before=fwu-before and after=fwu-after."
+
+  - id: holybro.beacon
+    suite: Holybro
+    test: A Node Beacons Over The Radio Without Being Asked
+    purpose: >
+      Binds no port and sends no packet, then checks that a housekeeping
+      frame still arrives over the radio, so the node sent it unprompted.
+    tags: [physical, holybro, radio, hk, beacon, needs-radio]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["nucleo", "radio"]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "KGROUND_HOLYBRO_DEVICE is set."
+      - "The NUCLEO debug serial is available."
+      - "A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities; restore recorded firmware after destructive modes."
+      - "A paired Holybro radio on the board UART and host USB, matching baud/settings and existing bench.env wiring; preserve radio settings."
+    evidence:
+      - "Pass marker HOLYBRO BEACON RESULT: PASS."
+      - "Line skipped=0."
+
+  - id: limits.release-and-rearm
+    suite: Limits
+    test: Limits Release On Both Links And Rearm
+    purpose: >
+      Releases a no-op limits command over KISS and over CAN from the
+      same NUCLEO-L496ZG, then checks that the limits rearm.
+    tags: [physical, can, nucleo, limits, needs-can, needs-uart]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo, can-adapter, ftdi]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "The NUCLEO-L496ZG has both the UART link and the CAN bus used by released-on-two-links.sh."
+    evidence:
+      - "Pass marker LIMITS LINKS RESULT: PASS."
+      - "Process log limits-links.out."
+
+  - id: param-tables.core-registered
+    suite: Param-Tables
+    test: Every Core Table Is Registered On The Hosted Image
+    purpose: >
+      Lists parameter tables on the hosted image and checks the id, band,
+      and name of each core table.
+    tags: [software, param, tables]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 7  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted image used by param-tables-smoke.sh is available."
+    evidence:
+      - "Pass marker PARAM TABLES RESULT: PASS."
+      - "Listing lines for table 1 core board and table 25 service log."
+
+  - id: param-tables.offset-repeats
+    suite: Param-Tables
+    test: One Offset Repeats Across Tables
+    purpose: >
+      Checks that offset zero names a different parameter in the board,
+      telemetry, and log tables.
+    tags: [software, param, tables]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 1  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted image used by param-tables-smoke.sh is available."
+    evidence:
+      - "Pass marker PARAM TABLES RESULT: PASS."
+      - "Listing lines board 0x00 node_id, telemetry 0x00 uptime_s, and log 0x00 log_level."
+
+  - id: param-tables.write-behaviour
+    suite: Param-Tables
+    test: The Listing Reports Write Behaviour
+    purpose: >
+      Checks the mode column of the parameter listing, including read-only
+      and values kept across a reset.
+    tags: [software, param, tables]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 1  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted image used by param-tables-smoke.sh is available."
+    evidence:
+      - "Pass marker PARAM TABLES RESULT: PASS."
+      - "Modes r for uptime_s, wpb for boot_delay_ms, and wp for app_report_ms."
+
+  - id: param-tables.nucleo-uart
+    suite: Param-Tables
+    test: NUCLEO Reports Its Tables Over The Debug UART
+    purpose: >
+      Reads the same parameter-table listing from a NUCLEO over its
+      physical debug UART.
+    tags: [param, tables, nucleo, physical, needs-nucleo]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: false
+    preconditions:
+      - "The NUCLEO debug serial is available."
+    evidence:
+      - "Pass marker PARAM TABLES RESULT: PASS."
+
+  - id: param-tables.remote-descriptors
+    suite: Param-Tables
+    test: Remote Tables Describe Their Layer And Contents
+    purpose: >
+      Asks the hosted flight node, from ground, for table descriptors
+      and checks the layer and contents columns.
+    tags: [software, param, tables, ground]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 17  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "whichtables output with columns id, layer, name, params, and holds."
+      - "A line for table 37."
+
+  - id: param-tables.slow-link
+    suite: Param-Tables
+    test: One Remote Table Fits The Slowest Link
+    purpose: >
+      Requests one table of descriptors through a relay paced at 4800
+      baud and checks that the table fits. A whole node does not.
+    tags: [software, param, tables, ground]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 22  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+      - "The ground pair is opened at 4800 baud."
+    evidence:
+      - "Table 4 lines for 0x00 tx_packets and 0x14 interfaces."
+
+  - id: param-tables.boot-diagnostics-remote
+    suite: Param-Tables
+    test: Hosted Boot Diagnostics Are Explicitly Unavailable Remotely
+    purpose: >
+      Reads hosted boot diagnostics from ground and checks that attempt
+      counts and trial state are the explicit unavailable values.
+    tags: [software, boot, param, ground]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 17  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "boot_attempts is 4294967295, boot_revert_reason is 255, and boot_trial_valid is 0."
+
+  - id: param-tables.read-recovers
+    suite: Param-Tables
+    test: Remote Parameter Read Recovers After A Lost Reply
+    purpose: >
+      Drops one parameter-value reply and checks that the caller resends
+      and still returns the value.
+    tags: [software, param, tables, ground, lossy]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 18  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+      - "The ground pair is opened with one parameter reply dropped."
+    evidence:
+      - "param_read_resends increases after the read."
+      - "Link stats show param_reply_dropped 1 and at least two param pulls."
+      - "The recovered node_id is 1."
+
+  - id: remexec.allowlist
+    suite: Remexec
+    test: The Allowlist Is Both The Listing And The Permission
+    purpose: >
+      From the hosted ground node, lists what flight offers for remote
+      execution, runs an offered command, and checks that a command that
+      is only on the local shell is refused.
+    tags: [software, remexec, ground]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 17  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "The allowlist contains storage info and time, and not storage test."
+      - "remexec run time returns status ok."
+      - "remexec run storage test is refused and does not print Storage test: PASS."
+      - "Counters remexec_refused and remexec_accepted are 1, and the last command is time."
+
+  - id: scrub.reference-survives-reset
+    suite: Scrub
+    test: A Learned Reference Survives A Reset And Catches A Changed Slot
+    purpose: >
+      Learns a flash reference, resets the NUCLEO, then writes another
+      image into the slot and checks that the next sweep reports a
+      mismatch. The suite reflashes the board.
+    tags: [physical, nucleo, scrub, needs-nucleo]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "The project signing key and OpenOCD are available."
+      - "The run is allowed to reflash the NUCLEO-L496ZG."
+    evidence:
+      - "Pass marker SCRUB HIL RESULT: PASS."
+      - "Lines that the reference outlived the reset, slot0 reports unknown rather than ok, and a changed slot reports mismatch."
+      - "Process log scrub-reference.out."
+
+  - id: stack-margin.thread-room
+    suite: Stack-Margin
+    test: Every Thread Keeps Room On Its Stack
+    purpose: >
+      Reads every thread stack margin from the NUCLEO and fails if any
+      margin is thin or any stack could not be measured.
+    tags: [physical, nucleo, resmon, stack, needs-nucleo]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: false
+    preconditions:
+      - "The NUCLEO-L496ZG used by stack-margin.sh is available."
+    evidence:
+      - "Pass marker STACK MARGIN RESULT: PASS."
+      - "Line 0 unmeasured."
+      - "Process log stack-margin.out."
+
+  - id: terminal.remote-csp
+    suite: Terminal
+    test: KFSW Linux Can Command Remote CSP Node
+    purpose: >
+      From the hosted Linux console, checks status, version, routes, a
+      ping, and a remote parameter read and write.
+    tags: [software, terminal, shell, csp]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 3  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted Linux CSP console can be opened."
+    evidence:
+      - "Command replies for status, version, csp info, routes, and a successful ping of node 2."
+      - "test_u32 changes from 42 to 1234 and reads back 1234."
+
+  - id: terminal.invalid-param
+    suite: Terminal
+    test: KFSW Linux Rejects Invalid Remote Parameter Operations
+    purpose: >
+      Checks that a missing remote parameter is rejected and that a
+      read-only parameter cannot be set.
+    tags: [software, terminal, shell, csp, param]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 2  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted Linux CSP console can be opened."
+    evidence:
+      - "Reply that parameter missing is not found."
+      - "Reply that node_id is read-only."
+
+  - id: terminal.storage
+    suite: Terminal
+    test: KFSW Linux Storage Is Ready And Writable
+    purpose: >
+      Checks that hosted storage is mounted at /kfsw, reports ready, and
+      passes its storage test.
+    tags: [software, terminal, shell, storage]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 2  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted Linux CSP console can be opened."
+    evidence:
+      - "storage info reports mount_point /kfsw and ready: yes."
+      - "Storage test: PASS."
+
+  - id: terminal.ftp
+    suite: Terminal
+    test: KFSW Linux Transfers Files Through Remote CSP Node
+    purpose: >
+      Generates a file, copies it to a remote node and back, and checks
+      the byte count, a missing path, and a rejected path.
+    tags: [software, terminal, shell, csp, ftp, storage]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 4  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted Linux CSP console can be opened."
+    evidence:
+      - "FTP generate, mkdir, put, stat of 1024 bytes, get, and verify all PASS."
+      - "A missing file replies not found and a parent-path stat is invalid."
+      - "A later ping and test_u32 read still succeed."
+
+  - id: terminal.persist-params
+    suite: Terminal
+    test: KFSW Linux Persists Parameters Across Restart
+    purpose: >
+      Saves a parameter, restarts the hosted process, and checks that a
+      load brings the saved value back while a clear does not.
+    tags: [software, terminal, shell, storage, param, persistence]
+    requirements: [parameters.persistence.hosted]
+    hardware: ["none"]
+    duration_s: 4  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted Linux persistence console can be opened and restarted."
+    evidence:
+      - "test_u32 is 1234 after save and restart, 42 after defaults, and 1234 again after load."
+      - "After clear and another restart, test_u32 is 42."
+
+  - id: terminal.ground-shell
+    suite: Terminal
+    test: Operator Commands The Flight Node From The Ground Shell
+    purpose: >
+      From the hosted ground shell, checks status, a ping, a missing
+      event, table metadata, and that a reboot request is denied.
+    tags: [software, terminal, ground, csp]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 19  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "status output names the kfsw platform, services, comms, modules, libcsp, and libparam lines."
+      - "CSP ping 1 succeeds."
+      - "event tail of a missing record fails, whichtables replies, and csp reboot is denied."
+
+  - id: terminal.scheduled-release
+    suite: Terminal
+    test: KFSW Linux Releases A Scheduled Command When Its Deadline Passes
+    purpose: >
+      Leaves a command scheduled a few seconds ahead and checks that it
+      has run when the deadline passes.
+    tags: [software, terminal, shell, fbo, schedule]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 20  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted Linux CSP console can be opened."
+    evidence:
+      - "fbo sched add accepts the entry and the list shows it scheduled."
+      - "After the deadline, releases is 1 and the entry is completed."
+
+  - id: terminal.refuse-repeat-and-cancel
+    suite: Terminal
+    test: KFSW Linux Refuses A Repeated Upload And Cancels An Entry
+    purpose: >
+      Uploads the same scheduled command twice and checks that it is
+      queued once, then cancels it and checks that a second cancel does
+      not claim to stop a finished entry.
+    tags: [software, terminal, shell, fbo, schedule]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: ["none"]
+    duration_s: 3  # measured on the hosted software run, 2026-12-05
+    destructive: false
+    preconditions:
+      - "The hosted Linux CSP console can be opened."
+    evidence:
+      - "The second add reports repeated=yes and fbo_sched_entries stays 1."
+      - "Cancel reports cancelled=0, a later cancel is busy, and clear drops the entry."
+
+  - id: uart.debug-shell-csp
+    suite: Uart
+    test: Debug Shell And Physical UART CSP Link Succeed
+    purpose: >
+      Checks the NUCLEO debug shell and a physical UART CSP link, including
+      pings, storage, and file transfer. This does not prove a radio path.
+    tags: [smoke, nucleo, shell, csp, uart, physical, needs-ftdi]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo, ftdi]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "An FTDI UART adapter and the NUCLEO-L496ZG debug serial are available."
+    evidence:
+      - "Pass marker UART CSP HIL RESULT: PASS."
+      - "CSP debug RDP and packet results, K-FSW status, and pings of nodes 2 and 1."
+      - "Storage mounted at /kfsw, a passing storage test, and 4096-byte and 16384-byte transfers."
+
+  - id: uart.f746-csp
+    suite: Uart
+    test: F746 Physical UART CSP Link Succeeds
+    purpose: >
+      Checks the debug shell and UART CSP link on a NUCLEO-F746ZG, and
+      checks that storage and file-transfer steps are skipped on that board.
+    tags: [smoke, physical, uart, csp, needs-ftdi, needs-f746]
+    requirements: []  # no selection in k-fsw tests/requirements
+    hardware: [nucleo-f746, ftdi]
+    duration_s: null  # not measured: needs the bench or did not run on the host
+    destructive: true
+    preconditions:
+      - "An FTDI UART adapter and the NUCLEO-F746ZG debug serial are available."
+    evidence:
+      - "Pass marker UART CSP HIL RESULT: PASS."
+      - "CSP debug RDP and packet results, pings of nodes 3 and 1, and node_id 3."
+      - "A SKIP line for storage info, storage test, mount point, and FTP transfers."
+
+# Standalone bench entry points; wrappers and Python entry points each have an entry.
+  - id: script.testbench.radio-uhf.holybro.beacon-smoke
+    kind: script
+    path: testbench/radio-uhf/holybro/beacon-smoke.sh
+    purpose: Binds no port and sends no packet, then checks that a housekeeping frame still arrives over
+      the radio, so the node sent it unprompted.
+    tags:
+    - physical
+    - holybro
+    - radio
+    - hk
+    - beacon
+    - needs-radio
+    requirements: []
+    hardware:
+    - nucleo
+    - radio
+    duration_s: null
+    destructive: true
+    preconditions:
+    - KGROUND_HOLYBRO_DEVICE is set.
+    - The NUCLEO debug serial is available.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    - A paired Holybro radio on the board UART and host USB, matching baud/settings and existing bench.env
+      wiring; preserve radio settings.
+    evidence:
+    - 'Pass marker HOLYBRO BEACON RESULT: PASS.'
+    - Line skipped=0.
+
+  - id: script.testbench.radio-uhf.holybro.crypto-smoke
+    kind: script
+    path: testbench/radio-uhf/holybro/crypto-smoke.py
+    purpose: Checks encrypted requests, wrong-key/replay rejection and persisted key state with native peers
+      or --serial/--radio bench mode; bench mode reboots flight.
+    destructive: true
+    hardware:
+    - nucleo
+    - radio
+    preconditions:
+    - Prepared crypto ground/flight images or explicit bench console and paired radios, private key file,
+      dedicated node; preserve radio settings.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - Redacted ground/flight logs and packet captures in a new --output directory.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.testbench.radio-uhf.holybro.csp-kiss-smoke
+    kind: script
+    path: testbench/radio-uhf/holybro/csp-kiss-smoke.sh
+    purpose: Checks CSP over KISS on the Holybro radio path, including that a refused parameter write is
+      restored.
+    tags:
+    - physical
+    - holybro
+    - radio
+    - csp
+    - uart
+    - needs-radio
+    requirements: []
+    hardware:
+    - nucleo
+    - radio
+    duration_s: null
+    destructive: true
+    preconditions:
+    - KGROUND_HOLYBRO_DEVICE is set.
+    - The NUCLEO debug serial is available.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    - A paired Holybro radio on the board UART and host USB, matching baud/settings and existing bench.env
+      wiring; preserve radio settings.
+    evidence:
+    - 'Pass marker HOLYBRO CSP/KISS RESULT: PASS.'
+    - 'Line HOLYBRO PARAM REFUSAL: PASS preserved=yes restored=yes.'
+
+  - id: script.testbench.radio-uhf.holybro.raw-nucleo-smoke
+    kind: script
+    path: testbench/radio-uhf/holybro/raw-nucleo-smoke.sh
+    purpose: Checks that raw bytes cross the bench Holybro radio path to the NUCLEO. This does not measure
+      range.
+    tags:
+    - physical
+    - holybro
+    - radio
+    - raw
+    - needs-radio
+    requirements: []
+    hardware:
+    - nucleo
+    - radio
+    duration_s: null
+    destructive: true
+    preconditions:
+    - KGROUND_HOLYBRO_DEVICE is set.
+    - The NUCLEO debug serial is available.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    - A paired Holybro radio on the board UART and host USB, matching baud/settings and existing bench.env
+      wiring; preserve radio settings.
+    evidence:
+    - 'Pass marker HOLYBRO RAW/NUCLEO RESULT: PASS.'
+
+  - id: script.testbench.radio-uhf.holybro.raw-smoke
+    kind: script
+    path: testbench/radio-uhf/holybro/raw-smoke.sh
+    purpose: 'Shell wrapper for raw_smoke.py: sends deterministic sequence/count requests through the USB
+      radio to an already-running raw peer.'
+    destructive: false
+    hardware:
+    - radio
+    preconditions:
+    - Paired radios with matching settings and wiring; running raw peer and explicit USB radio identity.
+    evidence:
+    - HOLYBRO RAW RESULT status, request/response counts and timeouts.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.testbench.radio-uhf.holybro.raw_smoke
+    kind: script
+    path: testbench/radio-uhf/holybro/raw_smoke.py
+    purpose: Sends deterministic raw radio requests with --sequence, --count and --timeout; requires every
+      peer response without flashing the peer.
+    destructive: false
+    hardware:
+    - radio
+    preconditions:
+    - Paired radios with matching settings and wiring, running raw peer and explicit --device identity.
+    evidence:
+    - HOLYBRO RAW RESULT status, matched replies, invalid frames and timeout counts.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.command-retry-smoke
+    kind: script
+    path: tests/command-retry-smoke.py
+    purpose: >
+      Checks that a retried command runs once and its duplicate is not executed.
+      Supports --executable hosted or explicit --serial/--kiss-device bench mode.
+      Both modes send a reboot prepare request to the node and expect refusal;
+      only hosted mode also checks reboot retries against a fault-injecting peer.
+    tags:
+    - physical
+    - firmware-batches
+    - command-retry
+    - needs-nucleo
+    requirements: []
+    hardware:
+    - none (hosted mode)
+    - nucleo (bench mode)
+    duration_s: null
+    destructive: false
+    preconditions:
+    - A prepared hosted --executable, or explicit bench device arguments as described by --help; a new --output
+      directory.
+    - Bench mode requires the matching firmware profile, node address, baud and stable serial identities.
+    evidence:
+    - 'Pass marker COMMAND RETRY SMOKE RESULT: PASS.'
+    - Logs and result artifacts in the new --output directory.
+
+  - id: script.tests.csp-iperf-smoke
+    kind: script
+    path: tests/csp-iperf-smoke.py
+    purpose: "Runs the same CSP echo benchmark against a bench node over a KISS device and checks that the\
+      \ replies validate.\n Supports --executable hosted or --device bench mode with explicit CSP tool,\
+      \ node, source and baud."
+    tags:
+    - physical
+    - diagnostics
+    - csp
+    - iperf
+    - needs-nucleo
+    requirements: []
+    hardware:
+    - none (hosted mode)
+    - nucleo (bench mode)
+    duration_s: null
+    destructive: false
+    preconditions:
+    - A prepared hosted --executable, or explicit bench device arguments as described by --help; a new --output
+      directory.
+    - Bench mode requires the matching firmware profile, node address, baud and stable serial identities.
+    evidence:
+    - 'Pass marker CSP IPERF SMOKE RESULT: PASS.'
+    - Logs and result artifacts in the new --output directory.
+
+  - id: script.tests.diagnostics-smoke
+    kind: script
+    path: tests/diagnostics-smoke.py
+    purpose: "Captures housekeeping from a bench board over its debug shell and KISS link, then checks that\
+      \ the bytes can be replayed.\n Supports --executable hosted or --serial/--kiss-device bench mode,\
+      \ optionally with --csp-tool."
+    tags:
+    - physical
+    - diagnostics
+    - hk
+    - csp
+    - discover
+    - needs-nucleo
+    requirements: []
+    hardware:
+    - none (hosted mode)
+    - nucleo (bench mode)
+    duration_s: null
+    destructive: false
+    preconditions:
+    - A prepared hosted --executable, or explicit bench device arguments as described by --help; a new --output
+      directory.
+    - Bench mode requires the matching firmware profile, node address, baud and stable serial identities.
+    evidence:
+    - 'Pass marker DIAGNOSTICS SMOKE RESULT: PASS.'
+    - Logs and result artifacts in the new --output directory.
+
+  - id: script.tests.fbo-utc-smoke
+    kind: script
+    path: tests/fbo-utc-smoke.py
+    purpose: "Checks that UTC procedures run and cancel on a dedicated bench board console.\n Supports --executable\
+      \ hosted or --serial dedicated bench mode; changes the node clock and procedure files."
+    tags:
+    - physical
+    - firmware-batches
+    - fbo-utc
+    - needs-nucleo
+    requirements: []
+    hardware:
+    - none (hosted mode)
+    - nucleo (bench mode)
+    duration_s: null
+    destructive: false
+    preconditions:
+    - A prepared hosted --executable, or explicit bench device arguments as described by --help; a new --output
+      directory.
+    - Bench mode requires the matching firmware profile, node address, baud and stable serial identities.
+    - Board mode requires tests/procedures/utc-wait.txt uploaded to /ftp/procedures/utc-wait.txt first.
+    evidence:
+    - 'Pass marker FBO UTC SMOKE RESULT: PASS.'
+    - Logs and result artifacts in the new --output directory.
+
+  - id: script.tests.hil-smoke
+    kind: script
+    path: tests/hil-smoke.sh
+    purpose: Checks that a NUCLEO-L496ZG prints @BOOT and @READY on the debug UART and that the watchdog
+      is armed before storage.
+    tags:
+    - smoke
+    - nucleo
+    - physical
+    - needs-nucleo
+    requirements: []
+    hardware:
+    - nucleo
+    duration_s: null
+    destructive: true
+    preconditions:
+    - The NUCLEO-L496ZG debug serial is available to hil-smoke.sh.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - 'Pass marker HIL RESULT: PASS.'
+    - Console text @BOOT, @READY, and watchdog armed before storage.
+
+  - id: script.tests.hil.button-test.button-acceptance
+    kind: script
+    path: tests/hil/button-test/button-acceptance.sh
+    purpose: Flashes the button profile and records timestamped human button presses and LED control; --no-flash
+      uses the installed image. Human observation decides acceptance.
+    destructive: true
+    hardware:
+    - nucleo
+    - button
+    preconditions:
+    - Dedicated NUCLEO with button/LED wiring and explicit ST-LINK debug serial; observe presses and LED
+      state.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - Console recording, flash log and human button/LED observations.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.hil.can-mesh-smoke
+    kind: script
+    path: tests/hil/can-mesh-smoke.sh
+    purpose: "Checks board-to-board and ground-to-board CSP reachability for every node on one CAN bus using\
+      \ CSP version 2.\n Supports --csp-version 1 and 2; both modes flash L496 and F746 and rebuild ground."
+    tags:
+    - physical
+    - can
+    - nucleo
+    - csp
+    - needs-can
+    requirements: []
+    hardware:
+    - nucleo-l496zg
+    - nucleo-f746zg
+    - can-adapter
+    duration_s: null
+    destructive: true
+    preconditions:
+    - Both boards and the ground node are on one CAN bus.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    - Both CAN transceivers share a terminated 500 kbit/s bus; explicit probe/console identities for each
+      board and effective routes for the selected CSP version.
+    evidence:
+    - 'CAN MESH RESULT: PASS csp=1 or csp=2, identities, routes and three-leg ping results on stdout; failure
+      logs retained at the printed path.'
+
+  - id: script.tests.hil.fbo.pass-plan
+    kind: script
+    path: tests/hil/fbo/pass-plan.sh
+    purpose: Sends a procedure to a NUCLEO-L496ZG over CAN and checks that the time-tagged queue releases
+      a command after the ground node is gone.
+    tags:
+    - physical
+    - can
+    - nucleo
+    - fbo
+    - remexec
+    - needs-can
+    requirements: []
+    hardware:
+    - nucleo
+    - can-adapter
+    duration_s: null
+    destructive: true
+    preconditions:
+    - The NUCLEO-L496ZG is on the CAN bus used by pass-plan.sh.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - 'Pass marker FBO CAN RESULT: PASS.'
+    - Line released_with_nobody_listening=yes.
+
+  - id: script.tests.hil.fwu.can-acceptance
+    kind: script
+    path: tests/hil/fwu/can-acceptance.py
+    purpose: Measures minimal/OBC CAN load, optionally with probes; --interruptions resets FTP/lite updates
+      and checks boot attempts and secondary-slot recovery.
+    destructive: true
+    hardware:
+    - nucleo
+    - can-adapter
+    preconditions:
+    - Prepared baseline and candidate, bound image/config context, ground filesystem snapshot, explicit
+      console, terminated 500 kbit/s CAN with txqueuelen at least 1000.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - New --output directory containing evidence JSON, hashes, load counters, readbacks and reset captures.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.hil.fwu.can-interruptions
+    kind: script
+    path: tests/hil/fwu/can-interruptions.sh
+    purpose: Cuts FTP and lite CAN updates at erase and write boundaries, resets the board each time, and
+      checks that each reset spends one boot attempt and leaves the primary image readable.
+    tags:
+    - physical
+    - nucleo
+    - can
+    - fwu
+    - needs-can
+    requirements: []
+    hardware:
+    - nucleo
+    - can-adapter
+    duration_s: null
+    destructive: true
+    preconditions:
+    - Prepared image-binding context and KFSW_FWU_CAN_ACCEPTANCE_READY=1; pass a new output directory argument.
+    - The NUCLEO is on the CAN bus used by can-interruptions.sh.
+    - The run is allowed to reset the board.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - 'Line CAN acceptance: PASS.'
+    - A PASS line for each ftp and lite reset at erase 1, erase 80, write 512, and write 65536.
+    - Evidence JSON, hashes and reset captures in the output directory argument.
+
+  - id: script.tests.hil.fwu.can-update
+    kind: script
+    path: tests/hil/fwu/can-update.py
+    purpose: Uploads FTP and FWU lite candidates to a prepared baseline over CAN, reads back both slots,
+      reverts a trial, then confirms and reboots the candidate. --stack-check also reads PARAM and stack
+      margins.
+    tags:
+    - physical
+    - nucleo
+    - can
+    - fwu
+    - ftp
+    - needs-can
+    requirements: []
+    hardware:
+    - nucleo
+    - can-adapter
+    duration_s: null
+    destructive: true
+    preconditions:
+    - Already-installed MCUboot baseline and Golden, prebuilt CAN ground executable, signed --image and
+      matching --revision, explicit --serial and --interface; terminated 500 kbit/s bus with txqueuelen
+      at least 1000.
+    - The NUCLEO debug serial and CAN bus are available.
+    - The run is allowed to install and reboot images on the board.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - 'Pass marker CAN FWU RESULT: PASS.'
+    - Logs and slot readback artifacts in the new --output directory.
+
+  - id: script.tests.hil.fwu.fwu-over-radio
+    kind: script
+    path: tests/hil/fwu/fwu-over-radio.sh
+    purpose: Uploads a second image over UHF and checks that the node then reports a different running image.
+      First erases all NUCLEO flash over ST-LINK and installs the bootloader and starting image; takes tens of minutes.
+    tags:
+    - physical
+    - holybro
+    - radio
+    - fwu
+    - slow
+    - needs-radio
+    requirements: []
+    hardware:
+    - nucleo
+    - radio
+    - st-link
+    duration_s: null
+    destructive: true
+    preconditions:
+    - KGROUND_HOLYBRO_DEVICE is set.
+    - The run is allowed to erase all NUCLEO flash and change the running image.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    - Project signing key, paired Holybro radios on board UART and host USB, matching baud/settings and
+      existing bench wiring; preserve radio settings.
+    evidence:
+    - 'Pass marker FWU RADIO RESULT: PASS.'
+    - Lines before=fwu-before and after=fwu-after.
+
+  - id: script.tests.hil.golden-auto-smoke
+    kind: script
+    path: tests/hil/golden-auto-smoke.sh
+    purpose: Installs flight and Golden images, exhausts the boot attempt budget and checks automatic in-place
+      Golden selection. Restore the application afterwards.
+    destructive: true
+    hardware:
+    - nucleo
+    preconditions:
+    - Project signing key, selected ST-LINK probe and console, provisionable dedicated board.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - Preserved first-boot, reset and Golden console captures in the selected evidence directory.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.hil.golden-corrupt-smoke
+    kind: script
+    path: tests/hil/golden-corrupt-smoke.sh
+    purpose: Installs a damaged Golden image and verifies refusal with valid primary fallback and unchanged
+      slot1.
+    destructive: true
+    hardware:
+    - nucleo
+    preconditions:
+    - Project signing key, dedicated provisionable NUCLEO and selected ST-LINK console/probe; restore signed
+      artifacts afterwards.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - Golden damage artifact, slot1 dumps, OpenOCD and boot logs.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.hil.golden-hang-smoke
+    kind: script
+    path: tests/hil/golden-hang-smoke.sh
+    purpose: Installs an image that hangs before drivers start; trial mode verifies watchdog reversion and
+      confirmed mode verifies boot-budget Golden recovery.
+    destructive: true
+    hardware:
+    - nucleo
+    preconditions:
+    - Mode trial or confirmed, project signing key, dedicated provisionable NUCLEO and selected console/probe.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - Hang image, watchdog/reset logs and selected recovery image evidence.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.hil.golden-recovery-smoke
+    kind: script
+    path: tests/hil/golden-recovery-smoke.sh
+    purpose: Provisions Golden and flight, commands in-place recovery and checks replies while flight remains
+      in slot0.
+    destructive: true
+    hardware:
+    - nucleo
+    - can-adapter
+    preconditions:
+    - Project signing key, selected ST-LINK console/probe and terminated CAN bus; restore recorded firmware
+      afterwards.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - Golden/flight flash logs and recovery readiness/identity captures.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.hil.golden-slot0-smoke
+    kind: script
+    path: tests/hil/golden-slot0-smoke.sh
+    purpose: With --execute primary or both, corrupts slot0 alone or slot0 and Golden; records Golden fallback
+      or repeated both-invalid resets.
+    destructive: true
+    hardware:
+    - nucleo
+    preconditions:
+    - Provisioned confirmed slot0 and Golden, no pending swap, refilled budget, selected ST-LINK and console;
+      restore recorded signed artifacts afterwards.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - Evidence directory with flash dumps and reset logs; capture both links and parameters separately.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.hil.health.health-reset
+    kind: script
+    path: tests/hil/health/health-reset.sh
+    purpose: Flashes the health profile, checks healthy uptime and table 31 slots, then stops component
+      reports to provoke a watchdog reset.
+    destructive: true
+    hardware:
+    - nucleo
+    preconditions:
+    - Dedicated NUCLEO, selected ST-LINK probe and debug serial.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - Health slot listing, watchdog reset and next-boot reason captures.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.hil.limits.released-on-two-links
+    kind: script
+    path: tests/hil/limits/released-on-two-links.sh
+    purpose: Releases a no-op limits command over KISS and over CAN from the same NUCLEO-L496ZG, then checks
+      that the limits rearm.
+    tags:
+    - physical
+    - can
+    - nucleo
+    - limits
+    - needs-can
+    - needs-uart
+    requirements: []
+    hardware:
+    - nucleo
+    - can-adapter
+    - ftdi
+    duration_s: null
+    destructive: true
+    preconditions:
+    - The NUCLEO-L496ZG has both the UART link and the CAN bus used by released-on-two-links.sh.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - 'Pass marker LIMITS LINKS RESULT: PASS.'
+
+  - id: script.tests.hil.limits.released-over-can
+    kind: script
+    path: tests/hil/limits/released-over-can.sh
+    purpose: Flashes the selected board and verifies a limit dwell releases a remote command across CAN
+      and rearms after clearing.
+    destructive: true
+    hardware:
+    - nucleo
+    - can-adapter
+    preconditions:
+    - Dedicated board and terminated CAN bus with ground adapter; selected probe, console and effective
+      routes.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - Limit latch/rearm state, remote command counters and CAN logs.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.hil.mcuboot.rollback
+    kind: script
+    path: tests/hil/mcuboot/rollback.sh
+    purpose: Installs signed A/B images, verifies trial reversion and confirmation, rejects a development-key
+      image, and checks parameter persistence across swaps.
+    destructive: true
+    hardware:
+    - nucleo
+    preconditions:
+    - Project signing key, OpenOCD, ST-LINK debug serial and a dedicated board; restore the recorded images
+      afterwards.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - OpenOCD logs, signed-image hashes, swap and parameter console captures.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.hil.scrub.learned-reference
+    kind: script
+    path: tests/hil/scrub/learned-reference.sh
+    purpose: Learns a flash reference, resets the NUCLEO, then writes another image into the slot and checks
+      that the next sweep reports a mismatch. The suite reflashes the board.
+    tags:
+    - physical
+    - nucleo
+    - scrub
+    - needs-nucleo
+    requirements: []
+    hardware:
+    - nucleo
+    duration_s: null
+    destructive: true
+    preconditions:
+    - The project signing key and OpenOCD are available.
+    - The run is allowed to reflash the NUCLEO-L496ZG.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - 'Pass marker SCRUB HIL RESULT: PASS.'
+    - Lines that the reference outlived the reset, slot0 reports unknown rather than ok, and a changed slot
+      reports mismatch.
+
+  - id: script.tests.hil.shell-smoke
+    kind: script
+    path: tests/hil/shell-smoke.sh
+    purpose: Builds a selected physical target, flashes by default, then checks prompt, status, version
+      and help. KFSW_FLASH=0 uses the installed firmware.
+    destructive: true
+    hardware:
+    - supported-board
+    preconditions:
+    - Explicit target configuration, matching flash probe and stable application console identity.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - 'PHYSICAL SHELL RESULT: PASS and captured command replies.'
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.hil.stm32.nucleo-l496zg.can-smoke
+    kind: script
+    path: tests/hil/stm32/nucleo-l496zg/can-smoke.sh
+    purpose: Pings a NUCLEO-L496ZG over CAN, reads its identity and a remote parameter, and checks that
+      the adapter added no bus errors.
+    tags:
+    - physical
+    - can
+    - nucleo
+    - csp
+    - needs-can
+    requirements: []
+    hardware:
+    - nucleo
+    - can-adapter
+    duration_s: null
+    destructive: true
+    preconditions:
+    - A CAN transceiver and adapter share the bus with the NUCLEO-L496ZG.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - 'Pass marker CAN SMOKE RESULT: PASS.'
+    - Lines ident=yes, params=yes, and berr_unchanged=yes.
+
+  - id: script.tests.hil.stm32.nucleo-l496zg.can-tx-accounting
+    kind: script
+    path: tests/hil/stm32/nucleo-l496zg/can-tx-accounting.sh
+    purpose: With no node able to acknowledge, checks that the board counts the transmission as failed rather
+      than sent.
+    tags:
+    - physical
+    - can
+    - nucleo
+    - needs-can
+    requirements: []
+    hardware:
+    - nucleo
+    - can-adapter
+    duration_s: null
+    destructive: false
+    preconditions:
+    - The CAN bus is down so no node can acknowledge a frame.
+    evidence:
+    - 'Pass marker CAN TX ACCOUNTING RESULT: PASS.'
+
+  - id: script.tests.hil.stm32.nucleo-l496zg.clock-smoke
+    kind: script
+    path: tests/hil/stm32/nucleo-l496zg/clock-smoke.sh
+    purpose: Commands a reset on the NUCLEO and checks that the clock is still counting afterwards, so clock-gated
+      work continues without a pass.
+    tags:
+    - physical
+    - nucleo
+    - clock
+    - rtc
+    - hk
+    - needs-nucleo
+    requirements: []
+    hardware:
+    - nucleo
+    duration_s: null
+    destructive: true
+    preconditions:
+    - The NUCLEO-L496ZG debug serial is available.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - 'Pass marker CLOCK SMOKE RESULT: PASS.'
+    - Console text the clock kept running across the reset.
+
+  - id: script.tests.hil.stm32.nucleo-l496zg.diagnostics-reset-smoke
+    kind: script
+    path: tests/hil/stm32/nucleo-l496zg/diagnostics-reset-smoke.sh
+    purpose: Commands a reset and checks that the note says the reset was commanded, the restart was counted,
+      and the log ring kept its sequence numbers.
+    tags:
+    - physical
+    - nucleo
+    - lastwords
+    - logs
+    - persistence
+    - needs-nucleo
+    requirements: []
+    hardware:
+    - nucleo
+    duration_s: null
+    destructive: true
+    preconditions:
+    - The NUCLEO-L496ZG debug serial is available.
+    - The check is on hardware. native_sim does not keep .noinit.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - 'Pass marker DIAGNOSTICS RESET SMOKE RESULT: PASS.'
+    - Lines for a commanded reset, a counted restart, continued ring numbering, and the window moving with
+      the ring.
+
+  - id: script.tests.hil.stm32.nucleo-l496zg.stack-margin
+    kind: script
+    path: tests/hil/stm32/nucleo-l496zg/stack-margin.sh
+    purpose: Reads every thread stack margin from the NUCLEO and fails if any margin is thin or any stack
+      could not be measured.
+    tags:
+    - physical
+    - nucleo
+    - resmon
+    - stack
+    - needs-nucleo
+    requirements: []
+    hardware:
+    - nucleo
+    duration_s: null
+    destructive: false
+    preconditions:
+    - The NUCLEO-L496ZG used by stack-margin.sh is available.
+    evidence:
+    - 'Pass marker STACK MARGIN RESULT: PASS.'
+    - Line 0 unmeasured.
+
+  - id: script.tests.hil.watchdog.watchdog-reset
+    kind: script
+    path: tests/hil/watchdog/watchdog-reset.sh
+    purpose: Flashes the watchdog profile, checks uptime while fed and bounded reset after feeding stops,
+      then reads the reset cause.
+    destructive: true
+    hardware:
+    - nucleo
+    preconditions:
+    - Dedicated NUCLEO, selected ST-LINK probe and debug serial.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - Watchdog timing, console captures and next-boot reset cause.
+    tags:
+    - bench
+    requirements: []
+    duration_s: null
+
+  - id: script.tests.journal-smoke
+    kind: script
+    path: tests/journal-smoke.py
+    purpose: "Checks that a bench board commits an important journal event and returns it over KISS.\n Supports\
+      \ --executable hosted or --serial/--kiss-device bench mode; --flood-count (default 160) overwrites old journal records to stress retention and --expected-previous-boot\
+      \ checks existing records."
+    tags:
+    - physical
+    - firmware-batches
+    - journal
+    - needs-nucleo
+    requirements: []
+    hardware:
+    - none (hosted mode)
+    - nucleo (bench mode)
+    duration_s: null
+    destructive: true
+    preconditions:
+    - A prepared hosted --executable, or explicit bench device arguments as described by --help; a new --output
+      directory.
+    - Bench mode requires the matching firmware profile, node address, baud and stable serial identities.
+    evidence:
+    - 'Pass marker JOURNAL SMOKE RESULT: PASS.'
+    - Logs and result artifacts in the new --output directory.
+
+  - id: script.tests.param-tables-smoke
+    kind: script
+    path: tests/param-tables-smoke.sh
+    purpose: "Reads the same parameter-table listing from a NUCLEO over its physical debug UART.\n Defaults\
+      \ to hosted mode; --serial reads the tables from an already-running board."
+    tags:
+    - param
+    - tables
+    - nucleo
+    - physical
+    - needs-nucleo
+    requirements: []
+    hardware:
+    - none (hosted mode)
+    - nucleo (serial mode)
+    duration_s: null
+    destructive: false
+    preconditions:
+    - Prepared hosted image, or --serial with a stable console identity and a running board image.
+    evidence:
+    - 'Pass marker PARAM TABLES RESULT: PASS.'
+
+  - id: script.tests.uart-csp-smoke
+    kind: script
+    path: tests/uart-csp-smoke.sh
+    purpose: "Checks the NUCLEO debug shell and a physical UART CSP link, including pings, storage, and\
+      \ file transfer. This does not prove a radio path.\n Supports L496 and F746 --target; both modes flash\
+      \ the board. F746 skips storage checks."
+    tags:
+    - smoke
+    - nucleo
+    - shell
+    - csp
+    - uart
+    - physical
+    - needs-ftdi
+    requirements: []
+    hardware:
+    - nucleo
+    - ftdi
+    duration_s: null
+    destructive: true
+    preconditions:
+    - FTDI UART/KISS adapter wired to the selected L496 or F746, explicit --target/--serial/--ftdi identities
+      and matching target profile.
+    - A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities;
+      restore recorded firmware after destructive modes.
+    evidence:
+    - 'Pass marker UART CSP HIL RESULT: PASS.'
+    - CSP debug RDP and packet results, K-FSW status, and pings of nodes 2 and 1.
+    - 'On L496: mounted storage, storage test and 4096/16384-byte round trips. F746 explicitly skips storage.'
+
+
+  - id: script.tests.hk-smoke
+    kind: script
+    path: tests/hk-smoke.sh
+    purpose: >
+      Checks housekeeping report values and widths against individual parameter
+      reads and rejects invalid definitions and a one-second reporting period.
+      Defines and collects report 0. Runs hosted by default or on a board with --serial.
+    tags: [physical, housekeeping]
+    requirements: []
+    hardware: ["none (hosted mode)", "board (serial mode)"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "A prepared --executable, or a board with housekeeping enabled and a stable --serial by-id path."
+      - "Board mode may replace housekeeping report 0."
+    evidence:
+      - "Pass marker HK RESULT: PASS; value, width, invalid-definition and period checks."

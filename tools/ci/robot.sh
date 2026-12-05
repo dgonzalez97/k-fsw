@@ -10,6 +10,10 @@ KFSW_ROBOT_RUNNER="$KFSW_REPO_DIR/tests/hil/run.sh"
 robot_python="$KFSW_WORKSPACE_ROOT/.venv/bin/python"
 [[ -x "$robot_python" ]] || robot_python=python3
 
+"$robot_python" "$KFSW_REPO_DIR/tools/hil/test_descriptions.py" check \
+    "$KFSW_REPO_DIR/tests/hil/catalog.yaml" "$KFSW_REPO_DIR/tests/hil" \
+    --repo-root "$KFSW_REPO_DIR"
+
 host_tools="${CARGO_TARGET_DIR:-${KFSW_CSP_TOOLS_DIR:-$KFSW_WORKSPACE_ROOT/tools/kfsw-csp-tools}/target}/release"
 if [[ "${KFSW_HOST_TOOLS:-0}" == 1 ]]; then
 	if ! "$KFSW_REPO_DIR/tools/host-tools.sh"; then

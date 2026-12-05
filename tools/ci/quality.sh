@@ -17,6 +17,8 @@ python3 "$KFSW_REPO_DIR/tests/ids-test.py"
 
 quality_python="$KFSW_WORKSPACE_ROOT/.venv/bin/python"
 [[ -x "$quality_python" ]] || quality_python=python3
+echo "QUALITY: HIL descriptions"
+"$quality_python" "$KFSW_REPO_DIR/tests/hil-descriptions-test.py"
 echo "QUALITY: release evidence and requirement traceability"
 "$quality_python" "$KFSW_REPO_DIR/tools/requirement_trace.py"
 "$quality_python" "$KFSW_REPO_DIR/tools/requirement_trace.py" \
