@@ -115,6 +115,22 @@ if [[ -d "$KFSW_WORKSPACE_ROOT/kfsw-modules" ]]; then
 	)
 fi
 
+# One monotonic clock: kfsw_time_monotonic_ms(), which unit tests can replace.
+# The kernel clock is read only behind it, in kfsw-platform/src/time.c.
+echo "QUALITY: monotonic clock"
+clock_roots=("$KFSW_REPO_DIR/app/src")
+for library in kfsw-platform kfsw-services kfsw-comms; do
+	clock_roots+=("$KFSW_WORKSPACE_ROOT/$library/include" "$KFSW_WORKSPACE_ROOT/$library/src")
+done
+[[ -d "$KFSW_WORKSPACE_ROOT/kfsw-modules" ]] && \
+	clock_roots+=("$KFSW_WORKSPACE_ROOT/kfsw-modules")
+if grep -rn --include='*.c' --include='*.h' --exclude-dir=tests --exclude-dir=third_party \
+	'k_uptime_get' "${clock_roots[@]}" |
+	grep -v "^$KFSW_WORKSPACE_ROOT/kfsw-platform/src/time\.c:"; then
+	echo "ERROR: read the clock with kfsw_time_monotonic_ms() from <kfsw/platform/time.h>"
+	exit 1
+fi
+
 python3 "$KFSW_CI_DIR/descriptions.py"
 python3 "$KFSW_CI_DIR/health-slots.py"
 python3 "$KFSW_CI_DIR/ids.py"

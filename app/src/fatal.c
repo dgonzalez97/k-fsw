@@ -4,6 +4,7 @@
 #include <zephyr/sys/reboot.h>
 
 #include <kfsw/platform/lastwords.h>
+#include <kfsw/platform/time.h>
 #include <kfsw/services/boot.h>
 
 /* Fatal error hook: writes the faulting address into the last words note, then
@@ -24,10 +25,10 @@ void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
 #endif
 
 #if CONFIG_KFSW_PARAM
-	kfsw_lastwords_write(KFSW_LASTWORDS_FATAL, address, k_uptime_get_32(),
+	kfsw_lastwords_write(KFSW_LASTWORDS_FATAL, address, (uint32_t)kfsw_time_monotonic_ms(),
 			     kfsw_boot_get_count());
 #else
-	kfsw_lastwords_write(KFSW_LASTWORDS_FATAL, address, k_uptime_get_32(), 0U);
+	kfsw_lastwords_write(KFSW_LASTWORDS_FATAL, address, (uint32_t)kfsw_time_monotonic_ms(), 0U);
 #endif
 
 #if CONFIG_REBOOT && !CONFIG_ARCH_POSIX

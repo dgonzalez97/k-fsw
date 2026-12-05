@@ -5,6 +5,7 @@
 
 #include <zephyr/kernel.h>
 
+#include <kfsw/platform/time.h>
 #include <kfsw/comms/csp.h>
 #include <kfsw/services/health.h>
 #define KFSW_LOG_MODULE KFSW_LOG_MODULE_HEALTH
@@ -38,7 +39,7 @@ static bool watch_kiss(const struct kfsw_uart_info *info, void *context)
 	}
 	kiss_receivers[kiss_count].name = info->interface_name;
 	kiss_receivers[kiss_count].passes = info->rx_passes;
-	kiss_receivers[kiss_count].last_progress_ms = k_uptime_get_32();
+	kiss_receivers[kiss_count].last_progress_ms = (uint32_t)kfsw_time_monotonic_ms();
 	kiss_count++;
 	return true;
 }
@@ -71,12 +72,13 @@ static void report_kiss(void)
 	kfsw_uart_visit(sample_kiss, NULL);
 	for (size_t i = 0U; i < kiss_count; i++) {
 		if (kiss_receivers[i].advanced) {
-			kiss_receivers[i].last_progress_ms = k_uptime_get_32();
+			kiss_receivers[i].last_progress_ms = (uint32_t)kfsw_time_monotonic_ms();
 			kiss_receivers[i].stalled = false;
 		} else {
 			advanced = false;
 			if (!kiss_receivers[i].stalled &&
-			    (uint32_t)(k_uptime_get_32() - kiss_receivers[i].last_progress_ms) >
+			    (uint32_t)((uint32_t)kfsw_time_monotonic_ms() -
+				       kiss_receivers[i].last_progress_ms) >
 				    CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS) {
 				kfsw_log_warning("CSP receiver %s stopped advancing",
 						 kiss_receivers[i].name);
@@ -119,11 +121,12 @@ static void report_can(void)
 		   info.rx_passes != can_passes;
 	can_passes = info.rx_passes;
 	if (advanced) {
-		can_last_progress_ms = k_uptime_get_32();
+		can_last_progress_ms = (uint32_t)kfsw_time_monotonic_ms();
 		can_stalled = false;
 		(void)kfsw_health_report(can_handle);
-	} else if (!can_stalled && (uint32_t)(k_uptime_get_32() - can_last_progress_ms) >
-					   CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS) {
+	} else if (!can_stalled &&
+		   (uint32_t)((uint32_t)kfsw_time_monotonic_ms() - can_last_progress_ms) >
+			   CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS) {
 		/* Samples can be faster than CAN's idle wake. */
 		kfsw_log_warning("CSP receiver %s stopped advancing", can_name);
 		can_stalled = true;
@@ -233,7 +236,7 @@ int kfsw_csp_liveness_start(void)
 	can_watched = can_info.ready;
 	can_stalled = false;
 	can_passes = can_info.rx_passes;
-	can_last_progress_ms = k_uptime_get_32();
+	can_last_progress_ms = (uint32_t)kfsw_time_monotonic_ms();
 	memcpy(can_name, can_info.interface_name, sizeof(can_name));
 	if (can_watched) {
 		result = kfsw_health_register("can", CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS,

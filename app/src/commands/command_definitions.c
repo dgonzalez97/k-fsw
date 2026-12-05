@@ -9,6 +9,8 @@
 #include <zephyr/sys/reboot.h>
 #include <zephyr/sys/util.h>
 
+#include <kfsw/platform/time.h>
+
 #define KFSW_LOG_MODULE KFSW_LOG_MODULE_COMMAND
 #if CONFIG_KFSW_LASTWORDS
 #include <kfsw/platform/lastwords.h>
@@ -83,11 +85,12 @@ static int command_info(const struct kfsw_command_arg *args, size_t arg_count,
 
 	kfsw_storage_get_info(&storage);
 	(void)snprintf(result->detail, sizeof(result->detail),
-		       "uptime_ms=%u storage=%s free_bytes=%" PRIu64, k_uptime_get_32(),
-		       storage.ready ? "ready" : "down", storage.free_bytes);
+		       "uptime_ms=%" PRIu64 " storage=%s free_bytes=%" PRIu64,
+		       kfsw_time_monotonic_ms(), storage.ready ? "ready" : "down",
+		       storage.free_bytes);
 #else
-	(void)snprintf(result->detail, sizeof(result->detail), "uptime_ms=%u storage=absent",
-		       k_uptime_get_32());
+	(void)snprintf(result->detail, sizeof(result->detail),
+		       "uptime_ms=%" PRIu64 " storage=absent", kfsw_time_monotonic_ms());
 #endif
 	result->status = KFSW_COMMAND_OK;
 	return 0;
@@ -102,10 +105,10 @@ static void reboot_work_handler(struct k_work *work)
 #if CONFIG_KFSW_LASTWORDS
 	/* Leave a note before the reset. */
 #if CONFIG_KFSW_PARAM
-	kfsw_lastwords_write(KFSW_LASTWORDS_COMMANDED, 0U, k_uptime_get_32(),
+	kfsw_lastwords_write(KFSW_LASTWORDS_COMMANDED, 0U, (uint32_t)kfsw_time_monotonic_ms(),
 			     kfsw_boot_get_count());
 #else
-	kfsw_lastwords_write(KFSW_LASTWORDS_COMMANDED, 0U, k_uptime_get_32(), 0U);
+	kfsw_lastwords_write(KFSW_LASTWORDS_COMMANDED, 0U, (uint32_t)kfsw_time_monotonic_ms(), 0U);
 #endif
 #endif
 	sys_reboot(SYS_REBOOT_COLD);
