@@ -119,7 +119,7 @@ revision strings. These consistency checks do not attest installed bytes or
 prove the named sources produced the binary. Controlled build, installation and
 readback records establish that connection separately.
 
-The minimal load uses built-in `node_id`, read-only `status 2`, verified 4,096-byte
+The minimal load uses built-in `board_node_id`, read-only `status 2`, verified 4,096-byte
 FTP file round trips and primary-slot downloads. It issues no HK, temperature,
 UTC-setting or timing-probe commands. It changes the target test file
 `/soak.bin`; preserve and restore filesystem state through the bench campaign.

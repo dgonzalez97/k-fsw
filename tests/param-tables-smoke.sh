@@ -103,27 +103,27 @@ expect ' 33  service  hk'
 
 printf '\n=== Addressing ===\n'
 # Offset zero in several tables.
-expect 'board       0x00  node_id'
+expect 'board       0x00  board_node_id'
 expect 'system      0x00  boot_delay_ms'
-expect 'telemetry   0x00  uptime_s'
-expect 'csp         0x00  tx_packets'
-expect 'storage     0x00  total_kb'
+expect 'telemetry   0x00  tm_uptime_s'
+expect 'csp         0x00  csp_tx_packets'
+expect 'storage     0x00  storage_total_kb'
 expect 'log         0x00  log_level'
 expect 'hk          0x00  hk_reports'
 
 printf '\n=== Strings ===\n'
 # Strings are quoted, so an empty value is visible.
-expect 'board       0x10  uid                               string'
-expect 'board       0x30  revision                          string'
-expect 'csp         0x20  route_table                       string'
+expect 'board       0x10  board_uid                         string'
+expect 'board       0x30  board_revision                    string'
+expect 'csp         0x20  csp_route_table                   string'
 
 printf '\n=== Modes ===\n'
 # The mode column comes from the definition.
-expect 'uptime_s                          u32     r'
+expect 'tm_uptime_s                       u32     r'
 expect 'boot_delay_ms                     u16     wpb'
 expect 'app_report_ms                     u16     wp'
 # Routes are stored and take effect at the next boot (Golden: read-only).
-expect 'route_table                       string  wpb'
+expect 'csp_route_table                   string  wpb'
 # Off by default: the shell repeats every input byte, so a scripted session
 # would show each command twice.
 expect 'echo_enabled                      u8      w     0'

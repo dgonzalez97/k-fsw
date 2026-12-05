@@ -35,7 +35,7 @@ is no automatic failover.
 ## Identifying a unit
 
 Every target reports its chip's unique ID: as `unit=` in the boot marker, in
-`status` and `version`, and as `hw_id` in the board table. It is 96 bits on the
+`status` and `version`, and as `board_hw_id` in the board table. It is 96 bits on the
 STM32L496, 128 on the Kinetis K64 and 64 on the RP2040. The CSP model is the
 board target, so `csp ident` names the hardware too.
 

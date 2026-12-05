@@ -247,7 +247,7 @@ if(CONFIG_KFSW_BUTTON_TEST)
     target_link_libraries(app PRIVATE kfsw::button_test)
 endif()
 
-if(CONFIG_KFSW_TEMPERATURE_SENSOR_EXAMPLE)
+if(CONFIG_KFSW_TEMP_EXAMPLE)
     if(NOT TARGET kfsw_temperature_sensor_example)
         message(FATAL_ERROR
             "the temperature example was enabled but kfsw-modules did not provide its target")

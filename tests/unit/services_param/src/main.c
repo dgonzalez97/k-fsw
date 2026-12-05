@@ -117,6 +117,29 @@ ZTEST(services_param, test_kfsw_parameter_lifecycle)
 			.value = &second_spare_value,
 		},
 	};
+	/* A former name is still a name: it may not stand for a second parameter. */
+	static const struct kfsw_param_definition shadowing_definitions[] = {
+		{
+			.offset = 0x00U,
+			.type = KFSW_PARAM_U8,
+			.name = "renamed",
+			.former_name = "kept",
+			.value = &spare_value,
+		},
+		{
+			.offset = 0x01U,
+			.type = KFSW_PARAM_U8,
+			.name = "kept",
+			.value = &second_spare_value,
+		},
+	};
+	static const struct kfsw_param_definition_set shadowing_table = {
+		.table = KFSW_PARAM_TABLE_CORE_FIRST,
+		.name = "shadow",
+		.definitions = shadowing_definitions,
+		.count = ARRAY_SIZE(shadowing_definitions),
+	};
+	const struct kfsw_param_definition_set *const shadowing_sets[] = {&shadowing_table};
 	static const struct kfsw_param_definition_set reserved_table = {
 		.table = KFSW_PARAM_TABLE_INVALID,
 		.name = "reserved",
@@ -184,6 +207,8 @@ ZTEST(services_param, test_kfsw_parameter_lifecycle)
 		      "a truncated name would be printed but could not be typed");
 	zassert_equal(kfsw_param_init(colliding_sets, 1U), -EEXIST,
 		      "two parameters at one address would shadow each other on the link");
+	zassert_equal(kfsw_param_init(shadowing_sets, 1U), -EEXIST,
+		      "a former name must not answer for another parameter");
 	zassert_equal(
 		kfsw_param_init(applied_persistent_sets, 1U), -EINVAL,
 		"one persistent parameter with an apply callback would refuse a whole snapshot");

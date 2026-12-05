@@ -34,5 +34,5 @@ F746 Physical UART CSP Link Succeeds
     Should Contain    ${result.stdout}    CSP DEBUG PACKET: PASS values=0,1 refused=2 restored=yes
     Response Should Contain    ${result.stdout}    CSP ping 3: success
     Response Should Contain    ${result.stdout}    CSP ping 1: success
-    Response Should Contain    ${result.stdout}    3:node_id = 3
+    Response Should Contain    ${result.stdout}    3:board_node_id = 3
     Should Contain    ${result.stdout}    SKIP: storage info, storage test, mount point and FTP transfers

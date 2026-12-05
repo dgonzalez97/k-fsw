@@ -360,9 +360,14 @@ def main():
     parameters_page, parameter_count = render_parameters(param_sets, param_arrays)
 
     registry = collect_commands(workspace)
+    version = icd_version(workspace)
     page = "\n".join(
         [
             "# Interface control document {#icd}",
+            "",
+            f"ICD version {version or 'unknown'} (`KFSW_ICD_VERSION`, readable on a node as"
+            " `param_icd_version`). A renamed parameter is listed with the name it"
+            " had, which a node still accepts.",
             "",
             "Every shell command, remote command and parameter the sources define."
             " Read from the sources and not from a running image, so an interface"
@@ -687,6 +692,18 @@ def flags_text(raw):
     return text + ("+" + ",".join(unknown) if unknown else "")
 
 
+def icd_version(workspace):
+    """KFSW_ICD_VERSION from parameter.h, or None when it cannot be read."""
+    header = workspace / "kfsw-services/include/kfsw/services/parameter.h"
+    try:
+        text = header.read_text(errors="replace")
+    except OSError:
+        return None
+    match = re.search(r"^[ \t]*#[ \t]*define[ \t]+KFSW_ICD_VERSION[ \t]+(\d+)U?\b", text,
+                      re.MULTILINE)
+    return match.group(1) if match else None
+
+
 def render_parameters(sets, arrays):
     out = ["## Parameter tables", ""]
     out.append("| Table | Name | Params | Holds | Built when | Defined in |")
@@ -709,8 +726,12 @@ def render_parameters(sets, arrays):
             total += 1
             offset = entry.get("offset", "").rstrip("U")
             kind = TYPE_NAMES.get(entry.get("type", "").strip(), entry.get("type", ""))
+            name = f"`{literal(entry.get('name', ''))}`"
+            former = literal(entry.get("former_name", "NULL"))
+            if former and former != "NULL":
+                name += f" (was `{former}`)"
             out.append(
-                f"| `{item['name']}` | {offset} | `{literal(entry.get('name',''))}` "
+                f"| `{item['name']}` | {offset} | {name} "
                 f"| {kind} | {flags_text(entry.get('flags'))} "
                 f"| {cell(literal(entry.get('unit',''))) or '-'} "
                 f"| {cell(literal(entry.get('description',''))) or '-'} |"

@@ -638,7 +638,18 @@ column:
 On the wire the table is the high byte and the offset the low byte. Offsets
 are unique inside a table. Names are unique on the node and up to
 `KFSW_PARAM_NAME_MAX` (32) characters; a longer name is refused at
-registration.
+registration. Each name starts with the short name of its table or owner, such
+as `board_node_id` or `csp_route_table`.
+
+A renamed parameter keeps its old name in the definition's `former_name`. A
+local get or set, a stored snapshot, and a lookup by name from another node
+still find it under that name; listings show only the current one. A former
+name counts as a name, so it may not belong to another parameter. The ICD
+lists it beside the current name.
+
+`KFSW_ICD_VERSION` in `parameter.h` numbers the interface the ground sees, and
+the node reports it as `param_icd_version`. It goes up once for each change a
+ground tool has to follow.
 
 A definition set carries a `description`, one line saying what the table
 holds, which `param whichtables` prints in its `holds` column. Give a new table
@@ -672,7 +683,7 @@ one.
 | 50 | module | `radio_uhf` | `kfsw-modules/radio-uhf/parameters/` |
 | 51 | module | `temp_example` | `kfsw-modules/temperature-sensor-example/parameters/` |
 | 52 | module | `gpredict` | `kfsw-modules/gpredict/parameters/` |
-| 67 | module | `hw_test` | `kfsw-modules/button-test/parameters/` |
+| 67 | module | `button` | `kfsw-modules/button-test/parameters/` |
 
 A table is registered only when its service or module is enabled. The `fwu`
 table is read-only. Core tables are in the application because the platform

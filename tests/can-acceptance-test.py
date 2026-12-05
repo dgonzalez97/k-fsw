@@ -65,7 +65,7 @@ class Console:
         elif command.startswith('param listall '):
             text = 'node_id\nparam_requests_dropped'
         elif command.startswith('param get '):
-            text = f'2:node_id = {self.remote_node}\n'
+            text = f'2:board_node_id = {self.remote_node}\n'
         elif command.startswith('status '):
             text = 'uptime_ms: 10\nstorage: ready\nrevisions:\n  k-fsw: abc123\n'
         elif command.startswith('hk define '):
@@ -105,7 +105,7 @@ class Soak(unittest.TestCase):
         board, ground = Console(), Console()
         self.run_soak(board, ground)
         self.assertEqual(board.commands, [])
-        self.assertIn('param get 2 node_id', ground.commands)
+        self.assertIn('param get 2 board_node_id', ground.commands)
         self.assertIn('status 2', ground.commands)
         self.assertIn('ftp verify /soak-source.bin /soak-copy.bin', ground.commands)
         self.assertFalse(any('temp_' in text or '51:' in text for text in ground.commands))

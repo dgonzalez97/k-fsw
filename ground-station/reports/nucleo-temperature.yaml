@@ -44,14 +44,14 @@ entries:
 
   - table: 3
     offset: 0x00
-    parameter: uptime_s
+    parameter: tm_uptime_s
     type: u32
     unit: s
     description: Seconds since boot. A reset shows here before anywhere else.
 
   - table: 3
     offset: 0x0c
-    parameter: csp_buf_free
+    parameter: tm_csp_buf_free
     type: u16
     description: >-
       Free CSP buffers. Housekeeping skips a sample when this reaches zero, so

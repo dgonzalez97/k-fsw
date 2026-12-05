@@ -416,7 +416,7 @@ static void check_leds(void)
 {
 	const uint8_t requests[] = {PARAM_PUSH_REQUEST_V2, PARAM_PUSH_REQUEST_V2_HWID};
 	struct kfsw_param_value value = {.type = KFSW_PARAM_U8, .size = 1, .scalar.u8 = 1};
-	const struct kfsw_param_entry *entry = kfsw_param_find_name("led_green");
+	const struct kfsw_param_entry *entry = kfsw_param_find_name("button_led_green");
 	struct kfsw_button_test_status status;
 
 	zassert_ok(kfsw_button_test_init());
@@ -441,7 +441,7 @@ static void check_leds(void)
 		check_led_push(requests[i], 0, 0, true);
 		zassert_equal(atomic_get(&gpio_calls), 1);
 		value.scalar.u8 = 0;
-		zassert_ok(kfsw_param_set("led_green", &value));
+		zassert_ok(kfsw_param_set("button_led_green", &value));
 		zassert_equal(atomic_get(&gpio_calls), 2);
 		atomic_clear(&gpio_calls);
 		gpio_error = -EIO;
@@ -451,7 +451,7 @@ static void check_leds(void)
 		check_led_push(requests[i], PARAM_FLAG_NOACK, 0, false);
 		zassert_equal(atomic_get(&gpio_calls), 3);
 		value.scalar.u8 = 1;
-		zassert_equal(kfsw_param_set("led_green", &value), -EIO);
+		zassert_equal(kfsw_param_set("button_led_green", &value), -EIO);
 		zassert_equal(atomic_get(&gpio_calls), 4);
 		zassert_ok(kfsw_param_read_stored_entry(entry, &value));
 		zassert_equal(value.scalar.u8, 0);

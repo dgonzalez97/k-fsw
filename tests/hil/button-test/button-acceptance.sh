@@ -206,22 +206,22 @@ done
 banner "LEDs through the parameter table"
 # A parameter write must reach the same hardware the shell command drives.
 for led in green blue red; do
-	printf 'param: hw_test_led_%s = 1 for 3 s\n' "$led"
-	send "param set hw_test_led_$led 1"
+	printf 'param: button_led_%s = 1 for 3 s\n' "$led"
+	send "param set button_led_$led 1"
 	sleep 3
 	send "button_test status"
 	sleep 0.6
 	printf '  green=%s blue=%s red=%s\n' "$(latest_field led_green)" \
 		"$(latest_field led_blue)" "$(latest_field led_red)"
-	send "param set hw_test_led_$led 0"
+	send "param set button_led_$led 0"
 	sleep 1
 done
 
 banner "Parameter agreement"
-send "param get press_count"
-send "param get last_press_s"
+send "param get button_press_count"
+send "param get button_last_press_s"
 sleep 1
-grep -a "press_count = \|last_press_s = " \
+grep -a "button_press_count = \|last_press_s = " \
 	"$work_dir/nucleo.log" | tail -2
 printf 'module status press_count: %s\n' "$final_count"
 

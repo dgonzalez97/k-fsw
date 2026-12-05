@@ -555,7 +555,7 @@ Kconfig option; see @ref communications.
 **Parameter tables.** 1 to 24 are core (1 `board`, 2 `system`, 3
 `telemetry`, 4 `csp`, 5 `storage`, 6 `watchdog`), 25 to 49 services (25
 `log` through 40 `limits`) and 50 to 99 modules (50 `radio-uhf`, 51
-`temp_example`, 52 `gpredict`, 67 `hw_test`). `param whichtables` lists
+`temp_example`, 52 `gpredict`, 67 `button`). `param whichtables` lists
 what a node carries.
 
 **Node addresses.** Under CSP 2, the default, nodes are 1 to 16382 and 16383

@@ -112,8 +112,8 @@ def soak(board, ground, seconds, output, profile, probes=False):
             result["transfer_cycles"] += 1
             result["transfer_cycle_max_s"] = max(result["transfer_cycle_max_s"],
                                                    time.monotonic() - cycle_started)
-            operation("param", ground, f"param get {bench.FLIGHT} node_id", "node_id = ",
-                      pattern=rf"^{bench.FLIGHT}:node_id = {bench.FLIGHT}$")
+            operation("param", ground, f"param get {bench.FLIGHT} board_node_id", "board_node_id = ",
+                      pattern=rf"^{bench.FLIGHT}:board_node_id = {bench.FLIGHT}$")
             result["reads"] += 1
             operation("control", ground, f"status {bench.FLIGHT}", "storage: ready",
                       pattern=r"^  k-fsw: \S+$")

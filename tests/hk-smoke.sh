@@ -55,11 +55,11 @@ expect_re()
 	fi
 }
 
-# board.node_id (u16), telemetry.uptime_s (u32) and storage.fs_total_kb (u32),
+# board_node_id (u16), tm_uptime_s (u32) and tm_fs_total_kb (u32),
 # read individually and then as one report.
 commands=(
-	'param get node_id'
-	'param get fs_total_kb'
+	'param get board_node_id'
+	'param get tm_fs_total_kb'
 	'hk define 0 1:0 5:0'
 	'hk collect 0'
 	'hk get 0'
@@ -99,13 +99,13 @@ expect 'report 0 defines 2 values'
 expect 'report 0 collected'
 
 printf '\n=== The frame agrees with the parameters ===\n'
-# node_id is a u16 and fs_total_kb a u32, so the payload is six bytes.
+# board_node_id is a u16 and tm_fs_total_kb a u32, so the payload is six bytes.
 expect_re 'seq 0 .* 2 values .* 16 bytes' 'the frame is the declared width'
 
 # Strip the CR the shell adds to each line.
 tr -d '\r' <"$work_dir/output.log" >"$work_dir/plain.log"
-node_id="$(sed -n 's/^node_id = \([0-9]*\)$/\1/p' "$work_dir/plain.log" | head -1)"
-total_kb="$(sed -n 's/^fs_total_kb = \([0-9]*\)$/\1/p' "$work_dir/plain.log" | head -1)"
+node_id="$(sed -n 's/^board_node_id = \([0-9]*\)$/\1/p' "$work_dir/plain.log" | head -1)"
+total_kb="$(sed -n 's/^tm_fs_total_kb = \([0-9]*\)$/\1/p' "$work_dir/plain.log" | head -1)"
 payload="$(sed -n 's/^  \([0-9a-f]\{12\}\)$/\1/p' "$work_dir/plain.log" | head -1)"
 
 if [[ -z "$node_id" || -z "$total_kb" || -z "$payload" ]]; then

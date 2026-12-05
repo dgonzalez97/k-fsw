@@ -73,8 +73,8 @@ printf '%s\n' \
 	"csp interfaces" \
 	"csp ping $flight" \
 	"csp ident $flight" \
-	"param get $flight can_speed" \
-	"param get $flight uid" \
+	"param get $flight board_can_speed" \
+	"param get $flight board_uid" \
 	> "$work/commands"
 
 errors_before="$(read_bus_errors)" || fail "could not read bus error counters before traffic"
@@ -93,9 +93,9 @@ rtt="$(tr -d '\r' <"$work/session.log" |
 [[ -n "$rtt" ]] || fail "no ping reply from node $flight over CAN"
 grep -q "hostname: kfsw-$flight" "$work/session.log" ||
 	fail "node $flight did not identify itself"
-speed="$(sed -n "s/^$flight:can_speed = \([0-9]*\).*/\1/p" "$work/session.log" | head -1)"
+speed="$(sed -n "s/^$flight:board_can_speed = \([0-9]*\).*/\1/p" "$work/session.log" | head -1)"
 [[ "$speed" == "$bitrate" ]] || fail "node $flight reports can_speed=$speed, expected $bitrate"
-grep -q "^$flight:uid = " "$work/session.log" || fail "no string parameter read over CAN"
+grep -q "^$flight:board_uid = " "$work/session.log" || fail "no string parameter read over CAN"
 
 # Frames counted by the adapter, to show the bus carried traffic.
 read -r rx tx < <(ip -s link show "$interface" |

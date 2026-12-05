@@ -341,7 +341,7 @@ Parameter table 4 carries the same values, so a ground station reads them like
 any other parameter.
 
 Two table 4 parameters set tracing, locally or from the ground:
-`packet_trace` (0 off, 1 on) and `rdp_trace` (0 off, 1 errors, 2 with the
+`csp_packet_trace` (0 off, 1 on) and `csp_rdp_trace` (0 off, 1 errors, 2 with the
 protocol), the same settings as `csp debug` and `csp rdp`. Both take effect
 immediately and neither survives a reset.
 
@@ -489,7 +489,7 @@ node 10                         router                         node 11
 
 ## Route table
 
-The persistent `route_table` parameter uses the libcsp parser's syntax.
+The persistent `csp_route_table` parameter uses the libcsp parser's syntax.
 `CONFIG_KFSW_CSP_ROUTE_TABLE` supplies its factory default:
 
 ```text
@@ -507,8 +507,8 @@ tried in order. `via` is the link-layer next hop; KISS ignores it, but `csp
 routes` still shows it.
 
 Ground node files can set the factory default with `KFSW_CSP_ROUTES`. A saved,
-nonempty `route_table` takes precedence; changing it takes effect at the next boot.
-Use `param get route_table` to inspect the configured value and `csp routes`
+nonempty `csp_route_table` takes precedence; changing it takes effect at the next boot.
+Use `param get csp_route_table` to inspect the configured value and `csp routes`
 to inspect the active routes. At startup the table is checked with
 `csp_rtable_check()`, the interface names, the parser's 99-character limit and
 the table size, and only then loaded. A bad compiled table fails initialization;
@@ -549,7 +549,7 @@ The NUCLEO uses CAN1 on PD0/PD1 with an external transceiver, and a Linux node
 uses a SocketCAN interface. Both ends of the bus need the same bitrate; the
 profiles use 500 kbit/s.
 
-`can_speed` in table 1 accepts 125000, 250000, 500000, 800000 or 1000000
+`board_can_speed` in table 1 accepts 125000, 250000, 500000, 800000 or 1000000
 before the CSP router starts. While the router runs, parameter writes are
 refused and the active bitrate stays unchanged. The `kfsw_can_set_bitrate()`
 API returns `-EBUSY` for a change to an open interface while routing. Setting

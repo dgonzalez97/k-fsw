@@ -22,7 +22,7 @@
 #if CONFIG_KFSW_BUTTON_TEST
 #include <kfsw/modules/button_test.h>
 #endif
-#if CONFIG_KFSW_TEMPERATURE_SENSOR_EXAMPLE
+#if CONFIG_KFSW_TEMP_EXAMPLE
 #include <kfsw/modules/temperature_sensor_example.h>
 #endif
 #if CONFIG_KFSW_FBO
@@ -328,7 +328,7 @@ static const struct kfsw_param_definition_set *const parameter_sets[] = {
 #if CONFIG_KFSW_BUTTON_TEST
 	&kfsw_button_test_param_definitions,
 #endif
-#if CONFIG_KFSW_TEMPERATURE_SENSOR_EXAMPLE
+#if CONFIG_KFSW_TEMP_EXAMPLE
 	&kfsw_temp_example_param_definitions,
 #endif
 };
@@ -418,7 +418,7 @@ static const struct kfsw_command_definition_set *const command_sets[] = {
 #if CONFIG_KFSW_GNDWDT
 	&kfsw_gndwdt_command_definitions,
 #endif
-#if CONFIG_KFSW_TEMPERATURE_SENSOR_EXAMPLE
+#if CONFIG_KFSW_TEMP_EXAMPLE
 	&kfsw_temp_example_command_definitions,
 #endif
 };
@@ -427,8 +427,7 @@ static const struct kfsw_command_definition_set *const command_sets[] = {
 static void stage_setup(struct startup *startup)
 {
 	ARG_UNUSED(startup);
-#if CONFIG_KFSW_BUTTON_TEST || CONFIG_KFSW_FBO || CONFIG_KFSW_TEMPERATURE_SENSOR_EXAMPLE ||        \
-	CONFIG_KFSW_COMMAND
+#if CONFIG_KFSW_BUTTON_TEST || CONFIG_KFSW_FBO || CONFIG_KFSW_TEMP_EXAMPLE || CONFIG_KFSW_COMMAND
 	int result;
 #endif
 
@@ -450,7 +449,7 @@ static void stage_setup(struct startup *startup)
 	}
 #endif
 
-#if CONFIG_KFSW_TEMPERATURE_SENSOR_EXAMPLE
+#if CONFIG_KFSW_TEMP_EXAMPLE
 	result = kfsw_temp_example_init();
 	if (result != 0) {
 		startup->failures++;

@@ -268,15 +268,15 @@ ZTEST(comms_can_tx, test_parameter_write_is_visibly_refused_while_routing)
 	struct kfsw_param_value requested;
 
 	zassert_ok(kfsw_csp_start());
-	zassert_ok(kfsw_param_get("can_speed", &before));
+	zassert_ok(kfsw_param_get("board_can_speed", &before));
 	requested = before;
 	requested.scalar.u32 = KFSW_CAN_BITRATE_250K;
-	zassert_equal(kfsw_param_set("can_speed", &requested), -EBUSY);
-	zassert_ok(kfsw_param_get("can_speed", &after));
+	zassert_equal(kfsw_param_set("board_can_speed", &requested), -EBUSY);
+	zassert_ok(kfsw_param_get("board_can_speed", &after));
 	zassert_equal(after.scalar.u32, before.scalar.u32);
 	zassert_equal(fake_can_stop_fake.call_count, 0U);
 	requested.scalar.u32 = 123U;
-	zassert_equal(kfsw_param_set("can_speed", &requested), -EINVAL);
+	zassert_equal(kfsw_param_set("board_can_speed", &requested), -EINVAL);
 }
 
 ZTEST(comms_can_tx, test_failed_join_keeps_a_sendable_context_until_retry)

@@ -128,8 +128,8 @@ printf '%s\n' \
 printf '%s\n' \
 	'csp ping 2' \
 	'csp ident 2' \
-	'param get 2 uid' \
-	'param get 2 node_id' \
+	'param get 2 board_uid' \
+	'param get 2 board_node_id' \
 	'comms can info' \
 	'comms can test 2' \
 	'comms can test 17' \
@@ -142,9 +142,9 @@ wait_for_output "$work_dir/node2.log" "CSP ping 17: success" "$node2_pid" || \
 	fail "node 2 could not ping node 17 over $interface"
 wait_for_output "$work_dir/node17.log" "hostname: kfsw-can-2" "$node17_pid" || \
 	fail "the remote identity did not arrive over $interface"
-wait_for_output "$work_dir/node17.log" '2:uid = ' "$node17_pid" || \
+wait_for_output "$work_dir/node17.log" '2:board_uid = ' "$node17_pid" || \
 	fail "a remote string parameter was not readable over $interface"
-wait_for_output "$work_dir/node17.log" "2:node_id = 2" "$node17_pid" || \
+wait_for_output "$work_dir/node17.log" "2:board_node_id = 2" "$node17_pid" || \
 	fail "a remote scalar parameter was not readable over $interface"
 wait_for_output "$work_dir/node17.log" "CAN CSP test: PASS" "$node17_pid" || \
 	fail "comms can test did not pass over $interface"

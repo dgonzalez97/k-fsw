@@ -246,13 +246,13 @@ ZTEST(app_param_tables, test_telemetry_is_read_only_throughout)
 	struct kfsw_param_value value;
 
 	/* A write to a read-only value must be refused. */
-	zassert_ok(kfsw_param_get_info("uptime_s", &info));
+	zassert_ok(kfsw_param_get_info("tm_uptime_s", &info));
 	zassert_equal(info.table, KFSW_PARAM_TABLE_TELEMETRY);
 	zassert_true(info.read_only);
 	zassert_str_equal(kfsw_param_mode_name(info.flags), "r");
 
-	zassert_ok(kfsw_param_get("uptime_s", &value));
-	zassert_equal(kfsw_param_set("uptime_s", &value), -EACCES);
+	zassert_ok(kfsw_param_get("tm_uptime_s", &value));
+	zassert_equal(kfsw_param_set("tm_uptime_s", &value), -EACCES);
 }
 
 ZTEST(app_param_tables, test_board_reports_the_running_address)
@@ -260,12 +260,28 @@ ZTEST(app_param_tables, test_board_reports_the_running_address)
 	struct kfsw_param_info info;
 	struct kfsw_param_value value;
 
-	zassert_ok(kfsw_param_get_info("node_id", &info));
+	zassert_ok(kfsw_param_get_info("board_node_id", &info));
 	zassert_equal(info.table, KFSW_PARAM_TABLE_BOARD);
 	zassert_equal(info.offset, 0x00U);
 
+	zassert_ok(kfsw_param_get("board_node_id", &value));
+	zassert_equal(value.scalar.u16, CONFIG_KFSW_CSP_ADDRESS);
+}
+
+ZTEST(app_param_tables, test_a_renamed_parameter_answers_to_its_former_name)
+{
+	struct kfsw_param_info info;
+	struct kfsw_param_value value;
+
+	/* Scripts and stored snapshots written before the prefixes still work. */
+	zassert_ok(kfsw_param_get_info("node_id", &info));
+	zassert_str_equal(info.name, "board_node_id");
 	zassert_ok(kfsw_param_get("node_id", &value));
 	zassert_equal(value.scalar.u16, CONFIG_KFSW_CSP_ADDRESS);
+	zassert_ok(kfsw_param_get_info("route_table", &info));
+	zassert_str_equal(info.name, "csp_route_table");
+	zassert_equal(kfsw_param_set("uptime_s", &value), -EACCES);
+	zassert_equal(kfsw_param_get_info("tm_node_id", &info), -ENOENT);
 }
 
 /* ------------------------------------------------------------- the sampling */
@@ -276,9 +292,9 @@ ZTEST(app_param_tables, test_a_sampled_value_follows_what_it_reports)
 	struct kfsw_param_value after;
 
 	/* Sampled values must follow the current state. */
-	zassert_ok(kfsw_param_get("uptime_s", &before));
+	zassert_ok(kfsw_param_get("tm_uptime_s", &before));
 	k_sleep(K_MSEC(1100));
-	zassert_ok(kfsw_param_get("uptime_s", &after));
+	zassert_ok(kfsw_param_get("tm_uptime_s", &after));
 	zassert_true(after.scalar.u32 > before.scalar.u32,
 		     "uptime must advance between two reads a second apart");
 }
@@ -290,17 +306,17 @@ ZTEST(app_param_tables, test_storage_reports_a_mounted_volume)
 	struct kfsw_param_value free_space;
 	struct kfsw_param_value used;
 
-	zassert_ok(kfsw_param_get("mounted", &mounted));
+	zassert_ok(kfsw_param_get("storage_mounted", &mounted));
 	zassert_equal(mounted.scalar.u8, 1U, "the fixture mounts the volume before it reads it");
 
-	zassert_ok(kfsw_param_get("total_kb", &total));
-	zassert_ok(kfsw_param_get("free_kb", &free_space));
+	zassert_ok(kfsw_param_get("storage_total_kb", &total));
+	zassert_ok(kfsw_param_get("storage_free_kb", &free_space));
 	zassert_true(total.scalar.u32 > 0U);
 	zassert_true(free_space.scalar.u32 <= total.scalar.u32,
 		     "free space beyond capacity would mean the sample is not of one snapshot");
 
 	/* An unmounted volume reports zero, not full. */
-	zassert_ok(kfsw_param_get("used_pct", &used));
+	zassert_ok(kfsw_param_get("storage_used_pct", &used));
 	zassert_true(used.scalar.u8 <= 100U);
 }
 
@@ -311,14 +327,14 @@ ZTEST(app_param_tables, test_watchdog_reports_no_hardware_rather_than_a_timeout)
 	struct kfsw_param_value feeds;
 
 	/* No watchdog device here, so the table must not report a timeout. */
-	zassert_ok(kfsw_param_get("device_bound", &bound));
+	zassert_ok(kfsw_param_get("wdt_device_bound", &bound));
 	zassert_equal(bound.scalar.u8, 0U);
 
-	zassert_ok(kfsw_param_get("timeout_ms", &timeout));
+	zassert_ok(kfsw_param_get("wdt_timeout_ms", &timeout));
 	zassert_equal(timeout.scalar.u32, 0U,
 		      "an unbound watchdog must not report a timeout it does not hold");
 
-	zassert_ok(kfsw_param_get("feeds", &feeds));
+	zassert_ok(kfsw_param_get("wdt_feeds", &feeds));
 	zassert_equal(feeds.scalar.u32, 0U);
 }
 
@@ -385,7 +401,7 @@ ZTEST(app_param_tables, test_identity_is_reported_as_text)
 	struct kfsw_param_value value;
 
 	/* Sampled from the running CSP identity. */
-	zassert_ok(kfsw_param_get_info("uid", &info));
+	zassert_ok(kfsw_param_get_info("board_uid", &info));
 	zassert_equal(info.table, KFSW_PARAM_TABLE_BOARD);
 	zassert_equal(info.type, KFSW_PARAM_STRING);
 	zassert_true(info.read_only);
@@ -394,7 +410,7 @@ ZTEST(app_param_tables, test_identity_is_reported_as_text)
 		struct kfsw_csp_info csp_info;
 
 		kfsw_csp_get_info(&csp_info);
-		zassert_ok(kfsw_param_get("uid", &value));
+		zassert_ok(kfsw_param_get("board_uid", &value));
 		zassert_equal(value.type, KFSW_PARAM_STRING);
 		/* Compared with CSP's running value, not the build option. */
 		zassert_str_equal(value.text, csp_info.hostname);
@@ -403,11 +419,11 @@ ZTEST(app_param_tables, test_identity_is_reported_as_text)
 		zassert_equal(value.size, strlen(value.text) + 1U, "size carries the terminator");
 	}
 
-	zassert_ok(kfsw_param_get("revision", &value));
+	zassert_ok(kfsw_param_get("board_revision", &value));
 	zassert_true(strlen(value.text) > 0U);
 
 	/* Read-only means refused, not accepted and ignored. */
-	zassert_equal(kfsw_param_set("uid", &value), -EACCES);
+	zassert_equal(kfsw_param_set("board_uid", &value), -EACCES);
 }
 
 ZTEST(app_param_tables, test_a_string_reports_its_capacity)
@@ -415,7 +431,7 @@ ZTEST(app_param_tables, test_a_string_reports_its_capacity)
 	struct kfsw_param_info info;
 
 	/* array_size is the declared capacity. */
-	zassert_ok(kfsw_param_get_info("uid", &info));
+	zassert_ok(kfsw_param_get_info("board_uid", &info));
 	zassert_true(info.array_size > 1U);
 	zassert_true(info.array_size <= KFSW_PARAM_STRING_MAX);
 }
@@ -428,7 +444,7 @@ static void set_routes(const char *text, int expected)
 	value.type = KFSW_PARAM_STRING;
 	value.size = strlen(text) + 1U;
 	strcpy(value.text, text);
-	zassert_equal(kfsw_param_set("route_table", &value), expected, "%s", text);
+	zassert_equal(kfsw_param_set("csp_route_table", &value), expected, "%s", text);
 }
 
 ZTEST(app_param_tables, test_the_route_table_is_stored_for_the_next_boot)
@@ -436,20 +452,20 @@ ZTEST(app_param_tables, test_the_route_table_is_stored_for_the_next_boot)
 	struct kfsw_param_info info;
 	struct kfsw_param_value value;
 
-	zassert_ok(kfsw_param_get_info("route_table", &info));
+	zassert_ok(kfsw_param_get_info("csp_route_table", &info));
 	zassert_equal(info.table, KFSW_PARAM_TABLE_CSP);
 	zassert_equal(info.type, KFSW_PARAM_STRING);
 	zassert_false(info.read_only);
 	zassert_str_equal(kfsw_param_mode_name(info.flags), "wpb");
 
-	zassert_ok(kfsw_param_get("route_table", &value));
+	zassert_ok(kfsw_param_get("csp_route_table", &value));
 	zassert_str_equal(value.text, CONFIG_KFSW_CSP_ROUTE_TABLE);
 
 	/* Accepted text is stored; malformed text is refused and leaves it alone. */
 	set_routes("5 LOOP,0/0 LOOP", 0);
 	set_routes("0/-1 LOOP", -EINVAL);
 	set_routes("5 LOOP junk", -EINVAL);
-	zassert_ok(kfsw_param_get("route_table", &value));
+	zassert_ok(kfsw_param_get("csp_route_table", &value));
 	zassert_str_equal(value.text, "5 LOOP,0/0 LOOP");
 
 	set_routes(CONFIG_KFSW_CSP_ROUTE_TABLE, 0);
@@ -469,7 +485,7 @@ ZTEST(app_param_tables, test_stored_routes_apply_at_boot_or_fall_back_to_compile
 	/* Good syntax but an unknown interface: compiled routes and stored value back. */
 	set_routes("5 NOPE", 0);
 	zassert_ok(kfsw_csp_parameters_apply_routes());
-	zassert_ok(kfsw_param_get("route_table", &value));
+	zassert_ok(kfsw_param_get("csp_route_table", &value));
 	zassert_str_equal(value.text, CONFIG_KFSW_CSP_ROUTE_TABLE);
 	zassert_ok(kfsw_csp_route_lookup(5U, &route));
 	zassert_equal(route.prefix_length, 0U, "only the compiled default route is left");
@@ -679,7 +695,7 @@ ZTEST(app_param_tables, test_looking_a_parameter_up_by_name)
 	struct kfsw_param_info info;
 
 	zassert_equal(kfsw_param_get_info(NULL, &info), -EINVAL);
-	zassert_equal(kfsw_param_get_info("uptime_s", NULL), -EINVAL);
+	zassert_equal(kfsw_param_get_info("tm_uptime_s", NULL), -EINVAL);
 	zassert_equal(kfsw_param_get_info("no_such_parameter", &info), -ENOENT);
 }
 

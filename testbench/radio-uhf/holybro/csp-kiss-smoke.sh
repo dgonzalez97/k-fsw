@@ -284,14 +284,14 @@ wait_for_output "$work_dir/nucleo.log" "CSP ping 16: success" \
 printf '%s\n' 'param listall 2' 'param get 2 log_level' >&3
 # Remote listings show table numbers: node_id is offset 0 of the board table and
 # log_level offset 0 of the log table.
-wait_for_output "$work_dir/ground.log" "1           0x00  node_id" "$ground_pid" || \
+wait_for_output "$work_dir/ground.log" "1           0x00  board_node_id" "$ground_pid" || \
 	fail "the production NUCLEO parameter list is missing node_id"
 wait_for_output "$work_dir/ground.log" "25          0x00  log_level" "$ground_pid" || \
 	fail "the production NUCLEO parameter list is missing log_level"
 # Identity as text, which needs the whole string path to survive the radio.
-wait_for_output "$work_dir/ground.log" "1           0x10  uid" "$ground_pid" || \
+wait_for_output "$work_dir/ground.log" "1           0x10  board_uid" "$ground_pid" || \
 	fail "the production NUCLEO parameter list is missing uid"
-wait_for_output "$work_dir/ground.log" "4           0x20  route_table" "$ground_pid" || \
+wait_for_output "$work_dir/ground.log" "4           0x20  csp_route_table" "$ground_pid" || \
 	fail "the production NUCLEO parameter list is missing route_table"
 # Change a writable setting from the ground and read the image identity.
 printf '%s\n' 'param get 2 boot_image' 'param set 2 ftp_timeout_ms 20000' \
@@ -300,8 +300,8 @@ wait_for_output "$work_dir/ground.log" "2:ftp_timeout_ms = 20000" "$ground_pid" 
 	fail "a service setting could not be changed over the radio"
 
 # A string read over the radio.
-printf '%s\n' 'param get 2 uid' >&3
-wait_for_output "$work_dir/ground.log" '2:uid = "kfsw-2"' "$ground_pid" || \
+printf '%s\n' 'param get 2 board_uid' >&3
+wait_for_output "$work_dir/ground.log" '2:board_uid = "kfsw-2"' "$ground_pid" || \
 	fail "the NUCLEO identity did not survive the radio as text"
 
 wait_for_output "$work_dir/ground.log" "2:log_level = " "$ground_pid" || \
