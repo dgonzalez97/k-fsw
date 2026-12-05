@@ -155,6 +155,24 @@ static int cmd_flash(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_golden(const struct shell *sh, size_t argc, char **argv)
+{
+	struct kfsw_fwu_status status;
+	uint16_t node;
+	ARG_UNUSED(argc);
+	int result = resolve_transfer(sh, argv[1], &node, &status);
+	if (result == 0) {
+		const struct kfsw_fwu_handle handle = status.handle;
+		result = kfsw_fwu_lite_remote_golden(node, &handle, &status);
+	}
+	if (result != 0) {
+		shell_error(sh, "Golden replacement failed (%d); inspect FWU evidence", result);
+		return result;
+	}
+	shell_print(sh, "Golden replacement completed; flight retained; no reset requested");
+	return 0;
+}
+
 static int cmd_abort(const struct shell *sh, size_t argc, char **argv)
 {
 	struct kfsw_fwu_status status;
@@ -178,6 +196,7 @@ static int cmd_abort(const struct shell *sh, size_t argc, char **argv)
 
 SHELL_STATIC_SUBCMD_SET_CREATE(
 	fwu_lite_commands,
+	SHELL_CMD_ARG(golden, NULL, "Replace Golden from verified stage: golden <node>", cmd_golden, 2, 0),
 	SHELL_CMD_ARG(abort, NULL, "Erase this sender's transfer: abort <node>", cmd_abort, 2, 0),
 	SHELL_CMD_ARG(flash, NULL, "Activate a validated image: flash <node>", cmd_flash, 2, 0),
 	SHELL_CMD_ARG(send, NULL, "Upload or resume: send <node> <path>", cmd_send, 3, 0),

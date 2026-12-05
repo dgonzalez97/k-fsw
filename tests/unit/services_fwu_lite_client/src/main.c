@@ -25,7 +25,7 @@ static unsigned int connected;
 static unsigned int closed;
 static unsigned int frees;
 static unsigned int reads;
-static unsigned int sends[7];
+static unsigned int sends[KFSW_FWU_LITE_OP_GOLDEN + 1U];
 static unsigned int writes;
 static uint16_t peer;
 static uint8_t lose_opcode;
@@ -652,6 +652,29 @@ ZTEST(fwu_lite_client, test_lost_activation_reply_reports_unknown_without_retry)
 	zassert_equal(sends[KFSW_FWU_LITE_OP_START_FLASHING], 1U);
 	zassert_ok(kfsw_fwu_get_status(&status));
 	zassert_equal(status.state, KFSW_FWU_READY);
+}
+
+ZTEST(fwu_lite_client, test_golden_disabled_receiver_refuses)
+{
+	send_image();
+	struct kfsw_fwu_status status;
+	zassert_ok(kfsw_fwu_lite_remote_status(2U, NULL, &status));
+	const struct kfsw_fwu_handle handle = status.handle;
+	zassert_equal(kfsw_fwu_lite_remote_golden(2U, &handle, &status), -EINVAL);
+	zassert_equal(sends[KFSW_FWU_LITE_OP_GOLDEN], 1U);
+	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_equal(status.state, KFSW_FWU_RECEIVING);
+}
+
+ZTEST(fwu_lite_client, test_lost_golden_reply_reports_unknown_without_retry)
+{
+	send_image();
+	struct kfsw_fwu_status status;
+	zassert_ok(kfsw_fwu_lite_remote_status(2U, NULL, &status));
+	const struct kfsw_fwu_handle handle = status.handle;
+	lose_opcode = KFSW_FWU_LITE_OP_GOLDEN;
+	zassert_equal(kfsw_fwu_lite_remote_golden(2U, &handle, &status), -EINPROGRESS);
+	zassert_equal(sends[KFSW_FWU_LITE_OP_GOLDEN], 1U);
 }
 
 ZTEST_SUITE(fwu_lite_client, NULL, NULL, before, after, NULL);

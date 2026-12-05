@@ -13,9 +13,9 @@ monitoring stops feeding it.
 On the NUCLEO swap profile the flash holds three images. Slot 0 is the one
 that runs. Slot 1 receives an upload and, after a swap, keeps the image that
 ran before it. The Golden partition holds an executable recovery image; MCUboot
-can boot it directly in place, and nothing on the node writes it. It is flashed
-once per board with `tools/golden.sh flash`, which @ref development covers,
-and every runtime path only reads it. @ref targets has the addresses.
+can boot it directly in place. Provision it with `tools/golden.sh flash`,
+which @ref development covers. Runtime replacement is disabled by default;
+the explicit B020 option below permits replacement from confirmed flight. @ref targets has the addresses.
 
 The state that matters is the state of the image in slot 0:
 
@@ -94,7 +94,8 @@ Each step answers one question. `send` says the bytes arrived; a lost contact
 is resumed by sending again. `validate` says the bytes in flash are the bytes
 that were sent. `flash` says MCUboot accepted the request, which shows as
 `fwu_swap_scheduled` in table 30. None of them resets the node; the operator
-does that with `csp reboot`. Only MCUboot checks the signature, at the swap.
+does that with `csp reboot`. For flight activation, MCUboot checks the
+signature at the swap.
 After the reset, `boot_image` in table 32 says which image is running.
 
 FTP upload to `/firmware.bin` takes the same writer and ends in the same
@@ -122,6 +123,93 @@ Both update paths accept the same target-specific artifact bytes. MCUboot
 images include the header, payload and signature TLVs; use `zephyr.signed.bin`.
 Build a separate artifact for each target. Native tests prove transfer and
 stored bytes; they do not execute a received MCU image.
+
+## In-orbit Golden replacement (B019/B020)
+
+Owner decision, 2026-12-05: **B019 is decided: MCUboot downgrade prevention
+stays OFF**, including software version and hardware security-counter guards.
+Golden replacement needs no downgrade guard. A correctly signed older version
+is eligible; signature verification remains mandatory.
+
+**B020 is opt-in:** `CONFIG_KFSW_GOLDEN_UPDATE`, default `n`. For NUCLEO flight,
+layer `nucleo-golden-update.conf` after `nucleo-mcuboot-fwu-lite.conf` and the
+normal MCUboot/FWU profiles, using the B002 shared flash map and hook. Golden
+composition cannot enable the writer. With the option off its receiver handler,
+validator and copy implementation are absent from the build. Enabling the
+option also selects the event service. The generic ground
+client may still send the operation; disabled receivers refuse it.
+
+PROVISIONAL support is the NUCLEO swap layout with MCUboot ECDSA P-256 signatures.
+The build exports the public half of the same signing key sysbuild gives the
+application; no private key enters firmware. Other signing algorithms fail the
+build. The PROVISIONAL upload-server stack default is 6144 bytes; the optional
+profile also sets it explicitly. Hardware stack high-water is not measured.
+The Pico W leaves this feature off.
+
+From the ground, upload the **Golden-linked** `zephyr.signed.bin`, built with
+`nucleo-golden.overlay`, into the ordinary secondary staging slot:
+
+```text
+fwu_lite send <node> /absolute/path/to/golden/zephyr.signed.bin
+fwu_lite validate <node>
+fwu_lite golden <node>
+```
+
+The last operation (lite opcode 7) checks B041 **activation** authority using
+transport-supplied node and actual ingress. It checks the owning transfer and
+generation, and requires verified staging, confirmed flight, and no pending
+swap. Trial, pending activation, Golden itself, wrong ingress, unknown provenance,
+wrong owner and stale transfer are refused. Upload alone never writes Golden.
+The FWU lock excludes upload, abort, slot readers and activation throughout
+validation and copying; flight slot0 is never written. This preserves a valid
+confirmed flight fallback during the whole write.
+
+Before any Golden erase, independently validate the complete staged artifact:
+MCUboot header and TLV bounds, size no greater than the Golden partition,
+SHA-256 of header/body/protected TLVs, matching signer key hash and P-256
+signature. Reject unsupported flags, malformed/duplicate or unsupported TLVs,
+wrong linkage, and any reset vector that is not Thumb and inside the image body
+at Golden's address. CRC/SHA transfer verification alone is insufficient.
+A failed precheck leaves Golden untouched.
+
+**Non-atomic recovery window:** from the first erase until the replacement header
+is committed, Golden is unavailable. Copy body and signature first and commit
+the header last, then validate destination flash again. A power cut or flash
+error can leave Golden erased or incomplete. The B002 hook rejects that Golden
+and continues valid flight even with zero boot budget. It cannot provide Golden
+recovery if flight subsequently fails too; ground must stage a fresh replacement
+from confirmed flight. A cut after complete valid bytes can leave a valid new
+Golden. This operation neither resets nor schedules a flight swap. Never send
+ordinary `flash` for a Golden-linked artifact. Successful repeated requests for
+the same session return completion without another erase or attempt; use owned
+`abort` to release staging for a new upload.
+
+Table 30 appends since-boot evidence, without moving existing offsets:
+
+| Parameter | Offset | Meaning |
+| --- | --- | --- |
+| `golden_update_attempts` | `0x28` | Requests including refusals, excluding repeated success |
+| `golden_update_completed` | `0x2c` | Successful replacements |
+| `golden_update_failed` | `0x30` | Failed/refused requests |
+| `golden_update_result` | `0x34` | Last signed errno; zero on success |
+| `golden_update_state` | `0x38` | 0 idle, 1 accepted/writing, 2 completed, 3 failed/refused |
+
+Counters wrap at 32 bits and reset on boot. Logs and FWU event source 11, ID 1
+report accepted/completed/failed; payload is state u8, signed result i32 and
+attempt count u32, with multi-byte fields big-endian. Accepted precedes erase;
+completion follows destination validation. The synchronous operation can outlast
+a contact timeout: reconcile owned status and evidence before retrying. Lost
+activation replies report outcome unknown; the client does not retry blindly.
+Evidence is volatile unless retained by the existing journal. Parameter reads
+wait for the writer lock; events record the accepted transition during copying.
+
+Software acceptance: `tests/unit/services_golden_update` uses real signatures
+and flash simulation for accepted and refused paths, erase/write/readback errors,
+header-last ordering and idempotence. `platform_mcuboot_hook` explicitly tests
+erased/partial-header Golden and bad signature with a valid confirmed primary.
+`tools/ci/golden-update.py <off-build> <on-build>` checks compiled writer absence
+and presence plus disabled downgrade guards. `tools/ci/golden.py` still checks
+Golden composition, partition fit and linkage. No hardware evidence is implied.
 
 ## Permanent Golden replacement of A
 
@@ -292,8 +380,9 @@ fwu_lite flash 2
 leaving `verified`. `flash` requires that state and leaves `ready`; repeating
 it returns the same outcome without scheduling or counting another update.
 Check `swap_scheduled` and the target's boot arrangement before a separate reset.
-MCUboot retains signature authority; the digest is content identity, not sender
-authentication or pre-boot signature validation.
+MCUboot retains flight signature authority; the digest is content identity,
+not sender authentication or pre-boot signature validation. The separate
+Golden operation above adds signature validation before writing recovery.
 
 For a short contact, repeat the same `send` command after restoring the route.
 The receiver must stay powered. The sender reconciles the artifact descriptor,

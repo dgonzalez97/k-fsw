@@ -133,7 +133,26 @@ consumption cannot be guaranteed with faulty flash.
 
 An invalid Golden falls back to a valid primary. If both images are invalid,
 MCUboot panics and its 30 s IWDG resets it without writing the early store.
-Neither the application nor the hook writes Golden or stages it into slot1.
+By default neither the application nor the hook writes Golden. B020 adds
+`CONFIG_KFSW_GOLDEN_UPDATE` (default n): confirmed flight, with no pending swap,
+may accept an explicit ground replacement through B041 activation authority.
+Golden itself cannot contain this writer. Stage in slot1 and verify the full
+signature, partition bound and Golden-linked reset vector before any erase.
+The FWU lock protects staging until copying completes. The header is written
+last and the destination is validated again; the flight slot stays untouched.
+
+The erase-to-header-commit interval is a non-atomic recovery window: power loss
+can leave Golden invalid. The B002 hook then retains valid flight, even at zero
+budget. Golden protection is lost until ground completes a fresh replacement;
+a concurrent later failure of flight cannot be recovered through invalid Golden.
+The hook tests cover erased Golden, partial header and rejected signature with
+valid flight. Accepted/completed/failed events and since-boot attempt/outcome
+parameters in table 30 expose replacement evidence; @ref firmware_update gives
+the protocol and offsets.
+
+Owner decision 2026-12-05 resolves B019 with B020: MCUboot software and hardware
+downgrade prevention remain OFF. Golden update requires signature validation,
+without a version or security-counter downgrade guard.
 Provision the newly linked Golden before deploying this MCUboot: an old Golden
 linked for slot0 is rejected by the reset-vector check. @ref firmware_update
 has operator commands and the hardware acceptance contract.

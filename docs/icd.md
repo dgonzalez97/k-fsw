@@ -71,6 +71,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `fwu finish` | 0 | Verify the image and offer it to the bootloader | always | `k-fsw/app/src/shell/shell_fwu.c` |
 | `fwu status` | 0 | Show update state and slot geometry | always | `k-fsw/app/src/shell/shell_fwu.c` |
 | `fwu_lite` | - | Resumable firmware upload. | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
+| `fwu_lite golden` | 1 | Replace Golden from verified stage: golden &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite abort` | 1 | Erase this sender's transfer: abort &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite flash` | 1 | Activate a validated image: flash &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite send` | 2 | Upload or resume: send &lt;node&gt; &lt;path&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
@@ -211,7 +212,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 27 | `event` | 6 | Event record counters | always | `kfsw-services/src/event-parameters/event_table.c` |
 | 28 | `command` | 8 | Command counters, timeout and echo | always | `kfsw-services/src/command-parameters/command_table.c` |
 | 29 | `ftp` | 7 | File transfers and limits | always | `kfsw-services/src/ftp-parameters/ftp_table.c` |
-| 30 | `fwu` | 13 | Firmware update state and checks | always | `kfsw-services/src/fwu-parameters/fwu_table.c` |
+| 30 | `fwu` | 18 | Firmware update state and checks | always | `kfsw-services/src/fwu-parameters/fwu_table.c` |
 | 31 | `health` | 17 | Health monitor and watchdog feeds | always | `kfsw-services/src/health-parameters/health_table.c` |
 | 32 | `boot` | 16 | Running image, revisions, restarts | always | `kfsw-services/src/boot-parameters/boot_table.c` |
 | 33 | `hk` | 14 | Housekeeping reports and counters | always | `kfsw-services/src/hk-parameters/hk_table.c` |
@@ -334,6 +335,11 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `fwu` | 0x20 | `fwu_lite_timeout_ms` | u32 | wcl | ms | Reply timeout for the next block |
 | `fwu` | 0x24 | `fwu_lite_retries` | u8 | wcl | - | Times a block is repeated before the transfer is abandoned |
 | `fwu` | 0x26 | `fwu_lite_block_size` | u16 | r | B | Image bytes per block; fixed at build time |
+| `fwu` | 0x28 | `golden_update_attempts` | u32 | r | - | Golden replacement requests since boot |
+| `fwu` | 0x2c | `golden_update_completed` | u32 | r | - | Golden replacements completed since boot |
+| `fwu` | 0x30 | `golden_update_failed` | u32 | r | - | Golden replacements failed or refused since boot |
+| `fwu` | 0x34 | `golden_update_result` | i32 | r | - | Last Golden replacement result; negative errno |
+| `fwu` | 0x38 | `golden_update_state` | u8 | r | - | Golden: 0 idle, 1 accepted, 2 completed, 3 failed |
 | `health` | 0x00 | `health_faulted_by` | str | r | - | Component holding the system faulted, or empty |
 | `health` | 0x10 | `health_faults` | u32 | r | - | Times the system was judged unwell since boot |
 | `health` | 0x14 | `health_feeds` | u32 | r | - | Watchdog feeds this service has issued |

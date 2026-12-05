@@ -20,6 +20,7 @@ REQUIRED = {
     "KFSW_LOG_REMOTE": "a failed recovery upload must be diagnosable from the ground",
 }
 FORBIDDEN = {
+    "KFSW_GOLDEN_UPDATE": "Golden must never replace itself",
     "KFSW_STORAGE": "recovery must work without a filesystem",
     "KFSW_PARAM_PERSISTENCE": "persistent state must not prevent recovery",
     "KFSW_FTP": "recovery updates use FWU rather than filesystem transfer",
@@ -102,6 +103,7 @@ BOARD_REQUIRED = {
     },
 }
 BOARD_FORBIDDEN = {
+    "KFSW_GOLDEN_UPDATE": "Golden must never replace itself",
     "nucleo_l496zg": {
         "KFSW_CSP_LIVENESS": "the CSP probe stays off in recovery",
         "KFSW_BOOT_BUDGET": "Golden must never schedule its own stable refill",

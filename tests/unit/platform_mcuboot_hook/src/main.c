@@ -265,4 +265,31 @@ ZTEST(mcuboot_hook, test_reject_slot0_vector_body_overflow_and_tlv_overflow)
 	zassert_equal(validations, 0U);
 	zassert_equal(opens, 0U);
 }
+/* A reset in the non-atomic Golden write window must retain valid flight. */
+ZTEST(mcuboot_hook, test_interrupted_golden_copy_keeps_confirmed_flight)
+{
+	const struct flash_area *area;
+	left = 0U; /* Force the hook to inspect Golden. */
+	zassert_ok(flash_area_open(DT_FIXED_PARTITION_ID(GOLDEN), &area));
+	zassert_ok(flash_area_flatten(area, 0U, area->fa_size));
+	uint8_t body[32] = {0};
+	/* Writer copies body first, leaving header erased until completion. */
+	zassert_ok(flash_area_write(area, 32U, body, sizeof(body)));
+	struct boot_rsp rsp = run();
+	zassert_equal(rsp.br_hdr, &primary_header);
+	zassert_equal(entry.last_image, KFSW_BOOT_PRIMARY);
+	zassert_equal(validations, 0U);
+	/* Partial header and a damaged signature also keep confirmed flight. */
+	uint32_t magic[2] = {IMAGE_MAGIC, 0U};
+	zassert_ok(flash_area_write(area, 0U, magic, sizeof(magic)));
+	rsp = run();
+	zassert_equal(rsp.br_hdr, &primary_header);
+	flash_area_close(area);
+	golden_image(8U, FLASH_BASE + DT_REG_ADDR(GOLDEN) + 33U, 4U);
+	signature_valid = false;
+	rsp = run();
+	zassert_equal(rsp.br_hdr, &primary_header);
+	zassert_equal(entry.entries, 0U);
+}
+
 ZTEST_SUITE(mcuboot_hook, NULL, NULL, before, NULL, NULL);
