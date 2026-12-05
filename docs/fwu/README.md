@@ -558,8 +558,9 @@ the maximum never refills, lowering clamps. `golden attempts 3` or
 `param save` is unnecessary. Snapshots and defaults never overwrite it.
 Operators refill before planned reboots if they need to preserve the budget.
 Stable healthy flight runs refill after 600 s by default. Golden never
-schedules this refill. FWU activation refills; failures are reported without
-invalidating activation.
+schedules this refill. FWU activation refills. A refill that cannot be stored
+is counted in `fwu_budget_refill_failed` (table 30, offset `0x3c`) and does not
+invalidate the activation.
 
 `golden_enter <pin>` (command ID 24), or shell `golden enter [node] <pin>`,
 sets the budget to zero and schedules a commanded reboot. It does not copy an

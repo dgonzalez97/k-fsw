@@ -52,6 +52,10 @@ static const struct flash_simulator_cb cut_callbacks = {.write_byte = cut_write}
 
 static bool fail_write;
 static uint8_t image[1024];
+static const struct kfsw_param_definition_set *const param_sets[] = {
+	&kfsw_boot_param_definitions,
+	&kfsw_fwu_param_definitions,
+};
 int mcuboot_swap_type(void)
 {
 	return BOOT_SWAP_TYPE_NONE;
@@ -88,10 +92,9 @@ static void before(void *fixture)
 
 ZTEST(boot_budget, test_ground_parameter_refills_and_limits)
 {
-	const struct kfsw_param_definition_set *sets[] = {&kfsw_boot_param_definitions};
 	struct kfsw_param_value value = {.type = KFSW_PARAM_U8, .size = 1U, .scalar.u8 = 3U};
 	zassert_ok(kfsw_boot_budget_set_left(remaining() - 1U));
-	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
+	zassert_ok(kfsw_param_init(param_sets, ARRAY_SIZE(param_sets)));
 	zassert_equal(remaining(), 2U);
 	zassert_ok(kfsw_param_set("boot_attempts_left", &value));
 	zassert_equal(remaining(), 3U);
@@ -118,15 +121,56 @@ ZTEST(boot_budget, test_ground_parameter_refills_and_limits)
 ZTEST(boot_budget, test_fwu_install_refills)
 {
 	struct kfsw_fwu_status status;
+	uint32_t refills_failed;
 	memset(image, 0x55, sizeof(image));
 	zassert_ok(kfsw_boot_budget_set_left(1U));
 	zassert_ok(kfsw_fwu_begin(sizeof(image), crc32_ieee(image, sizeof(image))));
 	zassert_ok(kfsw_fwu_write(0U, image, sizeof(image)));
 	zassert_ok(kfsw_fwu_get_status(&status));
+	refills_failed = status.budget_refill_failed;
 	zassert_equal(remaining(), 1U);
 	zassert_ok(kfsw_fwu_session_verify(&status.handle, &status));
 	zassert_ok(kfsw_fwu_session_activate(&status.handle, &status));
+	zassert_equal(status.state, KFSW_FWU_READY);
+	zassert_equal(status.budget_refill_failed, refills_failed);
 	zassert_equal(remaining(), 3U);
+	zassert_ok(kfsw_fwu_session_abort(&status.handle, &status));
+}
+
+ZTEST(boot_budget, test_fwu_install_keeps_ready_when_the_refill_fails)
+{
+	struct kfsw_fwu_status before;
+	struct kfsw_fwu_status status;
+	struct kfsw_param_value value;
+	struct kfsw_param_info info;
+
+	memset(image, 0x55, sizeof(image));
+	zassert_ok(kfsw_boot_budget_set_left(1U));
+	zassert_ok(kfsw_fwu_begin(sizeof(image), crc32_ieee(image, sizeof(image))));
+	zassert_ok(kfsw_fwu_write(0U, image, sizeof(image)));
+	zassert_ok(kfsw_fwu_get_status(&before));
+	zassert_ok(kfsw_fwu_session_verify(&before.handle, &status));
+	fail_write = true;
+	zassert_ok(kfsw_fwu_session_activate(&status.handle, &status));
+	fail_write = false;
+	zassert_equal(status.state, KFSW_FWU_READY);
+	zassert_equal(status.completed, before.completed + 1U);
+	zassert_equal(status.failed, before.failed);
+	zassert_equal(status.budget_refill_failed, before.budget_refill_failed + 1U);
+	zassert_equal(remaining(), 1U);
+	fail_write = true;
+	zassert_ok(kfsw_fwu_session_activate(&status.handle, &status));
+	fail_write = false;
+	zassert_equal(status.state, KFSW_FWU_READY);
+	zassert_equal(status.completed, before.completed + 1U);
+	zassert_equal(status.budget_refill_failed, before.budget_refill_failed + 1U);
+	zassert_ok(kfsw_param_init(param_sets, ARRAY_SIZE(param_sets)));
+	zassert_ok(kfsw_param_get("fwu_budget_refill_failed", &value));
+	zassert_equal(value.scalar.u32, status.budget_refill_failed);
+	zassert_equal(kfsw_param_set("fwu_budget_refill_failed", &value), -EACCES);
+	zassert_ok(kfsw_param_get_info("fwu_budget_refill_failed", &info));
+	zassert_true(info.read_only);
+	zassert_equal(info.offset, 0x3cU);
 	zassert_ok(kfsw_fwu_session_abort(&status.handle, &status));
 }
 
@@ -173,9 +217,8 @@ ZTEST(boot_budget, test_failed_write_preserves_cached_budget)
 
 ZTEST(boot_budget, test_evidence_parameters_and_reserved_offset)
 {
-	const struct kfsw_param_definition_set *sets[] = {&kfsw_boot_param_definitions};
 	struct kfsw_param_value value;
-	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
+	zassert_ok(kfsw_param_init(param_sets, ARRAY_SIZE(param_sets)));
 	zassert_equal(kfsw_param_get("boot_golden_blocked", &value), -ENOENT);
 	zassert_ok(kfsw_param_get("boot_golden_reason", &value));
 	zassert_equal(value.scalar.u8, UINT8_MAX);

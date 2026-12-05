@@ -51,6 +51,7 @@ static int cmd_fwu_status(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "started: %" PRIu32, status.started);
 	shell_print(sh, "completed: %" PRIu32, status.completed);
 	shell_print(sh, "failed: %" PRIu32, status.failed);
+	shell_print(sh, "budget_refill_failed: %" PRIu32, status.budget_refill_failed);
 	return 0;
 }
 
