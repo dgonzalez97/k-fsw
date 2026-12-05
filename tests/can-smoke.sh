@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Two Linux nodes talking CSP over a virtual CAN bus: ping both ways, a remote
-# parameter read, and the libcsp counters afterwards.
+# Hosted CSP over CAN; --routes adds an independent node-16 KISS link and
+# checks direct routes and forwarding between the two links.
 #
 # Needs vcan0. Create it once with: sudo k-fsw/tests/vcan-up.sh
 set -Eeuo pipefail
@@ -17,27 +17,40 @@ node2_executable="$node2_build_dir/zephyr/zephyr.exe"
 node17_executable="$node17_build_dir/zephyr/zephyr.exe"
 
 mode="smoke"
-if [[ "${1:-}" == "--terminal" ]]; then
-	mode="terminal"
-	shift
-fi
+case "${1:-}" in
+	--terminal) mode="terminal"; shift ;;
+	--routes) mode="routes"; shift ;;
+esac
 if [[ $# -ne 0 ]]; then
 	echo "ERROR: unknown argument: $1"
 	exit 1
 fi
 
+if [[ "$mode" == "routes" ]]; then
+	node2_build_dir="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-can-routes"
+	node2_executable="$node2_build_dir/zephyr/zephyr.exe"
+	node17_build_dir="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-can-routes-17"
+	node17_executable="$node17_build_dir/zephyr/zephyr.exe"
+fi
+node16_build_dir="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-kiss-16"
+node16_executable="$node16_build_dir/zephyr/zephyr.exe"
+
 work_dir="$(mktemp -d /tmp/kfsw-can-smoke.XXXXXX)"
 node2_pid=""
 node17_pid=""
+node16_pid=""
+bridge_pid=""
 relay_pid=""
 
 cleanup()
 {
+	[[ -n "$bridge_pid" ]] && kill "$bridge_pid" 2>/dev/null || true
+	[[ -n "$node16_pid" ]] && kill "$node16_pid" 2>/dev/null || true
 	[[ -n "$relay_pid" ]] && kill "$relay_pid" 2>/dev/null || true
 	[[ -n "$node2_pid" ]] && kill "$node2_pid" 2>/dev/null || true
 	[[ -n "$node17_pid" ]] && kill "$node17_pid" 2>/dev/null || true
 	wait 2>/dev/null || true
-	exec 3>&- 4>&-
+	exec 3>&- 4>&- 5>&-
 	rm -rf -- "$work_dir"
 }
 
@@ -46,7 +59,7 @@ fail()
 	echo "CAN RESULT: FAIL"
 	echo "  $1"
 
-	for log_file in node2.log node17.log; do
+	for log_file in node2.log node17.log node16.log socat.log; do
 		if [[ -s "$work_dir/$log_file" ]]; then
 			echo "--- $log_file ---"
 			sed -n '1,200p' "$work_dir/$log_file"
@@ -75,25 +88,40 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-ip link show "$interface" >/dev/null 2>&1 || \
-	fail "$interface does not exist; create it with: sudo $KFSW_TESTS_DIR/vcan-up.sh"
+ip link show "$interface" >"$work_dir/interface.log" 2>&1 || \
+	fail "$interface is unavailable: $(cat "$work_dir/interface.log")"
 
-if [[ ! -x "$node2_executable" ]]; then
+if [[ ! -x "$node2_executable" || "$mode" == "routes" ]]; then
+	node2_conf="$KFSW_TESTS_DIR/config/linux-can.conf"
+	[[ "$mode" != "routes" ]] || node2_conf="$KFSW_TESTS_DIR/config/linux-can-routes.conf"
 	echo "CAN SMOKE: building node 2"
 	KFSW_BUILD_DIR="$node2_build_dir" \
-		KFSW_EXTRA_CONF_FILE="$KFSW_TESTS_DIR/config/linux-can.conf" \
+		KFSW_EXTRA_CONF_FILE="$node2_conf" \
 		KFSW_EXTRA_DTC_OVERLAY_FILE="$KFSW_TESTS_DIR/config/linux-can.overlay" \
 		"$KFSW_REPO_DIR/tools/build.sh" linux
 fi
 
-if [[ ! -x "$node17_executable" ]]; then
+if [[ "$mode" == "routes" ]]; then
+	KFSW_BUILD_DIR="$node17_build_dir" \
+		KFSW_EXTRA_CONF_FILE="$KFSW_TESTS_DIR/config/linux-can.conf;$KFSW_REPO_DIR/config/profiles/ground-can.conf" \
+		KFSW_EXTRA_DTC_OVERLAY_FILE="$KFSW_TESTS_DIR/config/linux-can.overlay" \
+		"$KFSW_REPO_DIR/tools/build.sh" linux
+elif [[ ! -x "$node17_executable" ]]; then
 	echo "CAN SMOKE: building node 17"
 	"$KFSW_REPO_DIR/tools/k-ground" build kfsw-gnd-can
 fi
 
-mkfifo "$work_dir/node2.in" "$work_dir/node17.in"
+if [[ "$mode" == "routes" ]]; then
+	command -v socat >/dev/null 2>&1 || fail "socat is required"
+	KFSW_BUILD_DIR="$node16_build_dir" \
+		KFSW_EXTRA_CONF_FILE="$KFSW_REPO_DIR/config/profiles/ground-kiss.conf" \
+		"$KFSW_REPO_DIR/tools/build.sh" linux
+fi
+
+mkfifo "$work_dir/node2.in" "$work_dir/node17.in" "$work_dir/node16.in"
 exec 3<>"$work_dir/node2.in"
 exec 4<>"$work_dir/node17.in"
+exec 5<>"$work_dir/node16.in"
 
 "$node2_executable" --uart_stdinout --device_id=2 --no-color \
 	--can-if="$interface" -flash="$work_dir/node2-flash.bin" \
@@ -109,6 +137,75 @@ wait_for_output "$work_dir/node2.log" "@READY " "$node2_pid" || \
 	fail "node 2 did not report readiness"
 wait_for_output "$work_dir/node17.log" "@READY " "$node17_pid" || \
 	fail "node 17 did not report readiness"
+
+if [[ "$mode" == "routes" ]]; then
+	"$node16_executable" --uart_stdinout --device_id=16 --no-color \
+		-flash="$work_dir/node16-flash.bin" <&5 >"$work_dir/node16.log" 2>&1 &
+	node16_pid=$!
+	for node in 2 17 16; do
+		case "$node" in
+			2) node_pid="$node2_pid" ;;
+			17) node_pid="$node17_pid" ;;
+			16) node_pid="$node16_pid" ;;
+		esac
+		wait_for_output "$work_dir/node$node.log" "@READY " "$node_pid" ||
+			fail "node $node did not report readiness"
+		wait_for_output "$work_dir/node$node.log" "@SERVICES " "$node_pid" ||
+			fail "node $node did not start its services"
+	done
+	for node in 2 16; do
+		node_pid="$node2_pid"
+		[[ "$node" != 16 ]] || node_pid="$node16_pid"
+		wait_for_output "$work_dir/node$node.log" "uart_1 connected to pseudotty: " "$node_pid" ||
+			fail "node $node did not expose its CSP UART"
+	done
+	node2_pty="$(sed -n 's/^uart_1 connected to pseudotty: //p' "$work_dir/node2.log" | head -1)"
+	node16_pty="$(sed -n 's/^uart_1 connected to pseudotty: //p' "$work_dir/node16.log" | head -1)"
+	socat -d -d "$node2_pty,raw,echo=0" "$node16_pty,raw,echo=0" \
+		>"$work_dir/socat.log" 2>&1 &
+	bridge_pid=$!
+	wait_for_output "$work_dir/socat.log" "starting data transfer loop" "$bridge_pid" ||
+		fail "the KISS bridge did not become ready"
+
+	printf '%s\n' 'csp routes' 'csp ping 17' 'csp ping 16' 'csp ident 16' >&3
+	wait_for_output "$work_dir/node2.log" "CSP ping 17: success" "$node2_pid" ||
+		fail "node 2 could not ping node 17 over CAN"
+	wait_for_output "$work_dir/node2.log" "CSP ping 16: success" "$node2_pid" ||
+		fail "node 2 could not ping node 16 over KISS"
+	wait_for_output "$work_dir/node2.log" "hostname: ground-kiss" "$node2_pid" ||
+		fail "node 16 identity did not arrive over KISS"
+	grep -Fq '17/14 -> CAN direct' "$work_dir/node2.log" || fail "node 17 route is not CAN"
+	grep -Fq '16/14 -> KISS direct' "$work_dir/node2.log" || fail "node 16 route is not KISS"
+
+	# The endpoints have one link each, so these exchanges require forwarding.
+	printf '%s\n' 'csp ping 16' >&4
+	wait_for_output "$work_dir/node17.log" "CSP ping 16: success" "$node17_pid" ||
+		fail "CAN to KISS forwarding failed"
+	printf '%s\n' 'csp ping 17' >&5
+	wait_for_output "$work_dir/node16.log" "CSP ping 17: success" "$node16_pid" ||
+		fail "KISS to CAN forwarding failed"
+	printf '%s\n' 'csp interfaces' 'csp counters' >&3
+	printf '%s\n' 'csp interfaces' 'csp counters' >&4
+	printf '%s\n' 'csp interfaces' 'csp counters' >&5
+	for node in 2 17 16; do
+		case "$node" in
+			2) node_pid="$node2_pid" ;;
+			17) node_pid="$node17_pid" ;;
+			16) node_pid="$node16_pid" ;;
+		esac
+		wait_for_output "$work_dir/node$node.log" "last_can_error=0 (none)" "$node_pid" ||
+			fail "node $node did not report clean CAN counters"
+		grep -Fq 'buffer_out=0 conn_out=0 conn_ovf=0 conn_noroute=0 invalid_reply=0' \
+			"$work_dir/node$node.log" || fail "node $node reported a CSP error"
+		cat "$work_dir/node$node.log"
+	done
+	for link in CAN KISS; do
+		grep -Eq "^$link addr=2/0 default=(yes|no) tx=[1-9][0-9]* rx=[1-9][0-9]*" \
+			"$work_dir/node2.log" || fail "node 2 did not carry traffic both ways on $link"
+	done
+	echo "CAN ROUTES RESULT: PASS"
+	exit 0
+fi
 
 if [[ "$mode" == "terminal" ]]; then
 	tail -n 0 -F "$work_dir/node17.log" &

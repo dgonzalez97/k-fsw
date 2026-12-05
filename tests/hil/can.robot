@@ -77,3 +77,20 @@ CSP Reaches Every Node Over CAN On Version 1
     Skip If    "CAN MESH RESULT: NOT RUN" in $result.stdout    ${result.stdout}
     Should Be Equal As Integers    ${result.rc}    0    msg=${result.stdout}
     Should Contain    ${result.stdout}    CAN MESH RESULT: PASS csp=1
+
+CSP Routes Node 17 Over CAN And Node 16 Over KISS
+    [Documentation]    Independent hosted links and bidirectional forwarding through node 2.
+    [Tags]    software    csp    can-virtual
+    ${ready}=    Run Process    sh    -c    command -v ip >/dev/null && ip link show vcan0    stderr=STDOUT
+    Skip If    ${ready.rc} != 0    vcan0 is unavailable or inaccessible; check iproute2, vcan0 and network permissions.
+    ${result}=    Run Process    ${CURDIR}/../can-smoke.sh    --routes
+    ...    stdout=${OUTPUT DIR}/virtual-can-routes.out    stderr=STDOUT
+    ...    timeout=300    env:KFSW_CAN_INTERFACE=vcan0
+    Log    ${result.stdout}
+    Should Be Equal As Integers    ${result.rc}    0    msg=${result.stdout}
+    Should Contain    ${result.stdout}    CAN ROUTES RESULT: PASS
+    Response Should Contain    ${result.stdout}    17/14 -> CAN direct
+    Response Should Contain    ${result.stdout}    16/14 -> KISS direct
+    Response Should Contain    ${result.stdout}    CSP ping 17: success
+    Response Should Contain    ${result.stdout}    CSP ping 16: success
+    Response Should Contain    ${result.stdout}    hostname: ground-kiss

@@ -1,0 +1,24 @@
+---
+tests:
+  kfsw.comms.bridge:
+    tags:
+      - unit
+      - comms
+      - csp
+      - bridge
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+  kfsw.comms.bridge.csp1:
+    tags:
+      - unit
+      - comms
+      - csp
+      - bridge
+    extra_configs:
+      - CONFIG_KFSW_CSP_VERSION_1=y
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64

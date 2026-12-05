@@ -97,6 +97,25 @@ tests:
       - "Remote node_id is 2 and last_can_error=0."
       - "Process log virtual-can.out."
 
+  - id: can.hosted-mixed-routes
+    suite: Can
+    test: CSP Routes Node 17 Over CAN And Node 16 Over KISS
+    purpose: >
+      Checks node 2 reaches node 17 over CAN and node 16 over KISS, then
+      forwards pings in both directions between the independent links.
+    tags: [software, csp, can-virtual]
+    requirements: []
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "iproute2, socat and vcan0 are available."
+    evidence:
+      - "Pass marker CAN ROUTES RESULT: PASS."
+      - "Routes 17/14 CAN and 16/14 KISS, direct and forwarded pings succeed."
+      - "Node 16 identity is ground-kiss; node 2 has traffic on both links."
+      - "Process log virtual-can-routes.out."
+
   - id: can.unacked-frame-not-sent
     suite: Can
     test: A Frame Nobody Acknowledges Is Not Counted As Sent
