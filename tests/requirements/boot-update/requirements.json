@@ -32,8 +32,39 @@
       "verification": [
         {
           "kind": "software",
-          "test": "none",
-          "reason": "mcuboot_auth.test_flight_signature_and_primary_tamper: run the real boot verifier with valid, wrong-key and altered primary images; the hook fixture mocks boot_go."
+          "test": "tests/unit/platform_mcuboot_auth/src/main.c",
+          "suite": "mcuboot_auth",
+          "case": "test_project_signature_is_accepted"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_auth/src/main.c",
+          "suite": "mcuboot_auth",
+          "case": "test_other_key_signature_is_rejected"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_auth/src/main.c",
+          "suite": "mcuboot_auth",
+          "case": "test_unsigned_image_is_rejected"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_auth/src/main.c",
+          "suite": "mcuboot_auth",
+          "case": "test_payload_byte_flip_is_rejected"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_auth/src/main.c",
+          "suite": "mcuboot_auth",
+          "case": "test_replaced_keyhash_signature_is_rejected"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_auth/src/main.c",
+          "suite": "mcuboot_auth",
+          "case": "test_recomputed_digest_signature_is_rejected"
         },
         {
           "kind": "physical",

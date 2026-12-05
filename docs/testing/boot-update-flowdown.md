@@ -64,6 +64,27 @@ existence across source branches, not preprocessor reachability or execution.
 The restart fixtures require reuse of one flash file. Robot selectors use the
 file's default suite name and exact test name; they do not execute the fixture.
 
+The working-tree suite `tests/unit/platform_mcuboot_auth` calls MCUboot's real
+`bootutil_img_validate` on simulated flash, including its SHA-256, key lookup,
+ASN.1 parsing and TinyCrypt ECDSA P-256 verification. It accepts an image signed
+with the run's trust anchor and rejects another key, an unsigned image (with a
+valid digest), and an otherwise identical signed image with one payload byte
+flipped; those three are refused without signature verification. ECDSA rejection
+is exercised by the other-key image carrying the trusted KEYHASH, and by the
+altered payload with a recomputed SHA-256 TLV and the original signature. The
+algorithm comes from `app/sysbuild.conf`; `app/sysbuild/mcuboot.conf` does not
+override it, and MCUboot selects TinyCrypt by default. The trust anchor is
+derived from `KFSW_MCUBOOT_KEY`, defaulting to
+`~/.config/kfsw/mcuboot-signing-key.pem` as the project scripts do; public
+development keys are rejected, and a set variable that does not name a file fails
+configuration. With the variable unset and no default file, as in CI, the anchor
+is a freshly generated key and nothing about the project key is checked.
+Project-key evidence needs a run logging `trust anchor: project`. Only the public
+key and signed test inputs enter the build output. See the suite README for scope
+and invocation. This adds software evidence for BOOT-001 outside the pinned
+baseline, without asserting target boot invocation, physical rejection or key
+custody assurance. The physical gap remains.
+
 ## Counts
 
 Counts are derived from the manifest, once per local identifier and once per
@@ -73,14 +94,14 @@ references and multiple tests do not increase either denominator.
 | Local requirement status | Count |
 | --- | ---: |
 | covered | 5 |
-| partially | 24 |
-| gap | 10 |
+| partially | 25 |
+| gap | 9 |
 | not applicable | 15 |
 | DEVIATION | 1 |
 | Total | 55 |
 
 There are 34 local requirements with verification gaps.
-They contain 47 missing verification entries, listed below.
+They contain 46 missing verification entries, listed below.
 
 | Parent disposition | Count |
 | --- | ---: |
@@ -97,7 +118,7 @@ Parent applicability does not assert complete coverage; use every child and its 
 
 | Source parent(s) | Local requirement and obligation | Unit / software Robot test | Physical Robot test | Status |
 | --- | --- | --- | --- | --- |
-| RFC 9124 section 4.3.4 REQ.SEC.AUTHENTIC<br>RFC 9124 section 4.3.8 REQ.SEC.AUTH.EXEC<br>RFC 9019 section 4.1<br>MCUboot design.md, Integrity check<br>MCUboot design.md, Security | **KFSW-BOOT-001**: Authenticate the flight image before MCUboot invokes it; a transfer checksum alone shall not authorize execution. | none; see gap list | none; see gap list | gap |
+| RFC 9124 section 4.3.4 REQ.SEC.AUTHENTIC<br>RFC 9124 section 4.3.8 REQ.SEC.AUTH.EXEC<br>RFC 9019 section 4.1<br>MCUboot design.md, Integrity check<br>MCUboot design.md, Security | **KFSW-BOOT-001**: Authenticate the flight image before MCUboot invokes it; a transfer checksum alone shall not authorize execution. | [`mcuboot_auth.test_project_signature_is_accepted`](../../tests/unit/platform_mcuboot_auth/src/main.c)<br>[`mcuboot_auth.test_other_key_signature_is_rejected`](../../tests/unit/platform_mcuboot_auth/src/main.c)<br>[`mcuboot_auth.test_unsigned_image_is_rejected`](../../tests/unit/platform_mcuboot_auth/src/main.c)<br>[`mcuboot_auth.test_payload_byte_flip_is_rejected`](../../tests/unit/platform_mcuboot_auth/src/main.c)<br>[`mcuboot_auth.test_replaced_keyhash_signature_is_rejected`](../../tests/unit/platform_mcuboot_auth/src/main.c)<br>[`mcuboot_auth.test_recomputed_digest_signature_is_rejected`](../../tests/unit/platform_mcuboot_auth/src/main.c) (kfsw.platform.mcuboot_auth; real bootutil validation, working-tree addition) | none; see gap list | partially |
 | RFC 9019 section 4.1<br>RFC 9124 section 4.3.8 REQ.SEC.AUTH.EXEC<br>MCUboot design.md, Integrity check | **KFSW-BOOT-002**: Validate Golden bounds, reset vector and signature before selecting its fixed execution address in place (B002); reject both-invalid images without mounting the boot store. | [`mcuboot_hook.test_reject_slot0_vector_body_overflow_and_tlv_overflow`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/platform_mcuboot_hook/src/main.c)<br>[`mcuboot_hook.test_bad_signature_and_both_invalid_skip_mount`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/platform_mcuboot_hook/src/main.c)<br>none; see gap list | none; see gap list | partially |
 | MCUboot design.md, Swap using offset (without using scratch)<br>RFC 9019 section 4.1 | **KFSW-BOOT-003**: Place a normal candidate after the offset sector and reserve the MCUboot trailer without altering adjacent flash. | [`services_fwu.test_write_offset_skips_a_whole_sector`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c)<br>[`services_fwu.test_max_size_reserves_the_offset_and_the_trailer`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c)<br>[`services_fwu.test_full_capacity_preserves_adjacent_flash`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c) | [`Fwu / CAN Update Keeps Both Images Readable`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/hil/fwu.robot) | covered |
 | MCUboot design.md, Boot swap types<br>RFC 9019 section 4.1 | **KFSW-BOOT-004**: Trial an unconfirmed candidate, revert it on the next reset, and retain a confirmed candidate on later resets. | none; see gap list | [`Fwu / CAN Update Keeps Both Images Readable`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/hil/fwu.robot) | partially |
@@ -184,7 +205,6 @@ Each entry names a proposed missing case, not an existing selector. Implementati
 work named in an entry must precede its acceptance test. These gaps are retained;
 this documentation change does not add firmware behavior or close them.
 
-- KFSW-BOOT-001 (software): mcuboot_auth.test_flight_signature_and_primary_tamper: run the real boot verifier with valid, wrong-key and altered primary images; the hook fixture mocks boot_go.
 - KFSW-BOOT-001 (physical): Boot / Wrong Key And Altered Primary Never Execute: exercise both candidates and an already-installed altered primary on NUCLEO. The standalone rollback.sh is supporting evidence, not a Robot selector.
 - KFSW-BOOT-002 (software): mcuboot_hook.test_real_signed_golden_selection: exercise real bootutil_img_validate and execution address selection together; current hook signature validation is mocked.
 - KFSW-BOOT-002 (physical): Boot / Golden Starts At Its Linked Address Without Copying Flight: verify the program counter, rejected Golden signature and unchanged flight slot.
