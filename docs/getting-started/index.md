@@ -406,7 +406,8 @@ again with `KFSW_PRISTINE=always` and without the profile.
    can run on native_sim. Bind the device in devicetree, never by board name.
 5. In `k-fsw`, link the module in `app/CMakeLists.txt`, add its parameter set
    to `parameter_sets[]` and its command set to `command_sets[]` in
-   `app/src/main.c`, and call its `init()` in the module stage of `main()`.
+   `app/src/main.c`, and call its `init()` from `stage_setup()` there, the
+   setup stage of start-up.
    @ref architecture lists the stages.
 6. Copy the example's tests in `kfsw-modules/tests/temperature_sensor_example/`
    and run them:
