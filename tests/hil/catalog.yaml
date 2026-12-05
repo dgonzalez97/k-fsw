@@ -14,7 +14,7 @@ tests:
       Checks that a NUCLEO-L496ZG prints @BOOT and @READY on the debug
       UART and that the watchdog is armed before storage.
     tags: [smoke, nucleo, physical, needs-nucleo]
-    requirements: [startup.l496]
+    requirements: [startup.l496, KFSW-BOOT-010]
     hardware: [nucleo]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: true

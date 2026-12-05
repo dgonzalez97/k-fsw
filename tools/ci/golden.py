@@ -31,11 +31,10 @@ FORBIDDEN = {
 }
 
 
-def check(build, partition_label, board=None):
-    zephyr = build / "app/zephyr"
+def check_config(path, board=None):
     config = dict(
         line.split("=", 1)
-        for line in (zephyr / ".config").read_text().splitlines()
+        for line in path.read_text().splitlines()
         if line.startswith("CONFIG_") and "=" in line
     )
     failures = []
@@ -47,6 +46,21 @@ def check(build, partition_label, board=None):
             if value != expected:
                 failures.append(f"CONFIG_{symbol}={value}, expected {expected}: {reason}")
 
+    if board == "nucleo_l496zg":
+        value = config.get("CONFIG_KFSW_FWU_SLOT_OFFSET_SECTORS")
+        if value != "1":
+            failures.append(f"CONFIG_KFSW_FWU_SLOT_OFFSET_SECTORS={value}, expected 1")
+        for symbol, expected in (("KFSW_HEALTH_SUPERVISOR_PRIORITY", "1"),
+                                 ("SYSTEM_WORKQUEUE_PRIORITY", "2"),
+                                 ("MAIN_THREAD_PRIORITY", "3")):
+            if config.get(f"CONFIG_{symbol}") != expected:
+                failures.append(f"CONFIG_{symbol} must be {expected} for startup supervision")
+    return failures
+
+
+def check(build, partition_label, board=None):
+    zephyr = build / "app/zephyr"
+    failures = check_config(zephyr / ".config", board)
     sys.path.insert(0, str(WORKSPACE / "zephyr/scripts/dts/python-devicetree/src"))
     with (zephyr / "edt.pickle").open("rb") as stream:
         edt = pickle.load(stream)
@@ -62,11 +76,6 @@ def check(build, partition_label, board=None):
             "the complete recovery image must fit where it is stored"
         )
     if board == "nucleo_l496zg":
-        for symbol, expected in (("KFSW_HEALTH_SUPERVISOR_PRIORITY", "1"),
-                                 ("SYSTEM_WORKQUEUE_PRIORITY", "2"),
-                                 ("MAIN_THREAD_PRIORITY", "3")):
-            if config.get(f"CONFIG_{symbol}") != expected:
-                failures.append(f"CONFIG_{symbol} must be {expected} for startup supervision")
         import struct
         image = (zephyr / "zephyr.signed.bin").read_bytes()
         header_size = struct.unpack_from("<H", image, 8)[0]
@@ -93,6 +102,8 @@ def check(build, partition_label, board=None):
 # recovery prototype stays health-disabled as regression coverage.
 BOARD_REQUIRED = {
     "nucleo_l496zg": {
+        "KFSW_FWU_MCUBOOT": "recovery must stage MCUboot images",
+        "KFSW_FWU_LITE_CSP": "recovery must include the lite CSP consumer",
         "KFSW_HEALTH": "a recovery image that hangs while starting must reset",
         "KFSW_CSP_CAN": "recovery must retain the CAN link",
         "KFSW_CSP_KISS_UART": "recovery must retain the KISS link",

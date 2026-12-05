@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 TOOL = REPO / 'tools/requirement_trace.py'
@@ -123,6 +124,12 @@ class Requirements(unittest.TestCase):
         parents = {(p['document'], p['section'], p.get('requirement'))
                    for record in records for p in record['parents']}
         self.assertIn(f'| Total unique parents | {len(parents)} |', count_table)
+        gaps = [v for record in records if record['disposition'] == 'applicable'
+                for v in record['verification'] if v['test'] == 'none']
+        self.assertIn(f'{len(gaps)} missing verification entries', count_table)
+        backlog = document.split('## Verification backlog\n', 1)[1].split('\n## ', 1)[0]
+        self.assertEqual(sum(line.startswith('- KFSW-') for line in backlog.splitlines()),
+                         len(gaps))
         rfc = {requirement for doc, section, requirement in parents if doc == 'RFC 9124'}
         self.assertEqual(len(rfc), 35)
         self.assertEqual(sum(name.startswith('REQ.SEC.') for name in rfc), 21)
@@ -246,11 +253,51 @@ class Flowdown(unittest.TestCase):
                 self.check()
 
     def test_selector_rejects_other_file_types(self):
-        other = self.root / 'tests/fixture.py'
+        other = self.root / 'tests/fixture.txt'
         other.write_text('ZTEST(demo, good)')
-        self.record['verification'][0]['test'] = 'tests/fixture.py'
+        self.record['verification'][0]['test'] = 'tests/fixture.txt'
         with self.assertRaises(ValueError):
             self.check()
+
+    def test_python_selector_requires_one_class_method_and_software_kind(self):
+        other = self.root / 'tests/profile.py'
+        other.write_text('import unittest\nclass GoldenProfile(unittest.TestCase):\n    def test_profile(self): pass\n')
+        selector = {'kind': 'software', 'test': 'tests/profile.py',
+                    'suite': 'GoldenProfile', 'case': 'test_profile'}
+        self.record['verification'] = [selector]
+        self.check()
+        for change in ({'suite': 'Missing'}, {'case': 'test_missing'},
+                       {'kind': 'physical'}):
+            with self.subTest(change=change):
+                self.record['verification'] = [selector | change]
+                with self.assertRaises(ValueError):
+                    self.check()
+        self.record['verification'] = [selector]
+        other.write_text('import unittest\nclass GoldenProfile(unittest.TestCase):\n    def test_profile(self): pass\n'
+                         '    def test_profile(self): pass\n')
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_python_selector_rejects_non_testcase_and_invalid_syntax(self):
+        other = self.root / 'tests/profile.py'
+        self.record['verification'] = [{'kind': 'software', 'test': 'tests/profile.py',
+                                        'suite': 'GoldenProfile', 'case': 'test_profile'}]
+        for source in ('class GoldenProfile:\n    def test_profile(self): pass\n',
+                       'class GoldenProfile(:\n'):
+            with self.subTest(source=source):
+                other.write_text(source)
+                with self.assertRaises(ValueError):
+                    self.check()
+        self.path.write_text(json.dumps({'version': 1, 'requirements': [self.record]}))
+        load = TRACE.load_requirements
+        with patch.object(TRACE, 'load_requirements',
+                          side_effect=lambda path: load(path, root=self.root)), \
+                patch.object(sys, 'argv', [str(TOOL), str(self.path)]), \
+                patch('sys.stderr') as stderr:
+            self.assertEqual(TRACE.main(), 1)
+            message = stderr.write.call_args_list[0].args[0]
+            self.assertIn('REQUIREMENTS: FAIL', message)
+            self.assertIn('invalid Python selector source', message)
 
     def test_duplicate_declaration_is_ambiguous(self):
         self.unit.write_text('ZTEST(demo, good) {}\nZTEST(demo, good) {}\n')

@@ -136,6 +136,18 @@ class ReleaseEvidence(unittest.TestCase):
             self.assert_failed('requirements')
         self.check_inputs.assert_not_called()
 
+    def test_invalid_python_selector_marks_requirements_failed(self):
+        import requirement_trace
+        source = self.root / 'broken.py'
+        source.write_text('class Broken(:\n')
+        def load_broken():
+            requirement_trace.check_selector(source, {
+                'kind': 'software', 'suite': 'Broken', 'case': 'test_broken'}, 'fixture')
+        with patch.object(release, 'load_requirements', side_effect=load_broken):
+            bundle = self.assert_failed('requirements')
+        self.assertIn('invalid Python selector source', bundle['error'])
+        self.check_inputs.assert_not_called()
+
     def test_existing_output_preserved(self):
         self.output.mkdir()
         marker = self.output / 'marker'

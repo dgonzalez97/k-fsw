@@ -2,6 +2,7 @@
 """Validate requirement records and their repository test references."""
 
 import argparse
+import ast
 import json
 from pathlib import Path
 import re
@@ -31,6 +32,29 @@ def check_selector(test, verification, identifier):
         content = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
                          ' ', content, flags=re.DOTALL)
         declarations = re.findall(r'\bZTEST\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)', content)
+        if declarations.count((suite, case)) == 1:
+            return
+    elif test.suffix == '.py' and verification['kind'] == 'software':
+        try:
+            tree = ast.parse(content, filename=str(test))
+        except SyntaxError as error:
+            raise ValueError(f'{identifier}: invalid Python selector source: {error}') from error
+        unittest_names = {alias.asname or 'unittest'
+                          for node in tree.body if isinstance(node, ast.Import)
+                          for alias in node.names if alias.name == 'unittest'}
+        testcase_names = {alias.asname or 'TestCase'
+                          for node in tree.body if isinstance(node, ast.ImportFrom)
+                          and node.module == 'unittest'
+                          for alias in node.names if alias.name == 'TestCase'}
+        def is_testcase(base):
+            return ((isinstance(base, ast.Name) and base.id in testcase_names)
+                    or (isinstance(base, ast.Attribute) and base.attr == 'TestCase'
+                        and isinstance(base.value, ast.Name) and base.value.id in unittest_names))
+        declarations = [(node.name, method.name)
+                        for node in tree.body if isinstance(node, ast.ClassDef)
+                        and any(is_testcase(base) for base in node.bases)
+                        for method in node.body if isinstance(method, ast.FunctionDef)
+                        and method.name.startswith('test_')]
         if declarations.count((suite, case)) == 1:
             return
     elif test.suffix == '.robot':

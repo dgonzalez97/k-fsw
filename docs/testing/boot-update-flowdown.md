@@ -18,10 +18,14 @@ because the design document does not assign requirement numbers.
 | [RFC 9019](https://www.rfc-editor.org/rfc/rfc9019) | April 2021; sections 3, 4, 4.1, 6 and 7 | `b29e6c39ff2db10cb4c138c0c45bd47a478386a6b053b02129b3704efa1008e6` |
 | [MCUboot design.md](https://github.com/mcu-tools/mcuboot/blob/ee39e2d694bd827ffd1bebbce2f571a9154e6ec2/docs/design.md) | revision `ee39e2d694bd827ffd1bebbce2f571a9154e6ec2` | `8d23b015f9e60dd49a80b44c5c9eee0a3e3b8928abae78064541f8ee64d57c13` |
 
-Implementation/test baseline: k-fsw `2399dd22778851905491f4ca5f62020e83833057`,
+Committed implementation/test baseline: k-fsw `2399dd22778851905491f4ca5f62020e83833057`,
 kfsw-platform `7ee75b432b4d6020c12bd1b305538ff8fd161d26`, and kfsw-services
 `098cc91ca2e3e576dd00d811040e4cebb38cb171`. Source drift needs reassessment.
 These fingerprints identify inspected inputs, not an approval or execution result.
+The current flowdown also includes uncommitted corrections to the manifest,
+selector checker and Golden build gate, plus the new `tests/golden-test.py`
+regressions. Those changes are outside the committed baseline; they must be
+reviewed with this working tree and assigned immutable links after publication.
 
 The machine-readable manifest at `tests/requirements/boot-update/requirements.json`
 uses the shared version-1 schema at `tests/requirements/release/schema.json`.
@@ -40,13 +44,19 @@ scope tailoring with a reason. `DEVIATION` is a deliberate unmet parent with
 an owner decision and is excluded from gaps. `not allocated` in the HIL column
 means a software-only obligation or a tailored/deviation row, not physical PASS.
 
-The software column includes unit cases and hosted Robot cases tagged
-`software`. The physical column contains only Robot cases tagged `physical`.
+The software column includes unit cases, Python build-gate regressions and hosted
+Robot cases tagged `software`. The physical column contains only Robot cases
+tagged `physical`.
 Selectors describe available tests, not successful runs. HIL: NOT RUN for this
 flowdown. No physical acceptance, signing-facility assurance or qualification is
 inferred. Missing implementation mechanisms remain gaps even when nearby API
 checks exist. No missing capability is waived solely because SUIT is absent.
 
+Python selectors name a class directly inheriting an imported `unittest.TestCase`
+and its method. The Golden regression uses resolved `.config` fixtures;
+`tools/ci/golden.py` builds the complete composition and checks its generated
+`.config`, devicetree partition and signed-image fit. These checks do not prove
+FWU lite/CSP consumer execution; BOOT-014 retains that software gap.
 Unit selectors name the ZTEST suite and case exactly, including `test_`.
 Use the directory's `testcase.yaml` for the Twister scenario; non-default and
 conditional variants are stated in the matrix. The checker validates declaration
@@ -63,8 +73,8 @@ references and multiple tests do not increase either denominator.
 | Local requirement status | Count |
 | --- | ---: |
 | covered | 5 |
-| partially | 23 |
-| gap | 11 |
+| partially | 24 |
+| gap | 10 |
 | not applicable | 15 |
 | DEVIATION | 1 |
 | Total | 55 |
@@ -96,11 +106,11 @@ Parent applicability does not assert complete coverage; use every child and its 
 | RFC 9019 section 4.1 | **KFSW-BOOT-007**: Recover the last valid budget and entry records from bounded history; use the compiled budget for absent/damaged records, and avoid repair erases on store refusal. | [`boot_store.test_mount_refusal_and_entry_upgrade`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/platform_boot_store/src/main.c)<br>[`boot_store.test_with_history_a_damaged_budget_record_continues`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/platform_boot_store/src/main.c)<br>[`mcuboot_hook.test_store_fault_never_selects_golden_or_writes`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/platform_mcuboot_hook/src/main.c)<br>[`mcuboot_hook.test_empty_or_damaged_budget_uses_compiled_maximum`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/platform_mcuboot_hook/src/main.c) | none; see gap list | partially |
 | RFC 9019 section 4.1 | **KFSW-BOOT-008**: Select valid Golden after budget exhaustion or invalid primary; latch repeated Golden entries and saturate the transition counter. | [`boot_choice.test_entries_and_latch`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/platform_boot_choice/src/main.c)<br>[`mcuboot_hook.test_golden_latch_and_invalid_primary`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/platform_mcuboot_hook/src/main.c) | none; see gap list | partially |
 | RFC 9019 section 4.1 | **KFSW-BOOT-009**: Refill the attempt budget on explicit ground action, successful activation or configured stable run; bounds changes and persistence restoration shall not grant fresh attempts. | [`boot_budget.test_ground_parameter_refills_and_limits`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_boot_budget/src/main.c)<br>[`boot_budget.test_fwu_install_refills`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_boot_budget/src/main.c)<br>[`boot_budget.test_stable_run_refills_a_spent_budget`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_boot_budget/src/main.c)<br>[`boot_budget.test_scheduled_stable_refill`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_boot_budget/src/main.c) (kfsw.services.boot_budget.stable; CONFIG_KFSW_BOOT_BUDGET_STABLE_S=1)<br>[`boot_budget.test_failed_write_preserves_cached_budget`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_boot_budget/src/main.c) | none; see gap list | partially |
-| RFC 9019 section 4<br>RFC 9019 section 4.1 | **KFSW-BOOT-010**: Supervise healthy startup stages and transfer watchdog feeding to runtime after readiness (B013). | [`startup_supervision.test_healthy_stages_reach_runtime`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_startup_supervision/src/main.c) (kfsw.services.startup_supervision.healthy; SCENARIO=1) | none; see gap list | partially |
+| RFC 9019 section 4<br>RFC 9019 section 4.1 | **KFSW-BOOT-010**: Supervise healthy startup stages and transfer watchdog feeding to runtime after readiness (B013). | [`startup_supervision.test_healthy_stages_reach_runtime`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_startup_supervision/src/main.c) (kfsw.services.startup_supervision.healthy; SCENARIO=1) | [`Boot / NUCLEO Reports Boot And Ready`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/hil/boot.robot) (boot/ready markers only)<br>none; see gap list | partially |
 | RFC 9019 section 4<br>RFC 9019 section 4.1 | **KFSW-BOOT-011**: Latch startup expiry or watchdog takeover failure and stop feeding; diagnose a stalled system workqueue and report feed failures (B013). | [`startup_supervision.test_an_expired_stage_latches_and_starves`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_startup_supervision/src/main.c) (kfsw.services.startup_supervision.stage_expiry; SCENARIO=2)<br>[`startup_supervision.test_a_stalled_system_workqueue_is_diagnosed`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_startup_supervision/src/main.c) (kfsw.services.startup_supervision.queue_blocked; SCENARIO=3; kfsw.services.startup_supervision.queue_busy; SCENARIO=4)<br>[`startup_supervision.test_a_failed_takeover_latches_and_starves`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_startup_supervision/src/main.c) (kfsw.services.startup_supervision.takeover_failure; SCENARIO=5)<br>[`startup_supervision.test_a_failed_feed_is_reported`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_startup_supervision/src/main.c) (kfsw.services.startup_supervision.feed_failure; SCENARIO=6) | none; see gap list | partially |
 | MCUboot design.md, Resumed swaps<br>MCUboot design.md, Reset recovery<br>RFC 9019 section 3 | **KFSW-BOOT-012**: Complete interrupted MCUboot swaps and reverts before the boot hook exposes Golden recovery. | none; see gap list | none; see gap list | gap |
 | RFC 9019 section 4.1 | **KFSW-BOOT-013**: Expose persisted image identity, trial attempts, revert reason and Golden entry evidence; reject damaged diagnostic records. | [`boot_diagnostics.test_write_restart_recover_verify`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_boot_diagnostics/src/main.c) (kfsw.services.boot_diagnostics; restart with the same flash file to exercise recovery branch)<br>[`boot_budget.test_evidence_parameters_and_reserved_offset`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_boot_budget/src/main.c) | none; see gap list | partially |
-| RFC 9019 section 4.1 | **KFSW-BOOT-014**: Keep an update consumer available in the NUCLEO Golden composition and stage images at offset 1, with FWU lite linked and confirm-at-start off (config/profiles/nucleo-golden.conf). | none; see gap list | none; see gap list | gap |
+| RFC 9019 section 4.1 | **KFSW-BOOT-014**: Keep an update consumer available in the NUCLEO Golden composition and stage images at offset 1, with FWU lite linked and confirm-at-start off (config/profiles/nucleo-golden.conf). | `GoldenComposition.test_nucleo_golden_resolved_configuration` in `tests/golden-test.py` exercises the resolved-config gate with fixtures. `tools/ci/golden.py` builds Golden and checks generated `.config`: CSP, FWU, MCUboot FWU, FWU lite/CSP enabled, offset 1, confirm-at-start off. Working-tree additions outside the pinned baseline; consumer linkage/execution remains a gap. | none; see gap list | partially |
 | RFC 9019 section 3<br>MCUboot design.md, Swap using offset (without using scratch) | **KFSW-FWU-001**: Bound staging to the configured slot, reject empty/oversize/out-of-order writes, and preserve adjacent flash. | [`services_fwu.test_begin_rejects_an_empty_image`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c)<br>[`services_fwu.test_begin_rejects_an_image_larger_than_the_slot`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c)<br>[`services_fwu.test_write_rejects_a_gap`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c)<br>[`services_fwu.test_accepted_image_reaches_flash_at_the_write_offset`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c)<br>[`services_fwu.test_full_capacity_preserves_adjacent_flash`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c) | [`Fwu / CAN Update Keeps Both Images Readable`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/hil/fwu.robot) | covered |
 | RFC 9019 section 3 | **KFSW-FWU-002**: Read back the declared stored bytes and verify transfer integrity before explicit activation; digest or CRC failure shall retain a diagnosable failed session. | [`services_fwu.test_digest_verifies_exact_stored_bytes_then_explicit_activation`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c)<br>[`services_fwu.test_correct_crc_with_wrong_digest_is_rejected_and_owner_retained`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c)<br>[`services_fwu.test_validation_rejects_flash_read_failure`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c) | none; see gap list | partially |
 | RFC 9019 section 3<br>RFC 9124 section 4.3.21 REQ.SEC.MFST.CONST | **KFSW-FWU-003**: Bind a session to its owner, descriptor and generation; reject stale mutations and cross-owner conflicts without erasing a successor. | [`services_fwu.test_remote_owner_excludes_local_and_other_principals`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c)<br>[`services_fwu.test_digest_begin_resumes_only_exact_owner_identity_and_descriptor`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c)<br>[`services_fwu.test_abort_tombstone_and_stale_handles_cannot_mutate_successor`](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/unit/services_fwu/src/main.c) | none; see gap list | partially |
@@ -188,7 +198,7 @@ this documentation change does not add firmware behavior or close them.
 - KFSW-BOOT-012 (software): mcuboot_swap.test_resume_before_golden_choice: cut each offset-swap/revert phase and verify resumption before hook selection; boot_go is mocked by current hook tests.
 - KFSW-BOOT-012 (physical): Boot / Interrupted Offset Swap Resumes Before Golden: cut power during swap and revert sectors, then prove coherent images and effective recovery routes. Existing CAN interruptions cut staging, not swaps.
 - KFSW-BOOT-013 (physical): Boot / Trial And Golden Diagnostics Survive Reset: compare image digest, attempt count, revert reason and Golden transitions before/after reset and after corrupting the record.
-- KFSW-BOOT-014 (software): golden_config.test_nucleo_golden_offset_and_lite: add a build/config check of the NUCLEO Golden image for offset 1 and the lite consumer linked; tools/ci/golden.py is the natural home.
+- KFSW-BOOT-014 (software): Built-image evidence: demonstrate FWU lite/CSP consumer linkage and execution in the NUCLEO Golden image. The resolved-config build gate checks enabled symbols and offset 1 but does not prove the consumer runs.
 - KFSW-BOOT-014 (physical): Fwu / Golden Recovers Flight Over CAN And UART KISS: upload, verify and restart into flight from Golden over each required transport; inspect effective routes. Standalone Golden recovery scripts have no Robot case.
 - KFSW-FWU-002 (physical): Fwu / Digest Or CRC Failure Retains A Diagnosable Failed Session: inject a digest or CRC failure and prove the failed session stays diagnosable.
 - KFSW-FWU-003 (physical): Fwu / Competing Owners And Stale Generations Cannot Erase Successor: interleave FTP, lite and local requests on both transports, then compare slot bytes and generation.
@@ -263,5 +273,5 @@ Validate the traceability data and tooling from the workspace root:
 ```
 
 The quality stage explicitly checks both release and boot/update manifests.
-It checks schema, safe test paths, named ZTEST/Robot declarations and Robot
-software/physical tags. It does not run the referenced firmware or physical tests.
+It checks schema, safe test paths, named ZTEST declarations, Python
+`unittest.TestCase` methods, Robot declarations and Robot software/physical tags. It does not run the referenced firmware or physical tests.

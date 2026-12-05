@@ -12,6 +12,7 @@ bash "$KFSW_REPO_DIR/tests/build-options-test.sh"
 python3 "$KFSW_REPO_DIR/tests/ci-suite-test.py"
 python3 "$KFSW_REPO_DIR/tests/docs/test_icd_source.py"
 python3 "$KFSW_REPO_DIR/tests/profile-config-test.py"
+python3 "$KFSW_REPO_DIR/tests/golden-test.py"
 python3 "$KFSW_REPO_DIR/tests/metrics-test.py"
 python3 "$KFSW_REPO_DIR/tests/ids-test.py"
 

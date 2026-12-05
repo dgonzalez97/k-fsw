@@ -377,6 +377,13 @@
         },
         {
           "kind": "physical",
+          "test": "tests/hil/boot.robot",
+          "suite": "Boot",
+          "case": "NUCLEO Reports Boot And Ready",
+          "configuration": "Boot/ready markers only; silicon stage budgets and watchdog-feed handoff remain a physical gap."
+        },
+        {
+          "kind": "physical",
           "test": "none",
           "reason": "Boot / Silicon Stage Budgets And Watchdog Feed Handoff: check silicon stage budgets and the watchdog-feed handoff to runtime."
         }
@@ -507,8 +514,15 @@
       "verification": [
         {
           "kind": "software",
+          "test": "tests/golden-test.py",
+          "suite": "GoldenComposition",
+          "case": "test_nucleo_golden_resolved_configuration",
+          "configuration": "Resolved-config gate regression using generated .config fixtures. tools/ci/golden.py builds the complete NUCLEO Golden composition and checks its generated app/zephyr/.config for CSP, FWU, MCUboot FWU, FWU lite/CSP, offset 1 and confirm-at-start off; neither check proves consumer execution."
+        },
+        {
+          "kind": "software",
           "test": "none",
-          "reason": "golden_config.test_nucleo_golden_offset_and_lite: add a build/config check of the NUCLEO Golden image for offset 1 and the lite consumer linked; tools/ci/golden.py is the natural home."
+          "reason": "Built-image evidence: demonstrate FWU lite/CSP consumer linkage and execution in the NUCLEO Golden image. The resolved-config build gate checks enabled symbols and offset 1 but does not prove the consumer runs."
         },
         {
           "kind": "physical",
