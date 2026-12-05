@@ -450,7 +450,7 @@ int main(void)
 #if CONFIG_KFSW_CSP_KISS_UART
 		struct kfsw_uart_info uart_info;
 
-		kfsw_uart_get_info(&uart_info);
+		(void)kfsw_uart_get_info(&uart_info);
 		kfsw_log_info("CSP KISS UART initialized on %s at %u baud", uart_info.device_name,
 			      uart_info.baudrate);
 #endif
@@ -575,7 +575,7 @@ int main(void)
 	} else {
 		struct kfsw_hk_stats hk_status;
 
-		kfsw_hk_get_stats(&hk_status);
+		(void)kfsw_hk_get_stats(&hk_status);
 		if (hk_status.last_load_error != 0) {
 			startup_failures++;
 			kfsw_log_error("HK restore failed (%d); using defaults",

@@ -116,7 +116,7 @@ static void report_can(void)
 	if (!can_watched) {
 		return;
 	}
-	kfsw_can_get_info(&info);
+	(void)kfsw_can_get_info(&info);
 	advanced = info.ready && strcmp(info.interface_name, can_name) == 0 &&
 		   info.rx_passes != can_passes;
 	can_passes = info.rx_passes;
@@ -177,7 +177,7 @@ static void liveness_work_handler(struct k_work *work)
 	report_can();
 #endif
 
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	result = kfsw_csp_ping(info.address, CONFIG_KFSW_CSP_LIVENESS_TIMEOUT_MS,
 			       LIVENESS_PAYLOAD_SIZE, &round_trip_us);
 	if (probes < UINT32_MAX) {
@@ -232,7 +232,7 @@ int kfsw_csp_liveness_start(void)
 #if CONFIG_KFSW_CSP_CAN
 	struct kfsw_can_info can_info;
 
-	kfsw_can_get_info(&can_info);
+	(void)kfsw_can_get_info(&can_info);
 	can_watched = can_info.ready;
 	can_stalled = false;
 	can_passes = can_info.rx_passes;

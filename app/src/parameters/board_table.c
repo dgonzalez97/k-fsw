@@ -61,7 +61,7 @@ static void sample_uid(void *value)
 #if CONFIG_KFSW_CSP
 	struct kfsw_csp_info info;
 
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	sample_identity(value, KFSW_BOARD_UID_SIZE, info.hostname);
 #else
 	ARG_UNUSED(value);
@@ -79,7 +79,7 @@ static void sample_model(void *value)
 #if CONFIG_KFSW_CSP
 	struct kfsw_csp_info info;
 
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	sample_identity(value, KFSW_BOARD_MODEL_SIZE, info.model);
 #else
 	ARG_UNUSED(value);
@@ -91,7 +91,7 @@ static void sample_revision(void *value)
 #if CONFIG_KFSW_CSP
 	struct kfsw_csp_info info;
 
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	sample_identity(value, KFSW_BOARD_REVISION_SIZE, info.revision);
 #else
 	ARG_UNUSED(value);
@@ -104,7 +104,7 @@ static void sample_node_id(void *value)
 	struct kfsw_csp_info info;
 
 	/* From the running configuration, not the build option. */
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	*(uint16_t *)value = info.address;
 #else
 	ARG_UNUSED(value);
@@ -122,7 +122,7 @@ static void sample_can_speed(void *value)
 {
 	struct kfsw_can_info info;
 
-	kfsw_can_get_info(&info);
+	(void)kfsw_can_get_info(&info);
 	*(uint32_t *)value = info.bitrate;
 }
 
@@ -136,7 +136,7 @@ static int validate_can_speed(const union kfsw_param_scalar *value)
 	if (!kfsw_can_bitrate_supported(value->u32)) {
 		return -EINVAL;
 	}
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	return info.router_running ? -EBUSY : 0;
 }
 

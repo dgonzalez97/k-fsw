@@ -35,7 +35,7 @@ static void sample_csp_buf_free(void *value)
 	struct kfsw_csp_info info;
 
 	/* Current number of free CSP packet buffers. */
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	*(uint16_t *)value = (uint16_t)info.free_buffers;
 #else
 	*(uint16_t *)value = 0U;

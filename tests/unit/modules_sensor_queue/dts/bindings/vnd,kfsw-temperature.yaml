@@ -1,3 +1,0 @@
-description: Blocking temperature sensor for workqueue tests
-compatible: "vnd,kfsw-temperature"
-include: base.yaml

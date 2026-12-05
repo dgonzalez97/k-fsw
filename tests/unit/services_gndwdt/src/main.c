@@ -105,7 +105,8 @@ static void feed(uint16_t node, const char *word, bool via_csp, enum kfsw_comman
 		struct kfsw_gndwdt_status status;
 		char reply[KFSW_COMMAND_MAX_DETAIL_SIZE];
 
-		kfsw_gndwdt_get_status(&status);
+		zassert_equal(kfsw_gndwdt_get_status(NULL), -EINVAL);
+		zassert_ok(kfsw_gndwdt_get_status(&status));
 		(void)snprintf(reply, sizeof(reply), "ground_wtd_cnt=%u ground_wtd_timeout=%u",
 			       status.remaining_s, status.timeout_s);
 		zassert_equal(strcmp(result.detail, reply), 0);

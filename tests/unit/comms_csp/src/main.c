@@ -34,7 +34,8 @@ ZTEST(comms_csp_state, test_reports_configured_identity_before_init)
 {
 	struct kfsw_csp_info info = {0};
 
-	kfsw_csp_get_info(&info);
+	zassert_equal(kfsw_csp_get_info(NULL), -EINVAL);
+	zassert_ok(kfsw_csp_get_info(&info));
 
 	zassert_equal(info.address, 7U);
 	zassert_equal(strcmp(info.hostname, "kfsw-test"), 0);
@@ -71,7 +72,8 @@ ZTEST(comms_csp_state, test_reports_error_counters)
 	struct kfsw_csp_counters counters = {.buffer_out = 9U, .last_error = 9U};
 
 	/* Nothing has run, so every counter reads zero. */
-	kfsw_csp_get_counters(&counters);
+	zassert_equal(kfsw_csp_get_counters(NULL), -EINVAL);
+	zassert_ok(kfsw_csp_get_counters(&counters));
 	zassert_equal(counters.buffer_out, 0U);
 	zassert_equal(counters.conn_out, 0U);
 	zassert_equal(counters.conn_overflow, 0U);

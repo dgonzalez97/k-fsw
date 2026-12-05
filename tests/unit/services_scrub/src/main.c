@@ -128,7 +128,8 @@ ZTEST(scrub, test_a_changed_byte_is_a_mismatch_counted_once)
 
 	write_image(SLOT0_ID, 0U, 0xA5U);
 	zassert_ok(kfsw_scrub_learn(KFSW_SCRUB_SLOT0));
-	kfsw_scrub_get_status(&before);
+	zassert_equal(kfsw_scrub_get_status(NULL), -EINVAL);
+	zassert_ok(kfsw_scrub_get_status(&before));
 
 	clear_one_block(SLOT0_ID, IMAGE_HEADER_BYTES + WRITE_BLOCK);
 	result = sweep(KFSW_SCRUB_SLOT0);

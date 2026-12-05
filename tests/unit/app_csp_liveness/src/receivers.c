@@ -52,7 +52,7 @@ void kfsw_uart_visit(kfsw_uart_visitor_t visitor, void *context)
 	}
 }
 
-void kfsw_can_get_info(struct kfsw_can_info *info)
+int kfsw_can_get_info(struct kfsw_can_info *info)
 {
 	if (!freeze_can) {
 		can_passes++;
@@ -62,11 +62,13 @@ void kfsw_can_get_info(struct kfsw_can_info *info)
 		.ready = !IS_ENABLED(CONFIG_KFSW_TEST_RECEIVERS_UNOPENED),
 		.rx_passes = can_passes,
 	};
+	return 0;
 }
 
-void kfsw_csp_get_info(struct kfsw_csp_info *info)
+int kfsw_csp_get_info(struct kfsw_csp_info *info)
 {
 	*info = (struct kfsw_csp_info){.address = 7U};
+	return 0;
 }
 
 int kfsw_csp_ping(uint16_t node, uint32_t timeout, size_t size, uint32_t *rtt)

@@ -28,7 +28,7 @@ static int cmd_resmon_show(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 
-	kfsw_resmon_get_status(&status);
+	(void)kfsw_resmon_get_status(&status);
 	print_status(sh, &status);
 	return 0;
 }
@@ -47,7 +47,7 @@ static int cmd_resmon_sample(const struct shell *sh, size_t argc, char **argv)
 		return threads;
 	}
 
-	kfsw_resmon_get_status(&status);
+	(void)kfsw_resmon_get_status(&status);
 	print_status(sh, &status);
 	return 0;
 }

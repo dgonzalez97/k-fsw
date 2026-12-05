@@ -21,7 +21,7 @@ static int ping_result;
 static uint16_t ping_node;
 static uint32_t ping_timeout_ms;
 
-void kfsw_csp_get_info(struct kfsw_csp_info *info)
+int kfsw_csp_get_info(struct kfsw_csp_info *info)
 {
 	*info = (struct kfsw_csp_info){
 		.address = NODE_ADDRESS,
@@ -29,6 +29,7 @@ void kfsw_csp_get_info(struct kfsw_csp_info *info)
 		.initialized = true,
 		.router_running = true,
 	};
+	return 0;
 }
 
 int kfsw_csp_ping(uint16_t node, uint32_t timeout_ms, size_t payload_size, uint32_t *round_trip_us)

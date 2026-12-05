@@ -15,7 +15,7 @@ static int cmd_limits_status(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 
-	kfsw_limits_get_status(&status);
+	(void)kfsw_limits_get_status(&status);
 	if (!kfsw_limits_enabled) {
 		state = "disabled";
 	} else if (status.running) {
@@ -76,7 +76,7 @@ static int cmd_limits_load(const struct shell *sh, size_t argc, char **argv)
 	int result = kfsw_limits_load(name);
 
 	if (result == -EINVAL) {
-		kfsw_limits_get_status(&status);
+		(void)kfsw_limits_get_status(&status);
 		if (status.error_line != 0U) {
 			shell_error(sh, "%s refused, line %u: %s", name, status.error_line,
 				    status.error);
@@ -88,7 +88,7 @@ static int cmd_limits_load(const struct shell *sh, size_t argc, char **argv)
 		return result;
 	}
 
-	kfsw_limits_get_status(&status);
+	(void)kfsw_limits_get_status(&status);
 	shell_print(sh, "Loaded %u rules from %s", status.rules, name);
 	return 0;
 }

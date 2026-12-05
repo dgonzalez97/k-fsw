@@ -40,7 +40,7 @@ static int optional_node(const struct shell *sh, bool given, const char *text, u
 	if (given) {
 		return kfsw_shell_parse_node(sh, text, node);
 	}
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	*node = info.address;
 	return 0;
 }

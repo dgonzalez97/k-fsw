@@ -151,7 +151,8 @@ ZTEST(services_remexec, test_an_unmarked_command_is_refused_with_its_reason)
 	struct kfsw_remexec_stats before;
 	struct kfsw_remexec_stats after;
 
-	kfsw_remexec_get_stats(&before);
+	zassert_equal(kfsw_remexec_get_stats(NULL), -EINVAL);
+	zassert_ok(kfsw_remexec_get_stats(&before));
 	kfsw_remexec_run_local("unmarked", &reply);
 	kfsw_remexec_get_stats(&after);
 

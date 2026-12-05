@@ -320,6 +320,38 @@ ZTEST(services_ftp_transfer, test_a_partial_of_another_file_is_not_continued)
 	zassert_equal(offset, 0U, "a note that does not check out is not trusted");
 }
 
+/* The note used to be written as a native struct; a note left by such an image
+ * must still be read, and the bytes written now must be the same.
+ */
+ZTEST(services_ftp_transfer, test_a_note_in_the_former_layout_still_reads)
+{
+	const uint32_t former[5] = {0x4B465450U, 1U, 4096U, 0xA5A55A5AU, 0U};
+	uint32_t written[5];
+	uint32_t noted_size = 0U;
+	uint32_t noted_crc = 0U;
+	struct fs_file_t note;
+
+	memcpy(written, former, sizeof(former));
+	written[4] = crc32_ieee((const uint8_t *)written, 4U * sizeof(uint32_t));
+
+	fs_file_t_init(&note);
+	zassert_ok(fs_open(&note, TEST_NOTE_PATH, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC));
+	zassert_equal(fs_write(&note, written, sizeof(written)), sizeof(written));
+	zassert_ok(fs_close(&note));
+	zassert_ok(kfsw_ftp_partial_note_read(TEST_TARGET_PATH, &noted_size, &noted_crc));
+	zassert_equal(noted_size, 4096U);
+	zassert_equal(noted_crc, 0xA5A55A5AU);
+
+	uint8_t current[sizeof(written)];
+
+	zassert_ok(kfsw_ftp_partial_note_write(TEST_TARGET_PATH, 4096U, 0xA5A55A5AU));
+	fs_file_t_init(&note);
+	zassert_ok(fs_open(&note, TEST_NOTE_PATH, FS_O_READ));
+	zassert_equal(fs_read(&note, current, sizeof(current)), sizeof(current));
+	zassert_ok(fs_close(&note));
+	zassert_mem_equal(current, written, sizeof(current), "the note layout changed");
+}
+
 ZTEST(services_ftp_transfer, test_every_received_frame_is_released_exactly_once)
 {
 	const uint32_t total = (uint32_t)(2U * sizeof(payload[0]));

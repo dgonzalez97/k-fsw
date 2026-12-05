@@ -220,7 +220,7 @@ static int parse_param_node(const struct shell *sh, const char *text, uint16_t *
 	}
 
 	/* This node's own address means the local table, as no node at all does. */
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	*node = (parsed == info.address) ? THIS_NODE : (uint16_t)parsed;
 	return 0;
 }

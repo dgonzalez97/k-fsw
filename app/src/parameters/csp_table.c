@@ -200,7 +200,7 @@ static void sample_counters(void)
 {
 	struct kfsw_csp_counters counters;
 
-	kfsw_csp_get_counters(&counters);
+	(void)kfsw_csp_get_counters(&counters);
 	csp_buffer_out = counters.buffer_out;
 	csp_conn_out = counters.conn_out;
 	csp_conn_ovf = counters.conn_overflow;
@@ -256,7 +256,7 @@ static void sample_router_running(void *value)
 {
 	struct kfsw_csp_info info;
 
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	*(uint8_t *)value = info.router_running ? 1U : 0U;
 }
 

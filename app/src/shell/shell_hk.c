@@ -25,7 +25,7 @@ static int setting_result(const struct shell *sh, int result)
 	if (result == KFSW_HK_APPLIED_UNSAVED) {
 		struct kfsw_hk_stats stats;
 
-		kfsw_hk_get_stats(&stats);
+		(void)kfsw_hk_get_stats(&stats);
 		shell_error(sh, "Applied in RAM; save failed: %d", stats.last_save_error);
 	}
 	return result;
@@ -203,7 +203,7 @@ static int cmd_hk_show(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 
-	kfsw_hk_get_stats(&stats);
+	(void)kfsw_hk_get_stats(&stats);
 	shell_print(sh, "reports defined: %u", stats.reports);
 	shell_print(sh, "collections: %u", stats.collections);
 	shell_print(sh, "scheduled attempts: %u, missed slots: %u", stats.scheduled_attempts,

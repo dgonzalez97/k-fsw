@@ -15,9 +15,10 @@ static bool fail_connect;
 static bool pending;
 static uint8_t response_status;
 
-void __wrap_kfsw_csp_get_info(struct kfsw_csp_info *info)
+int __wrap_kfsw_csp_get_info(struct kfsw_csp_info *info)
 {
 	*info = (struct kfsw_csp_info){.address = 1U, .initialized = true, .router_running = true};
+	return 0;
 }
 
 int __wrap_kfsw_command_retry_random(uint64_t *value)

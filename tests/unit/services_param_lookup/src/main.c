@@ -51,12 +51,13 @@ static param_transfer3_t descriptor;
 static uint16_t zero;
 static uint32_t value_a = 42;
 
-void __wrap_kfsw_csp_get_info(struct kfsw_csp_info *info)
+int __wrap_kfsw_csp_get_info(struct kfsw_csp_info *info)
 {
 	memset(info, 0, sizeof(*info));
 	info->initialized = true;
 	info->router_running = true;
 	info->address = 7;
+	return 0;
 }
 
 csp_conn_t *__wrap_csp_connect(uint8_t priority, uint16_t node, uint8_t destination,

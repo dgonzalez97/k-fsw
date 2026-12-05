@@ -71,7 +71,7 @@ static int cmd_event_stats(const struct shell *sh, size_t argc, char **argv)
 #endif
 	ARG_UNUSED(argv);
 
-	kfsw_event_get_stats(&stats);
+	(void)kfsw_event_get_stats(&stats);
 	shell_print(sh, "K-FSW events");
 	shell_print(sh, "held: %u/%u", stats.held, stats.capacity);
 	shell_print(sh, "recorded: %" PRIu32, stats.recorded);

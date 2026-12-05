@@ -35,7 +35,8 @@ ZTEST(services_event, test_record_and_read_back_by_age)
 	emit_numbered(11U);
 	emit_numbered(12U);
 
-	kfsw_event_get_stats(&stats);
+	zassert_equal(kfsw_event_get_stats(NULL), -EINVAL);
+	zassert_ok(kfsw_event_get_stats(&stats));
 	zassert_equal(stats.held, 3U);
 	zassert_equal(stats.capacity, TEST_RING_DEPTH + 2U + CONFIG_KFSW_EVENT_EVIDENCE_DEPTH);
 

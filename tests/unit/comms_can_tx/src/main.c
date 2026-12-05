@@ -236,7 +236,8 @@ ZTEST(comms_can_tx, test_live_bitrate_change_keeps_the_inflight_sender_owned)
 	int change_result;
 
 	zassert_ok(kfsw_csp_start());
-	kfsw_can_get_info(&before);
+	zassert_equal(kfsw_can_get_info(NULL), -EINVAL);
+	zassert_ok(kfsw_can_get_info(&before));
 	tracked_context = iface->driver_data;
 	retain_context = true;
 	k_thread_create(&sender_thread, sender_stack, K_THREAD_STACK_SIZEOF(sender_stack),

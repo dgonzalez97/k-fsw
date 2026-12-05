@@ -84,7 +84,8 @@ static struct kfsw_limits_status status(void)
 {
 	struct kfsw_limits_status current;
 
-	kfsw_limits_get_status(&current);
+	zassert_equal(kfsw_limits_get_status(NULL), -EINVAL);
+	zassert_ok(kfsw_limits_get_status(&current));
 	return current;
 }
 

@@ -61,7 +61,8 @@ ZTEST(journal_queue, test_filter_duplicate_boot_and_repeat_start)
 	struct kfsw_journal_stats after;
 	struct kfsw_journal_record record;
 
-	kfsw_journal_get_stats(&before);
+	zassert_equal(kfsw_journal_get_stats(NULL), -EINVAL);
+	zassert_ok(kfsw_journal_get_stats(&before));
 	kfsw_event_emit(KFSW_EVENT_SOURCE_BOOT, KFSW_EVENT_BOOT_READY, KFSW_EVENT_INFO, NULL, 0);
 	kfsw_event_emit(KFSW_EVENT_SOURCE_BOOT, KFSW_EVENT_BOOT_READY, KFSW_EVENT_INFO, NULL, 0);
 	kfsw_event_emit(KFSW_EVENT_SOURCE_APP, 90, KFSW_EVENT_INFO, NULL, 0);

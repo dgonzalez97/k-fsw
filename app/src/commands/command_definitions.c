@@ -201,7 +201,7 @@ static int command_event_stats(const struct kfsw_command_arg *args, size_t arg_c
 	ARG_UNUSED(arg_count);
 	ARG_UNUSED(source);
 
-	kfsw_event_get_stats(&stats);
+	(void)kfsw_event_get_stats(&stats);
 	(void)snprintf(result->detail, sizeof(result->detail),
 		       "held=%u/%u rec=%u old=%u bad=%u prot=%u", stats.held, stats.capacity,
 		       stats.recorded, stats.overwritten, stats.rejected,
@@ -301,7 +301,7 @@ static int command_hk_define(const struct kfsw_command_arg *args, size_t arg_cou
 	if (outcome == KFSW_HK_APPLIED_UNSAVED) {
 		struct kfsw_hk_stats stats;
 
-		kfsw_hk_get_stats(&stats);
+		(void)kfsw_hk_get_stats(&stats);
 		result->status = KFSW_COMMAND_FAILED;
 		(void)snprintf(result->detail, sizeof(result->detail),
 			       "applied in RAM; save failed: %d", stats.last_save_error);
@@ -335,7 +335,7 @@ static int command_hk_period(const struct kfsw_command_arg *args, size_t arg_cou
 	if (outcome == KFSW_HK_APPLIED_UNSAVED) {
 		struct kfsw_hk_stats stats;
 
-		kfsw_hk_get_stats(&stats);
+		(void)kfsw_hk_get_stats(&stats);
 		result->status = KFSW_COMMAND_FAILED;
 		(void)snprintf(result->detail, sizeof(result->detail),
 			       "applied in RAM; save failed: %d", stats.last_save_error);
@@ -369,7 +369,7 @@ static int command_hk_clear(const struct kfsw_command_arg *args, size_t arg_coun
 	if (outcome == KFSW_HK_APPLIED_UNSAVED) {
 		struct kfsw_hk_stats stats;
 
-		kfsw_hk_get_stats(&stats);
+		(void)kfsw_hk_get_stats(&stats);
 		result->status = KFSW_COMMAND_FAILED;
 		(void)snprintf(result->detail, sizeof(result->detail),
 			       "applied in RAM; save failed: %d", stats.last_save_error);
@@ -403,7 +403,7 @@ static int command_journal_stats(const struct kfsw_command_arg *args, size_t cou
 	ARG_UNUSED(args);
 	ARG_UNUSED(count);
 	ARG_UNUSED(source);
-	kfsw_journal_get_stats(&stats);
+	(void)kfsw_journal_get_stats(&stats);
 	result->status = KFSW_COMMAND_OK;
 	(void)snprintf(result->detail, sizeof(result->detail),
 		       "held=%u queued=%u drop=%u err=%u bad=%u ready=%u last=%d", stats.held,
@@ -420,7 +420,7 @@ static int command_journal_admission(const struct kfsw_command_arg *args, size_t
 	ARG_UNUSED(args);
 	ARG_UNUSED(count);
 	ARG_UNUSED(source);
-	kfsw_journal_get_stats(&stats);
+	(void)kfsw_journal_get_stats(&stats);
 	result->status = KFSW_COMMAND_OK;
 	(void)snprintf(result->detail, sizeof(result->detail),
 		       "invalid=%u filter=%u full=%u protected_full=%u", stats.invalid,
@@ -436,7 +436,7 @@ static int command_journal_retention(const struct kfsw_command_arg *args, size_t
 	ARG_UNUSED(args);
 	ARG_UNUSED(count);
 	ARG_UNUSED(source);
-	kfsw_journal_get_stats(&stats);
+	(void)kfsw_journal_get_stats(&stats);
 	result->status = KFSW_COMMAND_OK;
 	(void)snprintf(result->detail, sizeof(result->detail),
 		       "overwritten=%u protected_overwritten=%u", stats.overwritten,

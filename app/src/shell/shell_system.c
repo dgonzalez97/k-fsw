@@ -83,7 +83,7 @@ static int remote_status(const struct shell *sh, uint16_t node)
 		return result;
 	}
 	/* The parameter client reads other nodes; this one answers from here. */
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	if (node == info.address) {
 		print_revisions(sh, kfsw_boot_get_revisions());
 		return 0;
