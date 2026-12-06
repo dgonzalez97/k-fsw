@@ -1,0 +1,6 @@
+tests:
+  kfsw.comms.uart_link:
+    tags: [unit, comms, uart]
+    platform_allow: [native_sim/native/64, native_sim/native]
+    integration_platforms: [native_sim/native/64, native_sim/native]
+    timeout: 120

@@ -156,15 +156,18 @@ BUILD_OPTIONS_WEST_STATUS=7 run_ground || status=$?
 [[ "$status" == 7 ]]
 
 cp "$ground_config" "$work_dir/ground.conf"
-run_ground --link 21
+! grep -q 'CONFIG_KFSW_CSP_UART_PEER_ADDRESS' "$ground_config"
+rm -f "$BUILD_OPTIONS_CAPTURE"
+status=0
+run_ground --link 21 || status=$?
+[[ "$status" == 1 ]]
+[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
+grep -Fq 'unknown argument: --link' "$work_dir/log"
 cmp "$ground_config" "$work_dir/ground.conf"
-for address in 5 19; do
-	rm -f "$BUILD_OPTIONS_CAPTURE"
-	status=0
-	run_ground --link "$address" || status=$?
-	[[ "$status" == 1 ]]
-	[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
-done
+rm -f "$BUILD_OPTIONS_CAPTURE"
+run_ground --link-listen kiss
+cmp "$ground_config" "$work_dir/ground.conf"
+! grep -q 'kiss' "$ground_config"
 rm -f "$BUILD_OPTIONS_CAPTURE"
 status=0
 run_ground --peer 21 || status=$?

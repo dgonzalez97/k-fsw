@@ -117,16 +117,16 @@ wait_for_output "$work_dir/bridge-a.log" "starting data transfer loop" "$bridge_
 wait_for_output "$work_dir/bridge-b.log" "starting data transfer loop" "$bridge_b_pid" || \
 	fail "KISS_2 bridge did not start"
 
-printf '%s\n' 'csp interfaces' 'csp routes' 'csp ping 10' 'comms uart test 10' \
-	'csp ping 11' 'comms uart test 11' >&3
+printf '%s\n' 'csp interfaces' 'csp routes' 'csp ping 10' 'comms uart test KISS_1' \
+	'csp ping 11' 'comms uart test KISS_2' >&3
 wait_for_output "$work_dir/router.log" "CSP ping 10: success" "$router_pid" || \
 	fail "router traffic to node A over KISS_1 failed"
-wait_for_output "$work_dir/router.log" "interface: KISS_1" "$router_pid" || \
-	fail "route to node A did not select KISS_1"
+wait_for_output "$work_dir/router.log" "UART link test: PASS interface=KISS_1" "$router_pid" || \
+	fail "KISS_1 link test did not pass"
 wait_for_output "$work_dir/router.log" "CSP ping 11: success" "$router_pid" || \
 	fail "router traffic to node B over KISS_2 failed"
-wait_for_output "$work_dir/router.log" "interface: KISS_2" "$router_pid" || \
-	fail "route to node B did not select KISS_2"
+wait_for_output "$work_dir/router.log" "UART link test: PASS interface=KISS_2" "$router_pid" || \
+	fail "KISS_2 link test did not pass"
 
 # Exercise real forwarding in both directions, not only router-originated traffic.
 printf '%s\n' 'csp ping 11' >&4
@@ -149,6 +149,14 @@ wait_for_output "$work_dir/router.log" "CSP ping 11: success" "$router_pid" 2 ||
 	fail "node A failure stopped traffic on KISS_2"
 [[ "$(grep -Fc 'CSP ping 10: success' "$work_dir/router.log")" -eq 1 ]] || \
 	fail "missing node A unexpectedly answered"
+printf '%s\n' 'comms uart test KISS_1' >&3
+wait_for_output "$work_dir/router.log" "UART link test: NO_RESPONSE interface=KISS_1" \
+	"$router_pid" || fail "KISS_1 did not report a missing responder"
+wait_for_output "$work_dir/router.log" "cause: undetermined" "$router_pid" || \
+	fail "KISS_1 silence was not left undetermined"
+printf '%s\n' 'comms uart test KISS_2' >&3
+wait_for_output "$work_dir/router.log" "UART link test: PASS interface=KISS_2" \
+	"$router_pid" 2 || fail "KISS_2 link test failed after node A stopped"
 
 : >"$work_dir/node-a.log"
 "$build_root/node-a/zephyr/zephyr.exe" --uart_stdinout --device_id=10 --no-color \

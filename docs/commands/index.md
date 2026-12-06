@@ -297,16 +297,21 @@ Each link a composition carries is a subcommand of `comms`.
 
 | Command | Arguments | Meaning |
 | --- | --- | --- |
-| `comms uart info` | none | Each CSP UART with baud, state, KISS name, address and counters |
-| `comms uart test` | `<node>` | Check that the route uses a UART/KISS link, then ping with a 128-byte payload |
+| `comms uart info` | none | Each CSP UART with baud, state, KISS name, address, CSP/KISS counters and link-test counters |
+| `comms uart test` | `[interface]` | Exchange one private KISS link-test frame. An omitted name selects the only UART |
 | `comms can info` | none | The CSP CAN interface: bitrate, address and counters |
 | `comms can test` | `<node>` | Check that the route uses CAN, then ping with a 64-byte payload |
 | `comms uhf status` | none | See UHF radio, above |
 
-A test refuses this node's own address, whose packets never reach the link.
-The node is required; its route selects the link, for example `comms uart test 10`.
-On the NUCLEO the commands run on the ST-LINK console and the packets leave on
-USART3.
+`comms uart test` names the interface, for example `comms uart test KISS_1`.
+It does not look up a CSP route. PASS is one exchange in both directions at
+the reported nominal baud. `BAUD_MISMATCH` means the two configurations
+disagree. Silence is `NO_RESPONSE` with cause `undetermined`, and a corrupt
+receive is `RX_CORRUPT` with baud mismatch only `suspected`. A looped-back
+request is `SELF_ECHO`. On a hosted PTY the same line includes
+`evidence=software` and `baud_verification=configured-only`. `csp ping` is
+still the CSP reachability check. On the NUCLEO the commands run on the
+ST-LINK console and the frames leave on USART3.
 
 ## Parameters
 

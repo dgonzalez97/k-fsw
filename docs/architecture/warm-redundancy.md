@@ -14,7 +14,7 @@ HIL: NOT RUN.
 from a `kfsw,csp-kiss-uarts` devicetree container. Each has its own receive
 context and counters. CSP routes choose the link. B223 removes a configured
 UART neighbour, not the transport or node-to-node communication.
-`comms uart test <node>` checks the effective route and refuses local delivery.
+`comms uart test [interface]` exchanges one private KISS frame and does not use a CSP route.
 `kfsw-comms/src/can.c` provides the other existing CSP transport.
 
 The role policy is opt-in and absent from the normal application. Health
@@ -182,7 +182,7 @@ They must be reconciled into the private tracker before another allocation.
 | B227: observed fault acceptance | `k-fsw` HIL procedures after electrical review. Record build SHA, stable probe/serial IDs, current on both rails, clocks, wake latency, ownership and write integrity for each failed/reset core and link partition. | Close D-012 powered-off/back-feed exposure and D-024 supply/protection review before fault injection; resolve D-028 debug/external-cable restrictions. No first-power-up approval is implied. |
 
 HIL must include `csp interfaces`, `csp routes`, `comms uart info`, bidirectional
-`csp ping <node>` and `comms uart test <node>`, recording
+`csp ping <node>` and `comms uart test [interface]`, recording
 `tx/rx/txerr/rxerr/drop/frame`. Verify normal and Golden CAN and KISS separately.
 Test a dead peer, stuck heartbeat, missing wake acknowledgement, forced
 selection, B reset during a write and simultaneous boot. Host PTYs prove

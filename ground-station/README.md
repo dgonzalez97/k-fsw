@@ -12,10 +12,11 @@ role, its CSP address and routes. There are no drivers or services here.
 | `kfsw-rotctl` | 20 | Antenna rotator control |
 
 `KFSW_CSP_NODE` is the node's address; routes come from `KFSW_CSP_ROUTES`.
-`comms uart test <node>` requires a destination. Optional `KFSW_LOCAL_LINK`
-and `--link N` pair local processes, without changing firmware configuration.
-The reference files pair only kfsw-gnd-uhf (16) and kfsw-ops (19).
-A bench variant goes in a file
+`comms uart test [interface]` checks one UART and does not use the CSP address.
+Pair two local processes with `k-ground run ... --link-listen NAME` and
+`--link-connect NAME`. The socket is `runtime/NAME.sock` under the build root
+and is not inferred from the node address. A leftover `KFSW_LOCAL_LINK` line
+is ignored. A bench variant goes in a file
 ending in `-bench.env`, which git ignores.
 
 ## Yamcs

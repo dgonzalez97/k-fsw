@@ -358,12 +358,12 @@ wait_for_output "$work_dir/linux.log" "CSP ping $node: success" "$linux_pid" || 
 
 printf '%s\r\n' \
 	'csp ping 1' \
-	'comms uart test 1' \
+	'comms uart test' \
 	'comms uart info' >"$debug_serial"
 
 wait_for_output "$work_dir/nucleo.log" "CSP ping 1: success" \
 	"$debug_capture_pid" || fail "NUCLEO could not ping KFSW-Linux CSP node 1"
-wait_for_output "$work_dir/nucleo.log" "UART CSP test: PASS" \
+wait_for_output "$work_dir/nucleo.log" "UART link test: PASS" \
 	"$debug_capture_pid" || fail "NUCLEO UART transport test did not pass"
 
 # Keep route and interface evidence on both sides of the physical link.
@@ -432,8 +432,8 @@ original_packet_trace=""
 echo 'CSP DEBUG PACKET: PASS values=0,1 refused=2 restored=yes'
 
 # Name the node under test so the same check works for either board.
-printf '%s\n' "comms uart test $node" 'comms uart info' >&3
-wait_for_output "$work_dir/linux.log" "UART CSP test: PASS" "$linux_pid" || \
+printf '%s\n' 'comms uart test KISS' 'comms uart info' >&3
+wait_for_output "$work_dir/linux.log" "UART link test: PASS" "$linux_pid" || \
 	fail "KFSW-Linux UART transport test did not pass"
 
 if $have_storage; then

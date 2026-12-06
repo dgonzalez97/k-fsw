@@ -223,22 +223,26 @@ printf '%s\n' \
 	'csp ping 2' \
 	'param get 2 test_u32' \
 	'csp info' \
-	'comms uart info' \
-	'comms uart test 2' >&3
+	'comms uart info' >&3
 
 printf '%s\n' \
 	'csp ping 1' \
-	'comms uart info' \
-	'comms uart test 1' >&4
+	'comms uart info' >&4
 
 wait_for_output "$work_dir/node1.log" "CSP ping 2: success" \
     "$node1_pid" || fail "node 1 could not ping CSP node 2"
 wait_for_output "$work_dir/node2.log" "CSP ping 1: success" \
     "$node2_pid" || fail "node 2 could not ping CSP node 1"
-wait_for_output "$work_dir/node1.log" "UART CSP test: PASS" \
-    "$node1_pid" || fail "node 1 UART transport test did not pass"
-wait_for_output "$work_dir/node2.log" "UART CSP test: PASS" \
-    "$node2_pid" || fail "node 2 UART transport test did not pass"
+wait_for_output "$work_dir/node1.log" "baudrate: 115200" \
+    "$node1_pid" || fail "node 1 did not finish UART info"
+wait_for_output "$work_dir/node2.log" "baudrate: 115200" \
+    "$node2_pid" || fail "node 2 did not finish UART info"
+printf '%s\n' 'comms uart test' >&3
+wait_for_output "$work_dir/node1.log" "UART link test: PASS interface=KISS" \
+    "$node1_pid" || fail "node 1 UART link test did not pass"
+printf '%s\n' 'comms uart test' >&4
+wait_for_output "$work_dir/node2.log" "UART link test: PASS interface=KISS" \
+    "$node2_pid" || fail "node 2 UART link test did not pass"
 wait_for_output "$work_dir/node1.log" "2:test_u32 = 1234" \
     "$node1_pid" || fail "remote parameter set/readback did not pass"
 # Remote write to a sampled parameter: sampling must not overwrite the new value
@@ -325,7 +329,9 @@ node1_expected=(
     "configuration: 8N1, flow control none"
     "ready: yes"
     "CSP interface: KISS"
-    "UART CSP test: PASS"
+    "UART link test: PASS interface=KISS"
+    "evidence=software"
+    "baud_verification=configured-only"
     # Remote listings show the table number instead of the name.
     "1           0x00  board_node_id"
     "2:test_u32 = 42"

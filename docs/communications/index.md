@@ -255,7 +255,7 @@ scheduler latency; the provisional zero-wait default avoids blocking.
 
 Board verification has **NOT RUN** for this change. With the existing dedicated
 UART wiring, record `comms uart info` before and after bidirectional
-`comms uart test <node>`, the existing UART/KISS functional smoke test, maximum
+`comms uart test`, the existing UART/KISS functional smoke test, maximum
 escaped frames, queue overload, and a disconnected or stalled transmitter.
 Confirm no partial-frame admission, continued RX after load, bounded ISR timing,
 and visible timeout/error counters. Compare sustained goodput with the prior
@@ -515,9 +515,10 @@ the table size, and only then loaded. A bad compiled table fails initialization;
 a rejected saved table logs an error and restores the compiled routes. An empty
 parameter selects the compiled routes. Golden uses only the compiled routes.
 
-`comms uart test <node>` requires the destination and checks that its route
-uses a UART. The optional `KFSW_LOCAL_LINK` in a ground node file connects
-two local processes; it never enters firmware configuration.
+`comms uart test [interface]` does not use the route table. See the UART link
+test below. A ground process joins another local process only when `k-ground
+run` is given `--link-listen` or `--link-connect`; that name never enters
+firmware configuration.
 
 With several UARTs, each one is a child of a `kfsw,csp-kiss-uarts` devicetree
 node. Interface names are one to nine characters from `[A-Za-z0-9_-]`, which is
@@ -536,6 +537,46 @@ CRC32 to detect corruption and RDP for file transfers.
 The reference profiles use 115200 8N1 and the Holybro profiles 57600. See the
 [KISS interface](https://github.com/dgonzalez97/kfsw-libcsp/blob/kfsw/include/csp/interfaces/csp_if_kiss.h)
 in the libcsp fork the build uses.
+
+### UART link test
+
+`comms uart test [interface]` sends one private KISS frame, command byte
+`0x0E`, and waits for one response. kfsw-comms intercepts that command before
+libcsp, so the frame is not a CSP packet and does not enter the packet codec.
+Command `0x00` is still forwarded to the KISS decoder. Both ends need this
+responder; an older libcsp that only strips the command byte may reject the
+body. There is no legacy autodetection.
+
+The decoded body is 60 bytes: magic `KUAR`, version, type, status, flags, an
+8-byte token, both nominal baud fields, a 32-byte pattern and a CRC-32C over
+the command byte and the preceding body. The response pattern is the bitwise
+complement of the request. The deadline is 1000 ms with no retries. The
+supported range is at least 9600 baud, 8N1 and no flow control.
+
+PASS and `BAUD_MISMATCH` are definitive. PASS means this exchange transferred
+both ways at the reported configuration. It does not measure oscillator
+frequency, cable margin, CSP reachability or codec operation. A missing
+response is `NO_RESPONSE` with cause `undetermined`. Raw RX activity with a
+bad pattern, CRC, escape or a hardware framing, parity or overrun error is
+`RX_CORRUPT` and baud mismatch is only `suspected`. An unchanged request is
+`SELF_ECHO`. Ordinary CSP traffic is not baud-mismatch evidence. Any UART
+error, malformed control frame or test-buffer drop during the attempt blocks
+a clean PASS. If both ends test simultaneously, each ignores the valid peer
+request while keeping its own reservation. Neither request counts as corrupt
+RX evidence; without a response both report `NO_RESPONSE` with cause
+`undetermined`. Retry after the other test has ended.
+
+The attempt reserves that UART's transmitter for at most 1000 ms. Ordinary
+CSP transmission on it is refused and counted while the reservation holds.
+Other UARTs stay independent. Hosted PTY output says `evidence=software` and
+`baud_verification=configured-only`. Physical targets say `evidence=physical`
+and `baud_verification=nominal`.
+
+`comms uart info` keeps the CSP/KISS line `KISS tx=`. It also reports raw RX
+bytes, hardware framing, parity and overrun, and link-test attempts, passes,
+failures, malformed frames and drops. Hardware errors the driver cannot
+report are the word `unavailable`, not zero. Counter deltas use 32-bit
+wrapping subtraction.
 
 ## CAN
 
@@ -616,7 +657,7 @@ separate PTY.
 The UART hardware test connects KFSW-Linux node 1 to NUCLEO-L496ZG node 2
 through an FTDI TTL-232R-3V3 on USART3, with the ST-LINK console connected
 too. It flashes the board, checks both serial connections, pings both ways,
-runs `comms uart test 1`, checks storage, transfers 4 KiB and 16 KiB files, reads a
+runs `comms uart test`, checks storage, transfers 4 KiB and 16 KiB files, reads a
 remote parameter and checks the KISS counters.
 
 ## Security

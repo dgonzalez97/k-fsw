@@ -104,15 +104,16 @@ fi
 		'ftp put 1 /selfnode/a.bin /selfnode/b.bin' \
 		'log test'
 } |
-	"$executable" --uart_stdinout --stop_at=2.0 --no-color \
+	"$executable" --uart_stdinout --stop_at=5.0 --no-color \
 		-flash="$flash_image" >"$capture_file" 2>&1
 
 cat "$capture_file"
 
 expected_output=(
-	'test: wrong parameter count'
-	"Node must be 1..$((csp_broadcast - 1)): invalid"
-	'UART CSP test: node 1 is not reached through a UART'
+	'UART link test: NO_RESPONSE interface=KISS'
+	'cause: undetermined'
+	"UART link test: no interface 'invalid'"
+	"UART link test: no interface '1'"
 	'Every parameter of a node, with its value: listall [node]'
 	'The tables a node carries, without values: whichtables [node]'
 	'Save persistent parameters to storage'

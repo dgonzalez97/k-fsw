@@ -24,7 +24,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `comms can test` | 1 | Ping a node through CAN: test &lt;node&gt; | always | `k-fsw/app/src/shell/shell_can.c` |
 | `comms uart` | 0 | CSP over UART, KISS framed. | always | `k-fsw/app/src/shell/shell_uart.c` |
 | `comms uart info` | 0 | Show each dedicated CSP UART status | always | `k-fsw/app/src/shell/shell_uart.c` |
-| `comms uart test` | 1 | Ping a node through a UART: test &lt;node&gt; | always | `k-fsw/app/src/shell/shell_uart.c` |
+| `comms uart test` | 0-1 | Test one UART link: test [interface] | always | `k-fsw/app/src/shell/shell_uart.c` |
 | `comms uhf` | 0 | UHF radio diagnostics. | always | `kfsw-modules/radio-uhf/src/radio_uhf.c` |
 | `comms uhf connect` | 0 | Establish radio sessions with the configured partner node. | always | `kfsw-modules/radio-uhf/src/radio_uhf.c` |
 | `comms uhf status` | 0 | Show configured UHF radio identity and status. | always | `kfsw-modules/radio-uhf/src/radio_uhf.c` |

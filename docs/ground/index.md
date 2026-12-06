@@ -26,7 +26,6 @@ Each node file sets:
 | --- | --- |
 | `KFSW_ROLE` | Role name; must match the file name |
 | `KFSW_CSP_NODE` | The node's own address. `tools/k-ground` refuses a ground node below 16, and accepts up to 16382 under CSP 2 and 30 under CSP 1 |
-| `KFSW_LOCAL_LINK` | Optional ground node (16 or above) for local process pairing. Must differ from this node; never enters firmware configuration |
 | `KFSW_CSP_ROUTES` | The route table, at most 99 characters |
 | `KFSW_CSP_VERSION` | `1` builds for a CSP 1 satellite; unset or `2` otherwise. A CSP 1 node gets its own configuration file and build directory, with a `-csp1` suffix |
 | `KFSW_RADIO_UHF` | `holybro` selects the radio module |
@@ -139,7 +138,8 @@ that already exists.
 
 ## Running
 
-Start the UHF gateway and the operator shell in two terminals:
+Start the UHF gateway and the operator shell in two terminals. These leave
+each KISS PTY for an external bridge:
 
 ```bash
 ./k-fsw/tools/k-ground run kfsw-gnd-uhf
@@ -149,19 +149,35 @@ Start the UHF gateway and the operator shell in two terminals:
 ./k-fsw/tools/k-ground run kfsw-ops
 ```
 
-When `KFSW_LOCAL_LINK` is set, `run` joins the KISS PTYs of the two local
-nodes through a Unix socket in `runtime/` under the build root. The reference
-files pair only kfsw-gnd-uhf (16) and kfsw-ops (19). The options are:
+`run` does not choose a socket from the CSP address. A leftover
+`KFSW_LOCAL_LINK` assignment in a node file is ignored, including host-local
+bench files. To join the two local KISS PTYs, name the socket explicitly:
+
+```bash
+./k-fsw/tools/k-ground run kfsw-gnd-uhf --link-listen uhf-ops
+```
+
+```bash
+./k-fsw/tools/k-ground run kfsw-ops --link-connect uhf-ops
+```
 
 | Option | Effect |
 | --- | --- |
 | `--node N` | Override the node's CSP address |
-| `--link N` | Override the optional local ground link node |
-| `--no-local-link` | Leave the PTY unconnected, for a serial bridge |
+| `--link-listen NAME` | Listen on `runtime/NAME.sock` under the build root and remove that socket |
+| `--link-connect NAME` | Connect to that socket, waiting until it appears |
+| `--no-local-link` | Leave the PTY unconnected. Rejected together with a link name |
 | `-- ARGS` | Pass the rest to `zephyr.exe`, for example `--can-if=can0` |
 
-Copied node files need `KFSW_LOCAL_LINK` to retain local process pairing.
-Update host-local copies separately; `k-ground` does not migrate them.
+The named link is a single session. A connector disconnect ends the listener
+bridge and stops its node; restart both commands to establish another session.
+Bridge failures stop the node even while terminal input remains open.
+
+`--link-listen` and `--link-connect` are mutually exclusive. `NAME` is 1 to 32
+characters from `[A-Za-z0-9._-]`, starting with a letter or digit. The name is
+not written into the generated Kconfig. Without either flag the PTY stays
+available for an external bridge. `--link` and `--peer` are rejected.
+`k-ground demo` and `k-ground test` bridge the reference PTYs themselves.
 
 Without a `-flash=` argument, the node keeps its storage in
 `k-ground-storage.bin` in its build directory.
