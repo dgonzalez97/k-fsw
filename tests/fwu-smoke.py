@@ -27,6 +27,17 @@ def require(condition, message):
     if not condition:
         raise AssertionError(message)
 
+def wait_state(node, command, state, timeout=30):
+    """Ask for status until it reports the state: activation completes asynchronously."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return node.command(command, rf'state: {state}\b', timeout=2)
+        except AssertionError:
+            if time.monotonic() >= deadline:
+                raise
+
+
 
 def configuration(path):
     return dict(line.split('=', 1) for line in path.read_text().splitlines()
@@ -152,7 +163,7 @@ def lite_transfer(source, target, path, size, contacts):
             timeout=30)[0]
         if activation.startswith('Image activation outcome-unknown'):
             break  # Reconcile the target state below, without retrying activation.
-    target.command('fwu_lite status', r'state: ready')
+    wait_state(target, 'fwu_lite status', 'ready')
     if contacts:
         require(any(0 < accepted < size for accepted in progress), 'No partial contact was observed')
         require(len(progress) >= 3, 'Fewer than three contacts exercised')
