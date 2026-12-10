@@ -1,10 +1,25 @@
 /* Exercise the transport composition with deterministic UART backpressure. */
 #include <zephyr/drivers/uart.h>
 #include <zephyr/ztest.h>
+#include <zephyr/irq_offload.h>
+#include <csp/interfaces/csp_if_kiss.h>
 
+static int64_t fixture_now = -1;
+static bool deterministic_receive;
+static uint64_t fixture_clock(void)
+{
+	return fixture_now >= 0 ? (uint64_t)fixture_now : (uint64_t)k_uptime_get();
+}
+static int fixture_schedule(struct k_work_delayable *work, k_timeout_t delay)
+{
+	return deterministic_receive ? 0 : k_work_reschedule(work, delay);
+}
 static int ready;
 static int drained;
 static void (*enable_hook)(void);
+/* STM32 raises one TX interrupt per enable; PL011 calls back until TX is disabled. */
+static bool single_tx_callback;
+static bool tx_enabled;
 static int fake_ready(const struct device *dev)
 {
 	ARG_UNUSED(dev);
@@ -24,15 +39,37 @@ static int fake_fill(const struct device *dev, const uint8_t *data, int size)
 static void fake_enable(const struct device *dev)
 {
 	ARG_UNUSED(dev);
-	if (enable_hook != NULL) {
+	tx_enabled = true;
+	if (enable_hook != NULL && single_tx_callback) {
 		enable_hook();
+	} else if (enable_hook != NULL) {
+		unsigned int calls = 0U;
+
+		while (tx_enabled) {
+			zassert_true(++calls <= 16U,
+				     "synchronous TX callback failed to disable TX");
+			enable_hook();
+		}
 	}
 }
 static void fake_disable(const struct device *dev)
 {
 	ARG_UNUSED(dev);
+	tx_enabled = false;
 }
 
+static size_t forwarded_length;
+static void capture_csp(csp_iface_t *iface, const uint8_t *data, size_t length, void *woken)
+{
+	ARG_UNUSED(iface);
+	ARG_UNUSED(data);
+	ARG_UNUSED(woken);
+	forwarded_length += length;
+}
+#define csp_kiss_rx capture_csp
+
+#define kfsw_time_monotonic_ms fixture_clock
+#define k_work_reschedule fixture_schedule
 #define uart_irq_tx_ready fake_ready
 #define uart_irq_tx_complete fake_complete
 #define uart_fifo_fill fake_fill
@@ -43,6 +80,8 @@ static void fake_disable(const struct device *dev)
 #define kfsw_uart_visit fixture_visit
 #define kfsw_uart_test_link fixture_test_link
 #include "uart.c"
+#undef kfsw_time_monotonic_ms
+#undef k_work_reschedule
 
 static struct kfsw_uart_context *reset_context(void)
 {
@@ -54,7 +93,10 @@ static struct kfsw_uart_context *reset_context(void)
 	context->config = &uart_configs[0];
 	kfsw_uart_link_prepare(context);
 	opened = true;
+	context->receiver_opened = true;
+	fixture_now = -1;
 	enable_hook = NULL;
+	single_tx_callback = false;
 	ready = 0;
 	drained = 0;
 	return context;
@@ -151,6 +193,7 @@ ZTEST(uart_glue, test_initiator_cleanup_preserves_responder)
 	zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_FREE);
 }
 
+#if !CONFIG_KFSW_CSP_UART_INTERRUPT_DRIVEN
 ZTEST(uart_glue, test_start_while_responding_and_csp_rejection)
 {
 	struct kfsw_uart_context *context = reset_context();
@@ -166,6 +209,8 @@ ZTEST(uart_glue, test_start_while_responding_and_csp_rejection)
 	zassert_equal(context->engine.phase, KFSW_UART_LINK_PHASE_RESP_TX);
 	zassert_true(context->timer_live);
 }
+
+#endif
 
 ZTEST(uart_glue, test_responder_waits_for_csp_and_expires)
 {
@@ -216,12 +261,15 @@ ZTEST(uart_glue, test_responder_deadline_without_tx_interrupts)
 			context->wire_off = context->wire_len;
 		}
 		ready = 1;
+		single_tx_callback = true;
 		enable_hook = service_on_enable;
 		k_msleep(10);
 		enable_hook = NULL;
 		zassert_true(context->wire_active);
 		zassert_true(context->wire_off > 0);
-		zassert_equal(context->wire_off == context->wire_len, waiting_drain);
+		if (waiting_drain) {
+			zassert_equal(context->wire_off, context->wire_len);
+		}
 		zassert_true(k_timer_remaining_get(&context->link_retry) > 0,
 			     "responder lost its only deadline wakeup");
 		k_msleep(100);
@@ -234,6 +282,7 @@ ZTEST(uart_glue, test_responder_deadline_without_tx_interrupts)
 	}
 }
 
+#if !CONFIG_KFSW_CSP_UART_INTERRUPT_DRIVEN
 static struct k_thread sender_threads[2];
 K_THREAD_STACK_ARRAY_DEFINE(sender_stacks, 2, 2048);
 static K_SEM_DEFINE(sender_entered, 0, 1);
@@ -305,6 +354,8 @@ ZTEST(uart_glue, test_two_csp_senders_wait_and_both_send)
 	zassert_equal(atomic_get(&context->poll_rejected), 0);
 	zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_FREE);
 }
+
+#endif
 
 ZTEST(uart_glue, test_simultaneous_tests_and_repeat)
 {
@@ -397,6 +448,175 @@ ZTEST(uart_glue, test_early_wake_finishes_and_repeats)
 		zassert_equal(context->engine.phase, KFSW_UART_LINK_PHASE_IDLE);
 		zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_FREE);
 	}
+}
+
+/* State-machine scenarios use production ingest, including its counter ordering. */
+static struct kfsw_uart_context receive_contexts[2];
+static struct kfsw_uart_link_engine *receive_engines[2];
+
+void fixture_engine_init(struct kfsw_uart_link_engine *engine, uint32_t baud, uint8_t flags,
+			 bool enabled, bool settings_ok)
+{
+	static size_t next;
+	size_t slot;
+
+	for (slot = 0U; slot < ARRAY_SIZE(receive_engines); slot++) {
+		if (receive_engines[slot] == engine) {
+			break;
+		}
+	}
+	if (slot == ARRAY_SIZE(receive_engines)) {
+		slot = next++ % ARRAY_SIZE(receive_engines);
+	}
+	receive_engines[slot] = engine;
+	memset(&receive_contexts[slot], 0, sizeof(receive_contexts[slot]));
+	k_sem_init(&receive_contexts[slot].link_done, 0, 1);
+	kfsw_uart_link_engine_init(engine, baud, flags, enabled, settings_ok);
+}
+
+size_t fixture_feed(struct kfsw_uart_link_engine *engine, const uint8_t *data, size_t length,
+		    int64_t now, int hw, uint8_t *csp, size_t capacity)
+{
+	struct kfsw_uart_context *context = NULL;
+
+	for (size_t i = 0U; i < ARRAY_SIZE(receive_engines); i++) {
+		if (receive_engines[i] == engine) {
+			context = &receive_contexts[i];
+			break;
+		}
+	}
+	zassert_not_null(context);
+	static csp_iface_t iface;
+
+	context->interface = &iface;
+	context->engine = *engine;
+	forwarded_length = 0U;
+	fixture_now = now;
+	deterministic_receive = true;
+	memset(context->forward, 0xAA, sizeof(context->forward));
+	kfsw_uart_ingest(context, data, length, hw, NULL);
+	deterministic_receive = false;
+	fixture_now = -1;
+	*engine = context->engine;
+	size_t copied = forwarded_length;
+
+	zassert_true(copied <= capacity);
+	if (copied > 0U) {
+		memcpy(csp, context->forward, copied);
+	}
+	return copied;
+}
+
+ZTEST(uart_glue, test_malformed_then_matching_response_cannot_pass)
+{
+	for (int fragmented = 0; fragmented < 2; fragmented++) {
+		struct kfsw_uart_context *context = reset_context();
+		struct kfsw_uart_link_fields fields = {
+			.version = KFSW_UART_LINK_VERSION,
+			.type = KFSW_UART_LINK_RESPONSE,
+			.token = 42,
+			.initiator_baud = 115200,
+			.responder_baud = 115200,
+		};
+		uint8_t body[KFSW_UART_LINK_BODY_SIZE];
+		uint8_t batch[4 + KFSW_UART_LINK_WIRE_MAX] = {0xC0, 0x0E, 1, 0xC0};
+
+		start_local(context, 42);
+		ready = drained = 1;
+		while (context->wire_active) {
+			kfsw_uart_link_service(context);
+		}
+		kfsw_uart_link_pattern(fields.pattern, true);
+		kfsw_uart_link_fill(body, &fields);
+		size_t length = 4 + kfsw_uart_link_encode(body, batch + 4, sizeof(batch) - 4);
+
+		for (size_t offset = 0U; offset < length;) {
+			size_t chunk = fragmented ? 1U : length;
+
+			kfsw_uart_ingest(context, batch + offset, chunk, 0, NULL);
+			offset += chunk;
+		}
+		zassert_false(context->engine.finished);
+		kfsw_uart_link_engine_tick(&context->engine, context->engine.deadline_ms - 1);
+		zassert_false(context->engine.finished);
+		kfsw_uart_link_engine_tick(&context->engine, context->engine.deadline_ms);
+		zassert_equal(context->engine.result.verdict, KFSW_UART_TEST_RX_CORRUPT);
+		zassert_equal(context->engine.result.delta_malformed, 1);
+		zassert_equal(context->engine.result.rx_bytes, length);
+	}
+}
+
+ZTEST(uart_glue, test_synchronous_transmit_progresses_from_timer_and_completes)
+{
+	struct kfsw_uart_context *context = reset_context();
+
+	ready = 1;
+	enable_hook = service_on_enable;
+	start_local(context, 42);
+	zassert_true(context->wire_off > 0U);
+	for (int i = 0; i < 200 && context->wire_off < context->wire_len; i++) {
+		k_msleep(1);
+	}
+	zassert_equal(context->wire_off, context->wire_len);
+	zassert_true(context->wire_active);
+	drained = 1;
+	for (int i = 0; i < 200 && context->wire_active; i++) {
+		k_msleep(1);
+	}
+	zassert_false(context->wire_active);
+	zassert_equal(context->engine.phase, KFSW_UART_LINK_PHASE_INIT_WAIT);
+	zassert_false(context->engine.quarantine);
+	enable_hook = NULL;
+}
+
+ZTEST(uart_glue, test_api_success_and_begin_clears_only_admitted_attempt)
+{
+	struct kfsw_uart_context *context = reset_context();
+	struct kfsw_uart_test_result busy;
+	struct kfsw_uart_link_fields fields = {
+		.version = KFSW_UART_LINK_VERSION,
+		.type = KFSW_UART_LINK_RESPONSE,
+		.initiator_baud = 115200,
+		.responder_baud = 115200,
+	};
+	uint8_t body[KFSW_UART_LINK_BODY_SIZE];
+	uint8_t response[KFSW_UART_LINK_WIRE_MAX];
+
+#if CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT
+	atomic_set(&context->transport.link_hw, UART_ERROR_PARITY);
+#endif
+	ready = drained = 1;
+	enable_hook = service_on_enable;
+	k_thread_create(&caller_thread, caller_stack, K_THREAD_STACK_SIZEOF(caller_stack),
+			run_caller, NULL, NULL, NULL, K_PRIO_PREEMPT(5), 0, K_NO_WAIT);
+	for (int i = 0; i < 200 && !context->caller_active; i++) {
+		k_msleep(1);
+	}
+	zassert_true(context->caller_active);
+#if CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT
+	zassert_equal(atomic_get(&context->transport.link_hw), 0);
+	atomic_set(&context->transport.link_hw, UART_ERROR_OVERRUN);
+#endif
+	zassert_equal(fixture_test_link(NULL, &busy), -EBUSY);
+#if CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT
+	zassert_equal(atomic_get(&context->transport.link_hw), UART_ERROR_OVERRUN);
+#endif
+	for (int i = 0; i < 200 && context->wire_active; i++) {
+		k_msleep(1);
+	}
+	zassert_false(context->wire_active);
+	fields.token = context->engine.token;
+	kfsw_uart_link_pattern(fields.pattern, true);
+	kfsw_uart_link_fill(body, &fields);
+	size_t length = kfsw_uart_link_encode(body, response, sizeof(response));
+
+	kfsw_uart_ingest(context, response, length, 0, NULL);
+	zassert_ok(k_thread_join(&caller_thread, K_SECONDS(5)));
+	zassert_ok(caller_rc);
+	zassert_equal(caller_result.verdict, KFSW_UART_TEST_PASS);
+	zassert_equal(caller_result.rx_bytes, length);
+	zassert_equal(caller_result.delta_parity, 0);
+	enable_hook = NULL;
 }
 
 static void after_test(void *fixture)

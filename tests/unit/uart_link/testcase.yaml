@@ -4,3 +4,23 @@ tests:
     platform_allow: [native_sim/native/64, native_sim/native]
     integration_platforms: [native_sim/native/64, native_sim/native]
     timeout: 120
+    extra_configs: [CONFIG_KFSW_CSP_UART_LINK_TEST=y]
+  kfsw.comms.uart_link.irq:
+    tags: [unit, comms, uart]
+    platform_allow: [native_sim/native/64, native_sim/native]
+    integration_platforms: [native_sim/native/64, native_sim/native]
+    timeout: 120
+    extra_configs:
+      - CONFIG_KFSW_CSP_UART_LINK_TEST=y
+      - CONFIG_KFSW_CSP_UART_INTERRUPT_DRIVEN=y
+  kfsw.comms.uart_link.disabled:
+    tags: [unit, comms, uart]
+    platform_allow: [native_sim/native/64, native_sim/native]
+    integration_platforms: [native_sim/native/64, native_sim/native]
+    timeout: 120
+  kfsw.comms.uart_link.disabled_irq:
+    tags: [unit, comms, uart]
+    platform_allow: [native_sim/native/64, native_sim/native]
+    integration_platforms: [native_sim/native/64, native_sim/native]
+    timeout: 120
+    extra_configs: [CONFIG_KFSW_CSP_UART_INTERRUPT_DRIVEN=y]

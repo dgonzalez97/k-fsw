@@ -7,6 +7,7 @@
 #include <csp/csp_buffer.h>
 #include <csp/csp_id.h>
 #include "uart_irq.h"
+#include "uart_link.h"
 
 struct fake_uart {
 	uart_irq_callback_user_data_t callback;
@@ -597,6 +598,96 @@ ZTEST(comms_uart_irq, test_polling_error_keeps_rx_masked_and_reports_failure)
 	interrupt(0);
 	flush_rx(0);
 	zassert_equal(atomic_get(&transports[0].rx_errors), 1);
+}
+
+static atomic_t test_owner;
+static unsigned int link_callbacks;
+static bool link_callback(void *user)
+{
+	zassert_equal(user, &transports[0]);
+	link_callbacks++;
+	uart_irq_tx_disable(&devices[0]);
+	return true;
+}
+
+ZTEST(comms_uart_irq, test_owner_arbitration_quarantine_and_link_dispatch)
+{
+	transports[0].tx_owner = &test_owner;
+	transports[0].link_tx_isr = link_callback;
+	transports[0].link_user = &transports[0];
+	atomic_set(&test_owner, KFSW_UART_TX_LINK);
+	link_callbacks = 0U;
+	int free_before = csp_buffer_remaining();
+
+	zassert_equal(send(0, 8), CSP_ERR_TX);
+	zassert_equal(csp_buffer_remaining(), free_before);
+	hardware[0].tx_enabled = true;
+	interrupt(0);
+	zassert_equal(link_callbacks, 1U);
+	zassert_equal(hardware[0].wire_length, 0U);
+	atomic_set(&test_owner, KFSW_UART_TX_QUARANTINE);
+	hardware[0].tx_enabled = true;
+	interrupt(0);
+	zassert_false(hardware[0].tx_enabled);
+	zassert_equal(link_callbacks, 1U);
+	zassert_equal(send(0, 8), CSP_ERR_TX);
+	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_QUARANTINE);
+	hardware[0].wire_idle = true;
+	zassert_ok(send(0, 8));
+	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_CSP);
+	if (CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH > 1) {
+		zassert_ok(send(0, 8));
+	} else {
+		zassert_equal(send(0, 8), CSP_ERR_TX);
+	}
+	drain(0);
+	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_FREE);
+	zassert_equal(atomic_get(&transports[0].completed),
+		      MIN(CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH, 2));
+	zassert_equal(csp_buffer_remaining(), free_before);
+}
+
+static size_t routed_rx;
+static int routed_hw;
+static void route_rx(void *user, const uint8_t *data, size_t length, int hw)
+{
+	ARG_UNUSED(data);
+	zassert_false(k_is_in_isr());
+	zassert_equal(user, &transports[0]);
+	routed_rx += length;
+	routed_hw = hw;
+}
+
+ZTEST(comms_uart_irq, test_receive_callback_accumulated_and_unavailable_hardware_status)
+{
+	transports[0].on_rx = route_rx;
+	transports[0].link_user = &transports[0];
+	routed_rx = 0U;
+	routed_hw = 0;
+	/* Both notifications arrive before the RX worker can consume the mask. */
+	k_sched_lock();
+	hardware[0].rx_error = UART_ERROR_PARITY;
+	interrupt(0);
+	hardware[0].rx_error = UART_ERROR_FRAMING;
+	interrupt(0);
+	hardware[0].input[0] = 0x55;
+	hardware[0].input_length = 1U;
+	k_sched_unlock();
+	flush_rx(0);
+	zassert_equal(routed_rx, 1U);
+	zassert_equal(routed_hw, UART_ERROR_PARITY | UART_ERROR_FRAMING);
+	zassert_equal(received_length, 0U);
+	zassert_equal(atomic_get(&transports[0].link_hw), 0);
+	hardware[0].rx_error = -ENOSYS;
+	interrupt(0);
+	flush_rx(0);
+	zassert_equal(routed_hw, -ENOSYS);
+	zassert_equal(atomic_get(&transports[0].rx_errors), 2);
+	/* Negative availability values must never become bits in the mask. */
+	atomic_set(&transports[0].link_hw, UART_ERROR_OVERRUN);
+	interrupt(0);
+	flush_rx(0);
+	zassert_equal(routed_hw, UART_ERROR_OVERRUN);
 }
 
 static void before(void *fixture)

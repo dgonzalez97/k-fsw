@@ -27,6 +27,11 @@ if [[ ! -x "$executable" ]]; then
     exit 1
 fi
 
+if ! grep -qx 'CONFIG_KFSW_CSP_UART_LINK_TEST=y' "$KFSW_BUILD_DIR/zephyr/.config"; then
+	echo "ERROR: shell smoke requires tests/config/uart-link-test.conf"
+	exit 1
+fi
+
 {
 	# Echo is off by default; turn it on to see tab completion.
 	printf 'param set echo_enabled 1\n'
@@ -111,6 +116,7 @@ cat "$capture_file"
 
 expected_output=(
 	'UART link test: NO_RESPONSE interface=KISS'
+	'delta malformed=0 drops=0'
 	'cause: undetermined'
 	"UART link test: no interface 'invalid'"
 	"UART link test: no interface '1'"

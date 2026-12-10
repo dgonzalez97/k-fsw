@@ -303,6 +303,13 @@ Each link a composition carries is a subcommand of `comms`.
 | `comms can test` | `<node>` | Check that the route uses CAN, then ping with a 64-byte payload |
 | `comms uhf status` | none | See UHF radio, above |
 
+The link test defaults to disabled. Enable `CONFIG_KFSW_CSP_UART_LINK_TEST=y`
+explicitly on both endpoints with `CONFIG_UART_INTERRUPT_DRIVEN=y`, using polling
+RX or the whole-frame IRQ transport.
+The legacy interrupt RX transport does not support the test (`-ENOTSUP`).
+`rx_bytes` counts raw bytes during the attempt;
+the result also prints malformed-frame and drop deltas.
+
 `comms uart test` names the interface, for example `comms uart test KISS_1`.
 It does not look up a CSP route. PASS is one exchange in both directions at
 the reported nominal baud. `BAUD_MISMATCH` means the two configurations

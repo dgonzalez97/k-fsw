@@ -110,8 +110,8 @@ static void print_link_result(const struct shell *sh, const struct kfsw_uart_tes
 	shell_print(sh, "reason: %s", result->reason != NULL ? result->reason : "");
 	shell_print(sh, "tx_bytes: %u", result->tx_bytes);
 	shell_print(sh, "rx_bytes: %u", result->rx_bytes);
-	shell_print(sh, "delta raw_rx=%u malformed=%u drops=%u", result->delta_raw_rx,
-		    result->delta_malformed, result->delta_drops);
+	shell_print(sh, "delta malformed=%u drops=%u", result->delta_malformed,
+		    result->delta_drops);
 	if (result->hw_errors_available) {
 		shell_print(sh, "hw_framing: %u", result->delta_framing);
 		shell_print(sh, "hw_parity: %u", result->delta_parity);
@@ -139,8 +139,13 @@ static int cmd_uart_test(const struct shell *sh, size_t argc, char **argv)
 		return result;
 	}
 	if (result == -ENODEV && test_result.verdict == KFSW_UART_TEST_NONE &&
-	    interface_name != NULL) {
+	    interface_name != NULL && test_result.interface_name == NULL) {
 		shell_error(sh, "UART link test: no interface '%s'", interface_name);
+		return result;
+	}
+	if (result == -ENODEV && test_result.interface_name != NULL) {
+		shell_error(sh, "UART link test: interface '%s' has no open UART",
+			    test_result.interface_name);
 		return result;
 	}
 	print_link_result(sh, &test_result);

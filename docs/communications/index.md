@@ -189,6 +189,12 @@ interface; two Linux nodes talk through a PTY pair or a virtual CAN bus.
 
 ## Interrupt UART transport
 
+With `CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT=n`, CSP TX remains polled without
+whole-frame queues. RX drains the UART FIFO and feeds libcsp's KISS decoder
+in the interrupt handler, preserving the legacy transport behaviour. The
+private UART link test and its raw RX and hardware-error diagnostics are
+unavailable on this path.
+
 `CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT` enables whole-frame TX admission in
 kfsw-comms. The caller encodes one KISS frame into static storage, including
 the same CRC and escaping as libcsp. A successful send means the complete
@@ -540,6 +546,14 @@ in the libcsp fork the build uses.
 
 ### UART link test
 
+`CONFIG_KFSW_CSP_UART_LINK_TEST` defaults to `n` on every target. Enable it
+explicitly at both endpoints with `CONFIG_UART_INTERRUPT_DRIVEN=y` before using
+the initiator or responder. Software
+smokes use `tests/config/uart-link-test.conf`; production profiles opt in
+separately. The extension requires polling RX or the whole-frame IRQ transport;
+the legacy interrupt RX transport refuses it with `-ENOTSUP`. Ordinary CSP/KISS
+remains available when the test is disabled.
+
 `comms uart test [interface]` sends one private KISS frame, command byte
 `0x0E`, and waits for one response. kfsw-comms intercepts that command before
 libcsp, so the frame is not a CSP packet and does not enter the packet codec.
@@ -575,8 +589,8 @@ and `baud_verification=nominal`.
 `comms uart info` keeps the CSP/KISS line `KISS tx=`. It also reports raw RX
 bytes, hardware framing, parity and overrun, and link-test attempts, passes,
 failures, malformed frames and drops. Hardware errors the driver cannot
-report are the word `unavailable`, not zero. Counter deltas use 32-bit
-wrapping subtraction.
+report are the word `unavailable`, not zero. The test result reports raw bytes once as `rx_bytes`, followed by
+`delta malformed=... drops=...`. Counter deltas use 32-bit wrapping subtraction.
 
 ## CAN
 

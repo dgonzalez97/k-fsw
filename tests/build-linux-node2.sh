@@ -10,5 +10,5 @@ source "$KFSW_TESTS_DIR/csp-version.sh"
 node2_build_dir="${KFSW_BUILD_DIR:-${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-node2$csp_suffix}"
 
 KFSW_BUILD_DIR="$node2_build_dir" \
-	KFSW_EXTRA_CONF_FILE="$(csp_conf_list "$KFSW_TESTS_DIR/config/linux-node2.conf")" \
+	KFSW_EXTRA_CONF_FILE="$(csp_conf_list "$KFSW_TESTS_DIR/config/linux-node2.conf;$KFSW_TESTS_DIR/config/uart-link-test.conf")" \
 	"$KFSW_REPO_DIR/tools/build.sh" linux

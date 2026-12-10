@@ -83,13 +83,13 @@ if ! command -v socat >/dev/null 2>&1; then
     fail "socat is required to bridge the two native_sim CSP UARTs"
 fi
 
-if [[ ! -x "$node1_executable" ]]; then
+if [[ ! -x "$node1_executable" ]] || ! grep -qx 'CONFIG_KFSW_CSP_UART_LINK_TEST=y' "$KFSW_BUILD_DIR/zephyr/.config"; then
     echo "CSP SMOKE: building node 1"
-    KFSW_EXTRA_CONF_FILE="$(csp_conf_list "$KFSW_ROOT/k-fsw/tests/config/param-fixtures.conf")" \
+    KFSW_EXTRA_CONF_FILE="$(csp_conf_list "$KFSW_ROOT/k-fsw/tests/config/param-fixtures.conf;$KFSW_ROOT/k-fsw/tests/config/uart-link-test.conf")" \
         "$KFSW_ROOT/k-fsw/tools/build.sh" linux
 fi
 
-if [[ ! -x "$node2_executable" ]]; then
+if [[ ! -x "$node2_executable" ]] || ! grep -qx 'CONFIG_KFSW_CSP_UART_LINK_TEST=y' "$node2_build_dir/zephyr/.config"; then
     echo "CSP SMOKE: building node 2"
 	KFSW_BUILD_DIR="$node2_build_dir" "$KFSW_ROOT/k-fsw/tests/build-linux-node2.sh"
 fi

@@ -253,14 +253,16 @@ echo "Debug shell: $debug_serial"
 echo "FTDI logic levels: 3.3 V required (5 V adapters must not be used)"
 echo "Wiring: adapter TX to board RX, adapter RX to board TX, grounds common"
 
-KFSW_BUILD_DIR="$linux_build_dir" "$KFSW_ROOT/k-fsw/tools/build.sh" linux
+link_test_conf="$KFSW_REPO_DIR/tests/config/uart-link-test.conf"
+KFSW_EXTRA_CONF_FILE="$link_test_conf" \
+	KFSW_BUILD_DIR="$linux_build_dir" "$KFSW_ROOT/k-fsw/tools/build.sh" linux
 if [[ "$target" == nucleo_f746zg ]]; then
 	profiles="$KFSW_REPO_DIR/config/profiles"
-	KFSW_EXTRA_CONF_FILE="$profiles/f746-uart.conf" \
+	KFSW_EXTRA_CONF_FILE="$profiles/f746-uart.conf;$link_test_conf" \
 		KFSW_EXTRA_DTC_OVERLAY_FILE="$profiles/f746-uart.overlay" \
 		"$KFSW_REPO_DIR/tools/build.sh" "$target"
 else
-	"$KFSW_REPO_DIR/tools/build.sh" "$target"
+	KFSW_EXTRA_CONF_FILE="$link_test_conf" "$KFSW_REPO_DIR/tools/build.sh" "$target"
 fi
 
 config="$nucleo_build_dir/zephyr/.config"

@@ -64,7 +64,8 @@ trap 'exit 143' TERM
 command -v socat >/dev/null 2>&1 || fail "socat is required"
 
 for executable in router node-a node-b; do
-	[[ -x "$build_root/$executable/zephyr/zephyr.exe" ]] || {
+	[[ -x "$build_root/$executable/zephyr/zephyr.exe" ]] &&
+		grep -qx 'CONFIG_KFSW_CSP_UART_LINK_TEST=y' "$build_root/$executable/zephyr/.config" || {
 		echo "MULTI-KISS: building software topology"
 		"$repo_dir/tests/build-multi-kiss.sh"
 		break
