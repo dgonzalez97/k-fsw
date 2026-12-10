@@ -41,7 +41,7 @@ echo "ROBOT: validate all suites without executing hardware actions"
 KFSW_ROBOT_OUT_DIR="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/robot/dry-run" \
 	"$KFSW_ROBOT_RUNNER" --dryrun
 
-KFSW_EXTRA_CONF_FILE="$KFSW_REPO_DIR/tests/config/param-fixtures.conf;$KFSW_REPO_DIR/config/profiles/linux-temperature.conf" \
+KFSW_EXTRA_CONF_FILE="$KFSW_REPO_DIR/tests/config/param-fixtures.conf;$KFSW_REPO_DIR/tests/config/uart-link-test.conf;$KFSW_REPO_DIR/config/profiles/linux-temperature.conf" \
 	"$KFSW_CI_DIR/build.sh" linux
 KFSW_BUILD_DIR="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-node2" \
 	KFSW_PRISTINE=always "$KFSW_REPO_DIR/tests/build-linux-node2.sh"

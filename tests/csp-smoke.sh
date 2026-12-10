@@ -85,7 +85,7 @@ fi
 
 if [[ ! -x "$node1_executable" ]] || ! grep -qx 'CONFIG_KFSW_CSP_UART_LINK_TEST=y' "$KFSW_BUILD_DIR/zephyr/.config"; then
     echo "CSP SMOKE: building node 1"
-    KFSW_EXTRA_CONF_FILE="$(csp_conf_list "$KFSW_ROOT/k-fsw/tests/config/param-fixtures.conf;$KFSW_ROOT/k-fsw/tests/config/uart-link-test.conf")" \
+    KFSW_EXTRA_CONF_FILE="$(csp_conf_list "$KFSW_ROOT/k-fsw/tests/config/param-fixtures.conf;$KFSW_ROOT/k-fsw/tests/config/uart-link-test.conf;$KFSW_ROOT/k-fsw/config/profiles/linux-temperature.conf")" \
         "$KFSW_ROOT/k-fsw/tools/build.sh" linux
 fi
 
