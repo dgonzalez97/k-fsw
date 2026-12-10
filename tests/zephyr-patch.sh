@@ -103,13 +103,13 @@ else:
     raise AssertionError("release accepted clean unpatched Zephyr")
 shutil.copy(work / "expected/subsys/shell/shell.c", work / "zephyr/subsys/shell/shell.c")
 shutil.copy(work / "expected/subsys/kvss/zms/zms.c", work / "zephyr/subsys/kvss/zms/zms.c")
-changed = "subsys/shell/shell.c\nsubsys/kvss/zms/zms.c"
+changed = "subsys/shell/shell.c\0subsys/kvss/zms/zms.c\0"
 assert release.source_state(frozen) == {"k-fsw": revision, "zephyr": revision}
 # This workspace already carries the shell patch in its private baseline.
 head_files["HEAD:subsys/shell/shell.c"] = (work / "expected/subsys/shell/shell.c").read_bytes()
 assert release.source_state(frozen) == {"k-fsw": revision, "zephyr": revision}
 
-changed += "\nunrelated.txt"
+changed += "unrelated.txt\0"
 try:
     release.source_state(frozen)
 except ValueError as error:
@@ -118,7 +118,7 @@ else:
     raise AssertionError("release accepted unrelated dirt")
 shell = work / "zephyr/subsys/shell/shell.c"
 shell.write_text(shell.read_text() + "\n/* unrelated edit */\n")
-changed = "subsys/shell/shell.c\nsubsys/kvss/zms/zms.c"
+changed = "subsys/shell/shell.c\0subsys/kvss/zms/zms.c\0"
 try:
     release.source_state(frozen)
 except ValueError as error:

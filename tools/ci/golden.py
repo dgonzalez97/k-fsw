@@ -152,13 +152,14 @@ RECOVERY = {
 }
 
 
-def build_and_check(board, recipe, key, build):
+def build_and_check(board, recipe, key, build, extra_conf=()):
     env = os.environ.copy()
     env.update(
         KFSW_SYSBUILD="1", KFSW_PRISTINE="always", KFSW_BUILD_DIR=str(build),
         KFSW_MCUBOOT_KEY=str(key.resolve()),
         KFSW_EXTRA_CONF_FILE=";".join(
-            str(PROFILES / name) for name in recipe["confs"]),
+            [str(PROFILES / name) for name in recipe["confs"]] +
+            [str(path.resolve()) for path in extra_conf]),
         KFSW_EXTRA_DTC_OVERLAY_FILE=";".join(
             str(PROFILES / name) for name in recipe["overlays"]),
         KFSW_MCUBOOT_DTC_OVERLAY_FILE=";".join(
@@ -185,7 +186,11 @@ def main():
     parser.add_argument("--build-dir", type=pathlib.Path,
                         default=pathlib.Path(os.environ.get("KFSW_OUTPUT_ROOT",
                                                             WORKSPACE / "build")))
+    parser.add_argument("--extra-conf", type=pathlib.Path, action="append", default=[])
     args = parser.parse_args()
+    for path in args.extra_conf:
+        if not path.is_file():
+            raise ValueError(f"Missing additional configuration fragment: {path}")
     # Recovery is the last resort, so this gate may not pass without verifying.
     # MCUboot's own development key is in the tree and is enough to prove the
     # composition signs and fits; a release key only changes who signed it.
@@ -203,7 +208,7 @@ def main():
     failures = 0
     for board in (args.board or sorted(RECOVERY)):
         build = (args.build_dir / f"ci-golden-{board}").resolve()
-        failures += build_and_check(board, RECOVERY[board], key, build)
+        failures += build_and_check(board, RECOVERY[board], key, build, args.extra_conf)
     if failures:
         print(f"GOLDEN RESULT: FAIL - {failures} recovery composition(s) rejected")
         return 1

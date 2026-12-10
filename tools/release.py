@@ -26,7 +26,8 @@ IMAGE_NAME_LIMIT = 64
 
 
 def run(*args, cwd=WORKSPACE):
-    return subprocess.check_output(args, cwd=cwd, text=True).strip()
+    output = subprocess.check_output(args, cwd=cwd, text=True)
+    return output if "-z" in args else output.strip()
 
 
 def sha256(path):
@@ -60,18 +61,25 @@ def source_state(frozen):
     ]:
         if not re.fullmatch(r"[0-9a-f]{40}", wanted):
             raise ValueError(f"{name}: a full commit SHA is required")
-        head = run("git", "rev-parse", "HEAD", cwd=path)
-        if head != wanted:
-            raise ValueError(f"{name}: checkout differs from frozen revision")
-        changed = run("git", "diff", "--name-only", "HEAD", cwd=path).split()
-        changed += run("git", "ls-files", "--others", "--exclude-standard", cwd=path).split()
-        patched = patched_files(name)
-        if changed:
-            unexplained = sorted(set(changed) - patched)
-            if unexplained:
-                raise ValueError(f"{name}: source tree is dirty: {', '.join(unexplained)}")
-        revisions[name] = head
+        revisions[name] = checked_revision(name, path, wanted)
     return revisions
+
+
+def clean_source(name, path, *, allowed_outputs=()):
+    changed = run("git", "diff", "--name-only", "-z", "HEAD", cwd=path).split("\0")
+    untracked = run("git", "ls-files", "--others", "--exclude-standard", "-z", cwd=path).split("\0")
+    # Generated outputs may be untracked, but never hide edits to tracked sources.
+    unexplained = (set(changed) | (set(untracked) - set(allowed_outputs))) - patched_files(name) - {""}
+    if unexplained:
+        raise ValueError(f"{name}: source tree is dirty: {', '.join(sorted(unexplained))}")
+
+
+def checked_revision(name, path, wanted, *, allowed_outputs=()):
+    head = run("git", "rev-parse", "HEAD", cwd=path)
+    if head != wanted:
+        raise ValueError(f"{name}: checkout differs from required revision {wanted}")
+    clean_source(name, path, allowed_outputs=allowed_outputs)
+    return head
 
 
 def patched_files(name):
@@ -224,9 +232,9 @@ def build_recovery(output, target, env):
     return build / "app/zephyr/zephyr.signed.bin"
 
 
-def configuration_hashes(build):
+def configuration_hashes(build, parts=("app", "mcuboot")):
     hashes = {}
-    for part in ("app", "mcuboot"):
+    for part in parts:
         config = build / part / "zephyr/.config"
         hashes[str(config.relative_to(build))] = sha256(config)
     return hashes

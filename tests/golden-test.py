@@ -5,6 +5,8 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('golden', REPO / 'tools/ci/golden.py')
@@ -52,6 +54,21 @@ class GoldenComposition(unittest.TestCase):
                     else:
                         self.settings[key] = wrong
                     self.assertTrue(any(key in failure for failure in self.check()))
+
+    def test_additional_fragment_preserves_each_recipe_and_checks(self):
+        for board, recipe in GOLDEN.RECOVERY.items():
+            build = self.config.parents[2] / board
+            extra = build.parent / 'reproducible.conf'
+            with self.subTest(board=board), \
+                    patch.object(GOLDEN.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as run, \
+                    patch.object(GOLDEN, 'check', return_value=0) as check:
+                self.assertEqual(GOLDEN.build_and_check(board, recipe, extra, build, [extra]), 0)
+                env = run.call_args.kwargs['env']
+                self.assertEqual(env['KFSW_EXTRA_CONF_FILE'].split(';'),
+                                 [str(GOLDEN.PROFILES / name) for name in recipe['confs']] + [str(extra)])
+                self.assertEqual(env['KFSW_EXTRA_DTC_OVERLAY_FILE'].split(';'),
+                                 [str(GOLDEN.PROFILES / name) for name in recipe['overlays']])
+                check.assert_called_once_with(build, recipe['partition'], board)
 
 
 if __name__ == '__main__':

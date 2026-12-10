@@ -400,3 +400,16 @@ restarts, including interrupted entry writes. It does not execute MCUboot.
 `tests/hil/golden-hang-smoke.sh confirmed` covers an early hang and
 `tests/hil/golden-slot0-smoke.sh` covers invalid slot0 and both-invalid behaviour.
 HIL requires a separate authorized bench session and both CAN and KISS evidence.
+
+## Release evidence
+
+M1's unsigned release manifest uses `tools/release/build.sh`,
+`tools/release/manifest.py` and `tools/release/verify.sh`; see @ref testing for
+the commands and comparison limits. It compares raw MCU payloads and an
+explicitly normalized Linux executable across fresh builds.
+
+B085's `tools/release.py` owns the signed-release evidence bundle and signing
+checks. Both paths share source validation, exact Zephyr patch validation,
+configuration hashing and the requirement registry under
+`tests/requirements/release`. M1 adds no second signing policy or physical
+acceptance result.
