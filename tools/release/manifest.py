@@ -345,6 +345,7 @@ def main(argv=None):
         write_json(output, result)
         print(output)
         return 0
+    manifest_digest = release.sha256(args.manifest)
     expected = load_manifest(args.manifest)
     if args.action == "info":
         value = expected[args.field]
@@ -353,6 +354,8 @@ def main(argv=None):
     allowed = allowed_manifest(args.manifest, expected["version"])
     actual = collect(expected["version"], args.builds.resolve(), expected["images"], allowed_outputs=allowed)
     mismatches = differences(comparison_fields(expected), comparison_fields(actual))
+    if release.sha256(args.manifest) != manifest_digest:
+        mismatches.append("MISMATCH manifest.sha256: input manifest changed during verification")
     for mismatch in mismatches:
         print(mismatch)
     print("Comparison scope: raw unsigned MCU payloads; normalized Linux executable "

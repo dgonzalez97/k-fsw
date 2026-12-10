@@ -299,6 +299,17 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn('MISMATCH images.nucleo_l496zg.comparison.sha256', log)
 
+    def test_verify_rejects_reference_change_during_collection(self):
+        output = self.write()
+        original_image_state = manifest.image_state
+        def image_state(*args):
+            output.write_text(output.read_text() + ' ')
+            return original_image_state(*args)
+        with patch.object(manifest, 'image_state', side_effect=image_state):
+            status, log = self.cli('verify', output, '--builds', self.builds)
+        self.assertEqual(status, 1)
+        self.assertIn('MISMATCH manifest.sha256', log)
+
     def test_malformed_manifest_and_duplicate_keys(self):
         output = self.root / 'bad.json'
         for value in ('{', '{"schema_version": 2, "schema_version": 2}'):
@@ -437,6 +448,14 @@ exit "${BUILD_EXIT:-0}"
             self.assertEqual(self.run_script('verify.sh', *args).returncode, 2)
         for args in ((), ('output', '../bad'), ('output', 'good', '--unknown')):
             self.assertEqual(self.run_script('build.sh', *args).returncode, 2)
+
+    def test_verify_rejects_reference_change_during_rebuild(self):
+        (self.release / 'build.sh').write_text('''#!/bin/bash
+echo ' ' >> "$KFSW_MANIFEST_INPUT"
+''')
+        result = self.run_script('verify.sh', self.input)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('MISMATCH manifest.sha256', result.stderr)
 
     def test_build_reuses_recipes_and_clears_composition_overrides(self):
         (self.repo / 'tools/build.sh').write_text('''#!/bin/bash

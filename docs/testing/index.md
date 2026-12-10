@@ -98,7 +98,9 @@ absolute paths. This is not a claim of complete manifest JSON equality.
 
 Success prints the comparison scope and `VERIFY RESULT: PASS`, exiting 0.
 A mismatch prints `MISMATCH <field>` and exits 1. CLI argument errors exit 2;
-missing artifacts and invalid inputs exit nonzero. Failed fresh builds retain
+missing artifacts and invalid inputs exit nonzero. Verification rejects a
+reference manifest that changes during the rebuild or collection.
+Failed fresh builds retain
 their temporary diagnostics; `KFSW_VERIFY_OUTPUT` selects a new persistent
 output path. For a consistency check of supplied outputs:
 

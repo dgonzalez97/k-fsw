@@ -9,6 +9,7 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 python="${KFSW_VENV_DIR:-$repo/../.venv}/bin/python"
 [[ -x "$python" ]] || python=python3
 manifest="$(realpath "$1")"
+manifest_digest="$(sha256sum "$manifest")"
 if [[ $# == 3 ]]; then
 	builds="$3"
 else
@@ -33,5 +34,9 @@ else
 	fi
 	echo "Fresh verification build: $builds"
 	KFSW_MANIFEST_INPUT="$manifest" bash "$repo/tools/release/build.sh" "$builds" "$version" "${options[@]}"
+fi
+if [[ "$(sha256sum "$manifest")" != "$manifest_digest" ]]; then
+	echo "MISMATCH manifest.sha256: input manifest changed during verification" >&2
+	exit 1
 fi
 "$python" "$repo/tools/release/manifest.py" verify "$manifest" --builds "$builds"
