@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Exercise CI selection and board accounting without hardware."""
 
+import fnmatch
 import hashlib
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 import shutil
 import subprocess
@@ -245,6 +247,230 @@ printf '<robot><suite><test name="case"><status status="%s">fixture reason</stat
         result = self.run_script('board.sh')
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('f746-proof (exit 7)', result.stdout)
+
+
+class StaticAnalysis(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='kfsw-analysis-')
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.repo = self.root / 'arbitrary checkout [1]'
+        self.ci = self.repo / 'tools/ci'
+        self.ci.mkdir(parents=True)
+        self.binary = self.root / 'bin'
+        self.binary.mkdir()
+        for command in ('bash', 'env', 'python3', 'readlink', 'dirname', 'rm', 'mkdir',
+                        'cat', 'sed', 'grep', 'tail', 'nproc', 'git', 'mktemp'):
+            (self.binary / command).symlink_to(shutil.which(command))
+        self.env = dict(PATH=str(self.binary), LC_ALL='C',
+                        KFSW_OUTPUT_ROOT=str(self.root / 'output'))
+        for name in ('codechecker.sh', 'shellcheck.sh'):
+            shutil.copy2(REPO / 'tools/ci' / name, self.ci / name)
+        (self.repo / 'tools/_common.sh').write_text(
+            f'KFSW_REPO_DIR={str(self.repo)!r}\nKFSW_ROOT={str(self.root)!r}\n'
+            'KFSW_BUILD_DIR="$KFSW_OUTPUT_ROOT/nucleo_l496zg"\n'
+            'ZEPHYR_BOARD=nucleo_l496zg\n')
+        self.script(self.repo / 'tools/build.sh', 'exit 99')
+        self.script(self.binary / 'clang-tidy', 'exit 0')
+        self.script(self.binary / 'CodeChecker', '''
+case "$1" in
+    analyze)
+        echo "$*" > "$KFSW_OUTPUT_ROOT/arguments"
+        echo "Total analyzed compilation commands: ${ANALYSED:-1}"
+        echo "Skipped compilation commands: ${SKIPPED:-0}"
+        [[ ${UNIT_FAILED:-0} == 0 ]] || echo '[ERROR] - Analyzing test.c failed!'
+        exit "${ANALYZE_STATUS:-0}"
+        ;;
+    parse)
+        if [[ $# == 2 ]]; then
+            printf '%s\\n' "${REPORT:-}"
+        fi
+        exit "${PARSE_STATUS:-0}"
+        ;;
+    *) exit 99 ;;
+esac''')
+        self.twister = self.root / 'twister'
+        self.database = self.twister / 'variant/compile_commands.json'
+        self.database.parent.mkdir(parents=True)
+        self.source = self.repo / 'tests/unit/sample.c'
+        self.source.parent.mkdir(parents=True)
+        self.source.write_text('int test;\n')
+        self.entry = dict(directory=str(self.root), file=str(self.source),
+                          arguments=['cc', '-DONE=1', '-c', str(self.source)])
+        self.database.write_text(json.dumps([self.entry]))
+
+    def script(self, path, body):
+        path.write_text('#!/usr/bin/env bash\nset -eu\n' + body + '\n')
+        path.chmod(0o755)
+
+    def run_analysis(self):
+        return subprocess.run([str(self.ci / 'codechecker.sh'), '--tests-only',
+                               str(self.twister)], env=self.env, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+
+    def test_application_worktree_findings_preserve_severity_policy(self):
+        build = Path(self.env['KFSW_OUTPUT_ROOT']) / 'nucleo_l496zg'
+        build.mkdir(parents=True)
+        (build / 'compile_commands.json').write_text(json.dumps([self.entry]))
+        self.script(self.repo / 'tools/build.sh', 'exit 0')
+        self.script(self.binary / 'west', '''
+while [[ $1 != -d ]]; do shift; done
+mkdir -p "$2"
+echo '[]' > "$2/compile_commands.json"''')
+        self.script(self.binary / 'cmake', 'exit 0')
+        for path, severity, expected in (
+                (self.repo / 'app/src/main.c', 'MEDIUM', 1),
+                (self.repo / 'app/src/main.c', 'LOW', 0),
+                (self.root / 'kfsw-services/src/main.c', 'MEDIUM', 1),
+                (self.root / 'kfsw-services/src/main.c', 'LOW', 0),
+                (self.root / 'kfsw-comms/third_party/main.c', 'HIGH', 0)):
+            with self.subTest(path=path, severity=severity):
+                self.env['REPORT'] = f'[{severity}] {path}:1:1: fixture [checker]'
+                self.env['PARSE_STATUS'] = '2'
+                result = subprocess.run([str(self.ci / 'codechecker.sh')], env=self.env,
+                                        text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_worktree_findings_and_dependency_policy(self):
+        for path, severity, expected in (
+                (self.source, 'MEDIUM', 1), (self.source, 'LOW', 1),
+                (self.root / 'kfsw-services/src/sample.c', 'HIGH', 1),
+                (self.repo / 'tests/third_party/sample.c', 'HIGH', 0),
+                (self.root / 'zephyr/sample.c', 'HIGH', 0),
+                (self.root / 'other/tests/sample.c', 'HIGH', 0)):
+            with self.subTest(path=path, severity=severity):
+                self.env['REPORT'] = f'[{severity}] {path}:1:1: fixture [checker]'
+                result = self.run_analysis()
+                self.assertEqual(result.returncode, expected, result.stdout)
+
+    def test_database_variants_and_owned_translation_units(self):
+        entries = [self.entry, dict(self.entry, arguments=['cc', '-DTWO=1', '-c',
+                                                          str(self.source)]),
+                   dict(self.entry, directory=str(self.twister)),
+                   dict(self.entry, file=str(self.root / 'kfsw-services/src/sample.c')),
+                   dict(self.entry, file=str(self.repo / 'tests/third_party/sample.c')),
+                   dict(self.entry, file=str(self.source.with_suffix('.cpp')))]
+        self.database.write_text(json.dumps(entries))
+        other = self.twister / 'second/compile_commands.json'
+        other.parent.mkdir()
+        other.write_text(json.dumps([self.entry]))
+        self.env['ANALYSED'] = '3'
+        result = self.run_analysis()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        output = Path(self.env['KFSW_OUTPUT_ROOT'])
+        selected = json.loads((output / 'codechecker-tests/compile_commands.json').read_text())
+        self.assertEqual(selected, entries[:3])
+        arguments = (output / 'arguments').read_text()
+        skip_patterns = (output / 'codechecker-tests/skip.txt').read_text().splitlines()
+        self.assertTrue(any(pattern.startswith('+') and
+                            fnmatch.fnmatch(str(self.source), pattern[1:])
+                            for pattern in skip_patterns))
+        self.assertIn('--compile-uniqueing none', arguments)
+        self.assertIn('--analyzer-config clang-tidy:cc-verbatim-args-file=', arguments)
+        profile_args = shlex.split((output / 'codechecker-tests/tidyargs.txt').read_text())
+        profile = json.loads(profile_args[0].removeprefix('-config='))
+        self.assertEqual(profile['Checks'].split(',')[0], '-*')
+        for check in ('bugprone-sizeof-expression', 'bugprone-suspicious-memset-usage',
+                      'bugprone-misplaced-widening-cast', 'clang-analyzer-core.*'):
+            self.assertIn(check, profile['Checks'].split(','))
+
+    def test_bad_or_empty_databases_fail_before_analysis(self):
+        empty_command = dict(self.entry)
+        del empty_command['arguments']
+        empty_command['command'] = ' '
+        for content in ('{', '{}', '[]', '[{}]', '[{"file": 1}]',
+                        json.dumps([dict(self.entry, arguments=[])]),
+                        json.dumps([dict(self.entry, arguments=[''])]),
+                        json.dumps([empty_command]),
+                        json.dumps([dict(self.entry, directory=1)]),
+                        json.dumps([dict(self.entry, file='/outside/tests/sample.c')])):
+            with self.subTest(content=content):
+                self.database.write_text(content)
+                result = self.run_analysis()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn('RESULT: PASS', result.stdout)
+        self.database.unlink()
+        self.assertNotEqual(self.run_analysis().returncode, 0)
+
+    def test_relative_sources_and_command_strings(self):
+        entry = dict(directory=str(self.repo), file='tests/unit/sample.c',
+                     command='cc -c tests/unit/sample.c')
+        self.database.write_text(json.dumps([entry]))
+        result = self.run_analysis()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        selected = Path(self.env['KFSW_OUTPUT_ROOT']) / 'codechecker-tests/compile_commands.json'
+        self.assertEqual(json.loads(selected.read_text()), [entry])
+
+    def test_analysis_cannot_remove_its_input_or_pass_without_a_checker(self):
+        (self.binary / 'CodeChecker').unlink()
+        self.assertNotEqual(self.run_analysis().returncode, 0)
+        self.script(self.binary / 'CodeChecker', 'exit 99')
+        self.twister = Path(self.env['KFSW_OUTPUT_ROOT']) / 'codechecker-tests'
+        self.twister.mkdir(parents=True, exist_ok=True)
+        marker = self.twister / 'input'
+        marker.write_text('preserve')
+        self.assertNotEqual(self.run_analysis().returncode, 0)
+        self.assertEqual(marker.read_text(), 'preserve')
+
+    def test_analyzer_and_parser_failures_cannot_pass(self):
+        for setting in (dict(ANALYZE_STATUS='7'), dict(ANALYSED='0'),
+                        dict(UNIT_FAILED='1'), dict(PARSE_STATUS='1'),
+                        dict(ANALYSED='1', SKIPPED='1'), dict(ANALYSED='2'),
+                        dict(ANALYSED='bogus')):
+            with self.subTest(setting=setting):
+                self.env.update(setting)
+                result = self.run_analysis()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn('RESULT: PASS', result.stdout)
+                for key in setting:
+                    del self.env[key]
+
+    def test_shellcheck_selection_and_failures(self):
+        for name, body in (('tools/entrypoint', '#!/usr/bin/env bash\necho ok\n'),
+                           ('tests/sample.sh', '#!/bin/sh\necho ok\n'),
+                           ('tools/not-shell', '#!/usr/bin/env python3\npass\n'),
+                           ('tools/third_party/ignored.sh', '#!/bin/sh\nexit 0\n')):
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
+        subprocess.run(['git', '-C', str(self.repo), 'add', '.'], check=True)
+        (self.repo / 'tools/untracked.sh').write_text('#!/bin/sh\nexit 99\n')
+        self.env['CAPTURE'] = str(self.root / 'shellcheck-arguments')
+        self.script(self.binary / 'shellcheck',
+                    'printf "%s\\n" "$@" > "$CAPTURE"\nexit "${CHECK_STATUS:-0}"')
+        def run():
+            return subprocess.run([str(self.ci / 'shellcheck.sh')], env=self.env,
+                                  text=True, capture_output=True, timeout=10)
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        arguments = Path(self.env['CAPTURE']).read_text().splitlines()
+        self.assertIn('--severity=warning', arguments)
+        self.assertIn('tools/entrypoint', arguments)
+        self.assertIn('tests/sample.sh', arguments)
+        self.assertNotIn('tools/not-shell', arguments)
+        self.assertNotIn('tools/untracked.sh', arguments)
+        self.assertNotIn('tools/third_party/ignored.sh', arguments)
+        self.env['CHECK_STATUS'] = '1'
+        self.assertNotEqual(run().returncode, 0)
+        (self.binary / 'shellcheck').unlink()
+        self.assertNotEqual(run().returncode, 0)
+
+    @unittest.skipUnless(shutil.which('shellcheck'), 'ShellCheck is not installed')
+    def test_shellcheck_rejects_unquoted_expansion(self):
+        (self.binary / 'shellcheck').symlink_to(shutil.which('shellcheck'))
+        path = self.repo / 'tests/fixture.sh'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
+        path.write_text('#!/bin/sh\nvalue="two words"\nprintf "%s\\n" "$value"\n')
+        subprocess.run(['git', '-C', str(self.repo), 'add', 'tests/fixture.sh'], check=True)
+        command = [str(self.ci / 'shellcheck.sh')]
+        result = subprocess.run(command, env=self.env, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        path.write_text(path.read_text().replace('"$value"', '$value'))
+        result = subprocess.run(command, env=self.env, text=True, capture_output=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('SC2086', result.stdout)
 
 
 class RequiredEvidence(unittest.TestCase):

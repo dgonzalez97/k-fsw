@@ -69,7 +69,7 @@ jobs:
         run: python3 ./k-fsw/tools/ci/golden.py
 
   quality:
-    name: QUALITY / clang-format + cppcheck + ruff
+    name: QUALITY / clang-format + cppcheck + ruff + ShellCheck
     runs-on: ubuntu-24.04
 
     steps:
@@ -81,7 +81,7 @@ jobs:
       - name: Set up the workspace
         uses: ./k-fsw/.github/actions/workspace
         with:
-          packages: cppcheck
+          packages: cppcheck shellcheck
           requirements: k-fsw/tools/ci/requirements.txt
 
       - name: Check source quality
@@ -102,9 +102,27 @@ jobs:
 
       - name: Set up the workspace
         uses: ./k-fsw/.github/actions/workspace
+        with:
+          requirements: k-fsw/tools/ci/analysis-requirements.txt
 
       - name: Run unit tests
         run: ./k-fsw/tools/ci/unit.sh
+
+      - name: Analyse unit-test C compilation variants
+        run: ./k-fsw/tools/ci/codechecker.sh --tests-only build/twister
+
+      - name: Upload the test analysis report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: codechecker-tests-report
+          path: |
+            build/codechecker-tests/html
+            build/codechecker-tests/reports.txt
+            build/codechecker-tests/analyze.log
+            build/codechecker-tests/compile_commands.json
+            build/codechecker-tests/tidyargs.txt
+          if-no-files-found: ignore
 
       - name: Upload Twister diagnostics
         if: failure()
@@ -181,10 +199,7 @@ jobs:
       - name: Set up the workspace
         uses: ./k-fsw/.github/actions/workspace
         with:
-          toolchains: arm-zephyr-eabi
-
-      - name: Install CodeChecker and clang-tidy
-        run: pip install codechecker clang-tidy
+          requirements: k-fsw/tools/ci/analysis-requirements.txt
 
       - name: Analyse the NUCLEO image and the services it leaves out
         run: ./k-fsw/tools/ci/codechecker.sh

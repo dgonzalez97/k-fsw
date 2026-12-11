@@ -217,4 +217,6 @@ cppcheck \
 	"${module_include_args[@]}" \
 	"${analysis_sources[@]}"
 
+bash "$KFSW_CI_DIR/shellcheck.sh"
+
 echo "QUALITY RESULT: PASS"

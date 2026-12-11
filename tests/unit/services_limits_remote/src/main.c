@@ -181,6 +181,7 @@ static void before(void *fixture)
 ZTEST_SUITE(limits_remote, NULL, setup, before, NULL, NULL);
 
 DEFINE_FFF_GLOBALS;
+/* NOLINTNEXTLINE(bugprone-sizeof-expression) FFF copies pointer argument values. */
 FAKE_VALUE_FUNC(int, __wrap_kfsw_param_remote_get_many_until, uint16_t, const char *const *, size_t,
 		struct kfsw_param_value *, int64_t);
 
