@@ -7,6 +7,48 @@
 # board-only tests stay null until timed on the bench.
 
 tests:
+  - id: watchdog.hosted-application-recovery
+    suite: Watchdog
+    test: A Stalled Application Resets And Returns Over CSP
+    purpose: >
+      Suspends the watched application thread, requires feed withdrawal and
+      watchdog restart, then reads the reset cause over a reconnected PTY KISS
+      link. native_sim reports software reset; this is no silicon watchdog evidence.
+    tags: [software, watchdog, recovery, csp]
+    requirements: [WDG-060, watchdog.recovery.hosted]
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "The hosted linux-recovery watchdog image and standard kfsw-ops build are available."
+      - "socat and the hosted ground Python dependencies are installed."
+    evidence:
+      - "Pass marker WATCHDOG RECOVERY RESULT: PASS (software only)."
+      - "Healthy feed control, app feed withdrawal, fresh boot and bidirectional CSP replies."
+      - "Remote boot_reset_cause = 0x00000002, the simulator software cause."
+      - "watchdog-recovery.out and watchdog-recovery/ retain node and bridge logs."
+
+  - id: filesystem.hosted-corrupt-media
+    suite: Filesystem
+    test: Corrupt LittleFS Leaves The Node Commandable
+    purpose: >
+      Corrupts only a stopped test node's LittleFS partition after a healthy
+      write control. Two degraded boots answer CSP commands, refuse storage
+      operations and preserve the corrupt partition without formatting it.
+    tags: [software, filesystem, recovery, csp]
+    requirements: [FILE-060, filesystem.recovery.hosted]
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "The standard hosted flight image uses the reference plain LittleFS layout."
+      - "socat and the hosted ground Python dependencies are installed."
+    evidence:
+      - "Pass marker FILESYSTEM RECOVERY RESULT: PASS (software only)."
+      - "Degraded service markers, remote storage_mounted = 0 and accepted ground watchdog feeds."
+      - "Partition SHA256 remains unchanged across both degraded boots."
+      - "filesystem-recovery.out and filesystem-recovery/ retain node and bridge logs and private media."
+
   - id: boot.nucleo-boot-ready
     suite: Boot
     test: NUCLEO Reports Boot And Ready

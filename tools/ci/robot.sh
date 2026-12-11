@@ -45,6 +45,10 @@ KFSW_EXTRA_CONF_FILE="$KFSW_REPO_DIR/tests/config/param-fixtures.conf;$KFSW_REPO
 	"$KFSW_CI_DIR/build.sh" linux
 KFSW_BUILD_DIR="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-node2" \
 	KFSW_PRISTINE=always "$KFSW_REPO_DIR/tests/build-linux-node2.sh"
+KFSW_BUILD_DIR="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-recovery" \
+	KFSW_EXTRA_CONF_FILE="$KFSW_REPO_DIR/tests/config/linux-rx-stall.conf" \
+	KFSW_EXTRA_DTC_OVERLAY_FILE="$KFSW_REPO_DIR/tests/config/linux-watchdog.overlay" \
+	"$KFSW_CI_DIR/build.sh" linux
 
 echo "ROBOT: execute every software-compatible scenario"
 robot_status=0

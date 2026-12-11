@@ -13,10 +13,14 @@ spec.loader.exec_module(wire)
 
 
 class NativeNode:
-    def __init__(self, executable, output, flash=None):
+    def __init__(self, executable, output, flash=None, expected_services='ok'):
+        if expected_services not in ('ok', 'degraded'):
+            raise ValueError('expected_services must be ok or degraded')
         self.executable = Path(executable).resolve()
         self.output = Path(output).resolve()
         self.flash = Path(flash).resolve() if flash else self.output / 'flash.bin'
+        self.services_pattern = (r'@SERVICES ok failures=0\b' if expected_services == 'ok'
+                                 else r'@SERVICES degraded failures=[1-9][0-9]*\b')
 
     def __enter__(self):
         self.output.mkdir(parents=True, exist_ok=False)
@@ -27,7 +31,7 @@ class NativeNode:
                                         stdout=self.stream, stderr=subprocess.STDOUT, text=True)
         try:
             self.wait(r'@READY ')
-            self.wait(r'@SERVICES ok failures=0')
+            self.wait(self.services_pattern)
             self.device = self.wait(r'uart_1 connected to pseudotty: (\S+)')[1]
         except BaseException:
             self.__exit__(None, None, None)

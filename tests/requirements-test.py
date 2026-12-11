@@ -497,8 +497,9 @@ class PublicRequirements(unittest.TestCase):
                 self.assertNotEqual(record['id'], 'FILE-040')
                 if any(v['test'] == 'none' for v in record['verification']):
                     missing.add(record['id'])
-        self.assertTrue({'BOOT-090', 'RECOV-050', 'RECOV-060', 'FILE-060', 'FILE-080',
-                         'WDG-060', 'WDG-090', 'WDG-100'} <= missing)
+        self.assertTrue({'BOOT-090', 'RECOV-050', 'RECOV-060', 'FILE-080',
+                         'WDG-090', 'WDG-100'} <= missing)
+        self.assertFalse({'WDG-060', 'FILE-060'} & missing)
 
 
 if __name__ == '__main__':
