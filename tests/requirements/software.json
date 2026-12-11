@@ -13,6 +13,54 @@
       "suite": ["Hil", "Terminal"],
       "test": "KFSW Linux Persists Parameters Across Restart",
       "source": "tests/hil/terminal.robot"
+    },
+    {
+      "id": "fwu.interrupted.ftp.erase-1",
+      "suite": ["Hil", "Fwu"],
+      "test": "Hosted FTP Update Recovers After Erased Page 1",
+      "source": "tests/hil/fwu.robot"
+    },
+    {
+      "id": "fwu.interrupted.ftp.erase-80",
+      "suite": ["Hil", "Fwu"],
+      "test": "Hosted FTP Update Recovers After Erased Page 80",
+      "source": "tests/hil/fwu.robot"
+    },
+    {
+      "id": "fwu.interrupted.ftp.write-512",
+      "suite": ["Hil", "Fwu"],
+      "test": "Hosted FTP Update Recovers After Written Byte 512",
+      "source": "tests/hil/fwu.robot"
+    },
+    {
+      "id": "fwu.interrupted.ftp.write-65536",
+      "suite": ["Hil", "Fwu"],
+      "test": "Hosted FTP Update Recovers After Written Byte 65536",
+      "source": "tests/hil/fwu.robot"
+    },
+    {
+      "id": "fwu.interrupted.lite.erase-1",
+      "suite": ["Hil", "Fwu"],
+      "test": "Hosted Lite Update Recovers After Erased Page 1",
+      "source": "tests/hil/fwu.robot"
+    },
+    {
+      "id": "fwu.interrupted.lite.erase-80",
+      "suite": ["Hil", "Fwu"],
+      "test": "Hosted Lite Update Recovers After Erased Page 80",
+      "source": "tests/hil/fwu.robot"
+    },
+    {
+      "id": "fwu.interrupted.lite.write-512",
+      "suite": ["Hil", "Fwu"],
+      "test": "Hosted Lite Update Recovers After Written Byte 512",
+      "source": "tests/hil/fwu.robot"
+    },
+    {
+      "id": "fwu.interrupted.lite.write-65536",
+      "suite": ["Hil", "Fwu"],
+      "test": "Hosted Lite Update Recovers After Written Byte 65536",
+      "source": "tests/hil/fwu.robot"
     }
   ]
 }
