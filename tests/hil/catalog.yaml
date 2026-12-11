@@ -1728,6 +1728,33 @@ tests:
     - A PASS line for each ftp and lite reset at erase 1, erase 80, write 512, and write 65536.
     - Evidence JSON, hashes and reset captures in the output directory argument.
 
+  - id: script.tests.hil.fwu.can-campaign
+    kind: script
+    path: tests/hil/fwu/can-campaign.py
+    purpose: Captures and verifies all 1 MiB of starting flash, runs the CAN update phases, then
+      restores and verifies the backup after success, failure or interruption.
+    tags:
+    - physical
+    - nucleo
+    - can
+    - fwu
+    requirements: []
+    hardware:
+    - nucleo
+    - can-adapter
+    - st-link
+    duration_s: null
+    destructive: true
+    preconditions:
+    - Confirmed baseline, distinct signed candidate and matching revision, prebuilt CAN ground,
+      selected ST-LINK probe and stable /dev/serial/by-id debug console.
+    - Human-confirmed wiring, termination, 500 kbit/s bus and txqueuelen at least 1000.
+    - The run may install and reboot images; keep backup.bin for manual recovery if restoration fails.
+    evidence:
+    - 'Pass marker CAN CAMPAIGN: PASS restoration=PASS.'
+    - campaign.json phase/image identities, full backup/restored readbacks and OpenOCD logs.
+    - Physical execution remains pending until human-observed bench evidence is retained.
+
   - id: script.tests.hil.fwu.can-update
     kind: script
     path: tests/hil/fwu/can-update.py

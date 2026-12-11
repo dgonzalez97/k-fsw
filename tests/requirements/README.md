@@ -105,6 +105,28 @@ version. `KFSW_IMAGE_VERSION` sets that signing version only in a release build.
 Preserve the actual `.config`, ELF, signed image and bootloader hashes with the
 build logs. Keep private signing keys out of evidence bundles.
 
+Run the hosted behavior check on each hosted companion. It refuses an image
+whose configuration differs from the profile, and records the image,
+configuration and source identities with `evidence_kind` `hosted`:
+
+```bash
+for profile in minimal obc; do
+  python3 k-fsw/tests/reference-smoke.py \
+    --executable "$B/$profile-hosted/linux/zephyr/zephyr.exe" \
+    --profile "$profile" --output "$B/$profile-hosted/smoke"
+done
+```
+
+It covers status, storage, both updater status commands, PARAM refusal and
+restart persistence, and the mission commands (absent in minimal, present in
+OBC). Each output contains a private executable/configuration/DTS copy, raw logs,
+a private emulated flash shared across two process starts, and `record.json`.
+The record includes failed command attempts and launch/interruption failures.
+It rechecks captured and original inputs before PASS. Use a new output directory
+for every attempt. It does not transfer files or updates. Source identities are
+observed at execution; retain build commands, logs, tool versions and source
+snapshots separately to establish which inputs produced those artifacts.
+
 The checker requires every declared setting, including `CONFIG_BOARD_TARGET`,
 to match the resolved `.config`.
 It rejects duplicate or malformed input and reports all value mismatches.
@@ -123,6 +145,36 @@ paths, both update paths, trial/confirm/revert where applicable, and separate
 idle/loaded results. Updates need baseline, candidate and post-boot identities.
 Board tests also require observed CAN and UART/KISS results and restoration of
 the saved initial state. Hosted results cannot supply that physical evidence.
+
+## Reference campaign required cases
+
+Each row needs its own actual execution record for the selected image. Unit and
+composition fixtures exercise separate images and cannot fill a reference-image
+row. The inventory records coverage and outstanding obligations, not a PASS
+claim; check the retained record's result, artifact hashes and raw logs.
+
+| Required case | Runner | Evidence kind | Coverage or pending work |
+| --- | --- | --- | --- |
+| Required/forbidden resolved settings | `tools/ci/profile-config.py`, four profile names | Build | All four selections require fresh build records. |
+| Startup, storage self-test, updater status | `tests/reference-smoke.py` | Hosted | Both selected hosted executables; recorded per run. |
+| PARAM range refusal and persistence over restart | `tests/reference-smoke.py` | Hosted | Invalid write leaves value unchanged; second process loads the saved value. |
+| Mission command selection | `tests/reference-smoke.py` | Hosted | Minimal absence and OBC availability only. |
+| Filesystem retention, path/capacity errors; FTP missing/invalid/oversized/read-only paths, retry and interruption | Existing storage/FTP fixtures, selected-image campaign still needed | Hosted and physical separately | OPEN for the selected reference binaries. |
+| Invalid/incomplete/wrong update images, ownership/BUSY, conflicting requests, retry and cleanup | Existing FWU unit/composition fixtures; selected-image cases still needed | Hosted and physical separately | OPEN for selected reference images; status commands do not cover these. |
+| FTP and lite trial, revert and confirm, signed phase identities | `tests/hil/fwu/can-update.py` within `can-campaign.py` | Physical | HIL: NOT RUN. Hosted images have no MCUboot swap. |
+| Complete flash backup, installed-image checks and verified restoration | `tests/hil/fwu/can-campaign.py` | Physical | HIL: NOT RUN; offline tests do not establish physical restoration. |
+| Idle/load timing, transfer verification and OBC HK progress | `tests/hil/fwu/can-acceptance.py` | Physical | HIL: NOT RUN. Twenty idle pairs precede target transfers and fixture HK setup. |
+| Firmware transfer under load, with validation/activation/reboot in controlled phases | Update/load fixtures need selected-image orchestration | Hosted and physical separately | OPEN; the existing runners do not combine this workload. |
+| Interrupted secondary-slot uploads | Instrumented OBC interruption fixture | Physical | HIL: NOT RUN; requires separate enclosing backup/restoration. |
+| OBC HK, events/journal, procedures/schedules, limits, resource monitor, supervision and allowlist functional/negative cases | Existing service fixtures; selected-image campaign still needed | Hosted and physical separately | OPEN; command availability is not functional acceptance. |
+| CAN and UART/KISS effective routes, counters, bidirectional ping and functional negatives | Board acceptance, normal and Golden where present | Physical | HIL: NOT RUN, both links required. |
+
+Load conditions include persisted target activity found at entry. Interleaved
+command maxima are observations, not mission deadline guarantees; latency limits
+remain unspecified. Load and interruption campaigns need their own complete
+starting-state backup and verified restoration. Memory comparison and RTC/PPS
+hardware evidence remain deferred. Robot and integration run in the parent
+validation stage; they must use the final source state and retain their results.
 
 ## Release tooling requirements
 

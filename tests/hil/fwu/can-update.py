@@ -3,12 +3,14 @@
 
 import argparse
 from contextlib import ExitStack
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import select
+import signal
 import subprocess
 import sys
 import termios
@@ -150,16 +152,11 @@ def check_trial(ground, board, expected_revision):
     compare(ground, "/before.bin", "/readback.bin")
 
 
-def run_test(arguments, output):
-    repo = Path(__file__).resolve().parents[3]
-    before = can_state(arguments.interface)
-    check_can(before, arguments.interface)
-    (output / "can-before.json").write_text(json.dumps(before, indent=2))
-    image = arguments.image.resolve()
-    (output / "image.sha256").write_text(hashlib.sha256(image.read_bytes()).hexdigest() + "\n")
+def source_identities(repo):
+    """Identify this checkout and its siblings, whatever the checkout is called."""
     sources = {}
     for name in ("k-fsw", "kfsw-platform", "kfsw-services", "kfsw-comms", "kfsw-modules"):
-        source = repo.parent / name
+        source = repo if name == "k-fsw" else repo.parent / name
         revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
         diff = subprocess.check_output(["git", "-C", str(source), "diff", "HEAD", "--"])
         untracked = subprocess.check_output([
@@ -167,6 +164,39 @@ def run_test(arguments, output):
         sources[name] = {"commit": revision, "diff_sha256": hashlib.sha256(diff).hexdigest(),
                          "untracked": {path: hashlib.sha256((source / path).read_bytes()).hexdigest()
                                        for path in untracked if (source / path).is_file()}}
+    return sources
+
+
+def record_phase(output, phases, name, **observed):
+    """Written after each passed phase, so a later failure loses nothing."""
+    phases.append({"phase": name, "observed_utc": datetime.now(timezone.utc).isoformat(), **observed})
+    pending = output / "phases.json.tmp"
+    pending.write_text(json.dumps(phases, indent=2) + "\n")
+    pending.replace(output / "phases.json")
+
+
+def activate(ground, board, timeout=60):
+    ground.run(f"fwu_lite flash {FLIGHT}", f"Node {FLIGHT} activation accepted;")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = board.run("fwu status", timeout=min(5, max(.1, deadline - time.monotonic())))
+        if (re.search(r"^state: ready$", status, re.MULTILINE) and
+                re.search(r"^swap_scheduled: yes$", status, re.MULTILINE)):
+            return
+        time.sleep(.2)
+    raise RuntimeError("Activation did not reach ready with a scheduled swap; reconcile before retry")
+
+
+def run_test(arguments, output):
+    repo = Path(__file__).resolve().parents[3]
+    before = can_state(arguments.interface)
+    check_can(before, arguments.interface)
+    (output / "can-before.json").write_text(json.dumps(before, indent=2))
+    image = arguments.image.resolve()
+    candidate_sha256 = hashlib.sha256(image.read_bytes()).hexdigest()
+    (output / "image.sha256").write_text(candidate_sha256 + "\n")
+    phases = []
+    sources = source_identities(repo)
     (output / "sources.json").write_text(json.dumps(sources, indent=2) + "\n")
     for label, directory in (("flight", image.parent), ("ground", arguments.ground.resolve().parent)):
         for name in (".config", "zephyr.dts"):
@@ -220,6 +250,10 @@ def run_test(arguments, output):
         ground.run(f"ftp put {FLIGHT} /candidate.bin /boot/firmware_1.bin", "FAIL (-30)")
         read_slot(ground, 1, "/readback.bin")
         compare(ground, "/before.bin", "/readback.bin")
+        baseline = {"revision": original_revision, "slot1": "before"}
+        candidate = {"revision": arguments.revision, "slot1": "candidate",
+                     "image_sha256": candidate_sha256}
+        record_phase(output, phases, "baseline", confirmed=True, **baseline)
 
         print("CAN FWU: FTP upload and readback", flush=True)
         ground.run(f"ftp put {FLIGHT} /candidate.bin /firmware.bin", ": PASS",
@@ -229,6 +263,7 @@ def run_test(arguments, output):
         compare(ground, "/candidate.bin", "/readback.bin")
         board.reboot(arguments.reboot_pin)
         check_trial(ground, board, arguments.revision)
+        record_phase(output, phases, "ftp-trial", confirmed=False, **candidate)
 
         print("CAN FWU: revert without confirmation", flush=True)
         board.reboot(arguments.reboot_pin)
@@ -237,6 +272,8 @@ def run_test(arguments, output):
             raise RuntimeError("The unconfirmed image did not revert")
         read_slot(ground, 1, "/readback.bin")
         compare(ground, "/before.bin", "/readback.bin")
+        board.run("mcuboot", "confirmed: 1")
+        record_phase(output, phases, "reverted", confirmed=True, **baseline)
 
         print("CAN FWU: FWU lite upload and readback", flush=True)
         ground.run(f"fwu_lite send {FLIGHT} {image}", "Upload complete", timeout=600)
@@ -245,9 +282,10 @@ def run_test(arguments, output):
         require(status, "swap_scheduled: no")
         read_slot(ground, 2, "/readback.bin")
         compare(ground, "/candidate.bin", "/readback.bin")
-        ground.run(f"fwu_lite flash {FLIGHT}", f"Node {FLIGHT} image ready; swap scheduled: yes")
+        activate(ground, board)
         board.reboot(arguments.reboot_pin)
         check_trial(ground, board, arguments.revision)
+        record_phase(output, phases, "lite-trial", confirmed=False, **candidate)
 
         print("CAN FWU: confirm and reboot", flush=True)
         board.run("mcuboot confirm")
@@ -258,6 +296,10 @@ def run_test(arguments, output):
             raise RuntimeError("The confirmed image did not remain active")
         read_slot(ground, 2, "/readback.bin")
         compare(ground, "/before.bin", "/readback.bin")
+        board.run("mcuboot", "confirmed: 1")
+        read_slot(ground, 1, "/readback.bin")
+        compare(ground, "/candidate.bin", "/readback.bin")
+        record_phase(output, phases, "confirmed", confirmed=True, **candidate)
         if arguments.stack_check:
             print("CAN FWU: PARAM read and stack margins", flush=True)
             ground.run(f"param listall {FLIGHT}", "param_requests_dropped", timeout=30)
@@ -274,8 +316,12 @@ def run_test(arguments, output):
     print(f"CAN FWU RESULT: PASS logs={output}")
 
 
+def interrupted(number, frame):
+    raise KeyboardInterrupt(f"signal {number}")
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--ground", type=Path, required=True, help="Prebuilt CAN ground executable")
     parser.add_argument("--image", type=Path, required=True, help="Signed candidate image")
     parser.add_argument("--revision", required=True, help="Candidate CSP revision")
@@ -286,6 +332,7 @@ def main():
     parser.add_argument("--interface", default="can0")
     parser.add_argument("--output", type=Path, required=True, help="New directory for logs and readbacks")
     arguments = parser.parse_args()
+    signal.signal(signal.SIGTERM, interrupted)
     if re.fullmatch(r"[0-9]{1,8}", arguments.reboot_pin) is None:
         parser.error("--reboot-pin must contain 1 to 8 digits")
     if not arguments.serial.startswith("/dev/serial/by-id/"):
