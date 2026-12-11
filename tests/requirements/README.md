@@ -132,3 +132,48 @@ requirements and test-file references. Its
 in the quality stage. These records describe verification obligations, while
 the Robot selections above require actual report results. Neither file references
 nor schema validation establish a passing execution result.
+
+## Public requirements and source links
+
+`bootloader/requirements.json`, `watchdog/requirements.json` and
+`filesystem/requirements.json` extend the same schema with the R1 records.
+Their IDs and `status: derived` remain explicit; `FILE-040` is reserved and
+absent. Optional component metadata describes behaviour, failure modes and
+acceptance obligations. Existing boot/update parent mappings, deviations and
+missing verification remain in `boot-update/requirements.json`.
+
+Each requirement uses `description` and a nonempty `verification` list.
+A missing obligation uses `test: none`, its verification `kind`, and a specific
+`reason`, including any planned campaign. Partial links do not replace gaps.
+A physical bench script uses its registered repository path and describes the
+supported invocation or mode in `configuration`. Robot references name the
+source file, leaf suite and exact case; effective `software` and `physical`
+tags must match the declared kind. Robot's parser resolves inherited tags.
+
+R1 C references require `scenario`, naming a key in the nearest `testcase.yaml`,
+and the exact C `suite` and `case`. `configuration` is descriptive text and
+cannot substitute for a scenario. Scenario validation checks the declared key
+and C case; actual compilation and execution must still prove that the case
+runs in that configuration. Python references name one unittest class/method.
+Robot and bench-script backlinks use the existing `tests/hil/catalog.yaml`;
+no extra requirement tags or script headers are needed.
+
+From the repository, using the workspace Python environment:
+
+```bash
+python3 tools/requirement_trace.py --write
+python3 tools/requirement_trace.py --check
+python3 tools/requirement_trace.py tests/requirements/bootloader/requirements.json
+```
+
+`--write` validates all `tests/requirements/*/requirements.json` manifests and
+generates `docs/requirements/index.md`. `--check` validates that complete set,
+rejects duplicate IDs across manifests and checks the page without writing it.
+The positional form still checks one manifest for release-tooling callers.
+`quality.sh` runs the complete check, its regression fixtures and the HIL
+catalog backlink checks. A broken selector or stale generated page fails it.
+
+The page describes available verification and unresolved obligations. A valid
+source link proves neither a passing software run nor physical acceptance.
+`software.json` and `l496.json` remain Robot execution selections consumed by
+`robot-counts.py`; their exact-report result gates are unchanged.

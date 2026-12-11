@@ -16,7 +16,7 @@ metrics report, the ICD check, the golden recovery builds (`golden.py`), then `q
 
 | Stage | Also runs |
 | --- | --- |
-| `quality.sh` | `tests/build-options-test.sh` and `tests/ci-suite-test.py` (the build and CI scripts against stubs), the synthetic F746 proof tests, the release evidence tests and requirement schema/reference checks, ruff, clang-format, the description and health slot checks, cppcheck |
+| `quality.sh` | `tests/build-options-test.sh` and `tests/ci-suite-test.py` (the build and CI scripts against stubs), the synthetic F746 proof tests, the release evidence tests, requirement schema/reference and generated-page checks, ruff, clang-format, the description and health slot checks, cppcheck |
 | `unit.sh` | Twister on both native widths over `tests/unit` and `kfsw-modules/tests`, then the FWU recovery guard and restart check |
 
 The exit status of `all.sh` is the verdict. Every stage prints
@@ -138,6 +138,21 @@ python3 k-fsw/tools/ci/robot-counts.py build/robot/board/board/output.xml \
 
 The optional hash binding of a report to its image and `.config` is in
 `tests/requirements/image-binding.md`; CI does not use it.
+
+@ref requirements publishes the requirement definitions under
+`tests/requirements/*/requirements.json`, including bootloader, watchdog and
+filesystem obligations. `tools/requirement_trace.py --check` runs in
+`quality.sh` and rejects schema errors, duplicate IDs across manifests, missing
+or mismatched source selectors, missing Twister scenarios and an outdated
+generated page. Robot tags are resolved through Robot's parser. The existing
+HIL catalog checker enforces Robot and bench-script backlinks. Regenerate the
+page explicitly with `tools/requirement_trace.py --write` after changing a
+manifest; checking never rewrites it.
+
+These are source-link checks. Execution results come from the existing
+Twister, Robot and bench campaigns. The page retains missing verification,
+partial evidence and deviations; a listed test supplies no execution PASS or
+physical acceptance by itself.
 
 ## Analysis
 
@@ -340,10 +355,10 @@ establish physical acceptance. Preserve bench `.env` files and radio settings,
 and follow the scenario's restoration procedure.
 
 Preserve Robot selection requirement IDs from `tests/requirements/software.json`
-and `l496.json`. Add the full `KFSW-BOOT-nnn` or `KFSW-FWU-nnn` ID whenever
-`tests/requirements/boot-update/requirements.json` names the Robot case as a
-verification. The checker reads those manifests and the release requirement
-manifest using JSON. Every catalog requirement must exist; each explicit Robot
+and `l496.json`. Add each requirement ID exactly as recorded whenever
+`tests/requirements/*/requirements.json` names the Robot case as a
+verification. The checker reads those manifests and the execution selections
+using JSON. Every catalog requirement must exist; each explicit Robot
 verification must match its source file, suite and exact case and have its ID
 in the corresponding catalog entry. Robot IDs must exactly equal the IDs
 derived from those manifests. Script IDs must exactly equal the IDs from

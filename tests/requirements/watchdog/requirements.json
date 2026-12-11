@@ -1,0 +1,308 @@
+{
+  "version": 1,
+  "component": "watchdog",
+  "title": "Watchdog",
+  "summary": "The hardware watchdog resets a node whose threads stop, health decides when to stop feeding it, and the ground watchdog reboots a node nobody has reached. @ref fault_recovery describes the mechanisms.",
+  "behaviour": [
+    "main() arms the hardware watchdog before storage, then health takes over from the platform keep-alive and supervises each startup stage from its own thread.",
+    "Health feeds the watchdog while every watched component reports in time. When one is overdue it writes a `starved` note and stops feeding.",
+    "The feed interval leaves room for two missed feeds inside the watchdog timeout.",
+    "The boot after a watchdog reset reports the watchdog as its cause.",
+    "The ground watchdog (`KFSW_GNDWDT`) restarts its countdown only on a valid feed from another node, and reboots the node when it reaches zero.",
+    "On non-POSIX targets with CONFIG_REBOOT, a fatal error records the available fault address and requests cold reboot. Other configurations halt; watchdog recovery requires an armed watchdog."
+  ],
+  "failure_modes": [
+    {
+      "mode": "A watched thread stops running",
+      "detection": "Its health deadline passes and it reads overdue",
+      "recovery": "Health stops feeding and the watchdog resets the MCU"
+    },
+    {
+      "mode": "Startup hangs in storage",
+      "detection": "Health sees the storage startup budget expire and withdraws feeds",
+      "recovery": "The watchdog resets the MCU, and the reset spends a boot attempt"
+    },
+    {
+      "mode": "Nobody reaches the node over the link",
+      "detection": "No ground feed arrives before the countdown ends",
+      "recovery": "The ground watchdog reboots the node once"
+    },
+    {
+      "mode": "The board has no hardware watchdog",
+      "detection": "Every watchdog call returns `-ENODEV`",
+      "recovery": "Startup reports it, and nothing pretends to feed"
+    },
+    {
+      "mode": "A fatal CPU error",
+      "detection": "The fatal handler records the faulting address",
+      "recovery": "Cold reboot where configured; otherwise halt, with watchdog reset only if armed"
+    }
+  ],
+  "acceptance": [
+    "The watchdog unit suites pass the feed interval, reset cause, absent hardware and hand-over cases.",
+    "Hosted ground cases show a peer feed accepted, the node's own refused, and expiry rebooting the node.",
+    "On the NUCLEO-L496ZG, the watchdog and health bench cases reset the board in an observed run before any physical claim."
+  ],
+  "requirements": [
+    {
+      "id": "BOOT-020",
+      "description": "The watchdog is armed before storage is mounted, so a hang in storage cannot outlive it.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "physical",
+          "test": "tests/hil/boot.robot",
+          "suite": "Boot",
+          "case": "NUCLEO Reports Boot And Ready"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_startup_supervision/src/main.c",
+          "scenario": "kfsw.services.startup_supervision.stage_expiry",
+          "suite": "startup_supervision",
+          "case": "test_an_expired_stage_latches_and_starves",
+          "configuration": "Supervisor times storage and withdraws feeds on expiry; simulated watchdog, no physical reset proof."
+        }
+      ]
+    },
+    {
+      "id": "WDG-010",
+      "description": "The feed interval leaves room for two missed feeds before the watchdog timeout, and is never zero.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_watchdog/src/main.c",
+          "scenario": "kfsw.platform.watchdog",
+          "suite": "platform_watchdog",
+          "case": "test_feed_interval_leaves_room_for_two_misses"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_watchdog/src/main.c",
+          "scenario": "kfsw.platform.watchdog",
+          "suite": "platform_watchdog",
+          "case": "test_feed_interval_never_zero"
+        }
+      ]
+    },
+    {
+      "id": "WDG-020",
+      "description": "When the feed stops, the watchdog resets the MCU within its timeout.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "physical",
+          "test": "tests/hil/watchdog/watchdog-reset.sh",
+          "configuration": "Feed withdrawal, bounded reset and watchdog reset-cause campaign."
+        }
+      ]
+    },
+    {
+      "id": "WDG-030",
+      "description": "The boot after a watchdog reset names the watchdog as its cause, even when other cause bits are set.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_watchdog/src/main.c",
+          "scenario": "kfsw.platform.watchdog",
+          "suite": "platform_watchdog",
+          "case": "test_watchdog_cause_is_recognized_among_others"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_watchdog/src/main.c",
+          "scenario": "kfsw.platform.watchdog",
+          "suite": "platform_watchdog",
+          "case": "test_cause_name_prefers_the_watchdog"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/watchdog/watchdog-reset.sh",
+          "configuration": "Observe reset cause after feed withdrawal."
+        }
+      ]
+    },
+    {
+      "id": "WDG-040",
+      "description": "The hand-over from the startup keep-alive to health leaves no window without a feed.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_watchdog_device/src/main.c",
+          "scenario": "kfsw.platform.watchdog_device",
+          "suite": "platform_watchdog_device",
+          "case": "test_handover_drains_the_preempted_keepalive"
+        }
+      ]
+    },
+    {
+      "id": "WDG-050",
+      "description": "A board without a hardware watchdog reports it as absent, and nothing pretends to feed it.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_watchdog/src/main.c",
+          "scenario": "kfsw.platform.watchdog",
+          "suite": "platform_watchdog",
+          "case": "test_absent_hardware_is_reported_not_pretended"
+        }
+      ]
+    },
+    {
+      "id": "WDG-060",
+      "description": "A watched component that is overdue stops the watchdog feed.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_health/src/main.c",
+          "scenario": "kfsw.services.health",
+          "suite": "services_health",
+          "case": "test_a_component_is_late_before_it_is_overdue",
+          "configuration": "Base health scenario; deadline evaluation without parameter variant."
+        },
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Demonstrate feed withdrawal for an overdue registered runtime application component; deadline unit checks and queue-starvation tests provide partial evidence only (planned: H1)."
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/health/health-reset.sh",
+          "configuration": "Overdue registered runtime component and observed feed-withdrawal reset."
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_startup_supervision/src/main.c",
+          "scenario": "kfsw.services.startup_supervision.queue_blocked",
+          "suite": "startup_supervision",
+          "case": "test_a_stalled_system_workqueue_is_diagnosed",
+          "configuration": "System-workqueue starvation only; separate overdue application-component obligation remains."
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_startup_supervision/src/main.c",
+          "scenario": "kfsw.services.startup_supervision.queue_busy",
+          "suite": "startup_supervision",
+          "case": "test_a_stalled_system_workqueue_is_diagnosed",
+          "configuration": "System-workqueue starvation only; separate overdue application-component obligation remains."
+        }
+      ]
+    },
+    {
+      "id": "HEALTH-020",
+      "description": "Silence from the ground beyond the configured window reboots the node.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/hil/ground-services.robot",
+          "suite": "Ground-Services",
+          "case": "Silence Expires The Ground Watchdog And Reboots The Node"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_gndwdt/src/main.c",
+          "scenario": "kfsw.services.gndwdt",
+          "suite": "services_gndwdt",
+          "case": "test_expiry_resets_the_node_once"
+        }
+      ]
+    },
+    {
+      "id": "HEALTH-030",
+      "description": "The ground watchdog accepts a peer's check-in and refuses the node's own, so a node cannot keep itself alive.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/hil/ground.robot",
+          "suite": "Ground",
+          "case": "Ground Watchdog Accepts A Peer And Refuses Itself"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_gndwdt/src/main.c",
+          "scenario": "kfsw.services.gndwdt",
+          "suite": "services_gndwdt",
+          "case": "test_wrong_word_and_local_calls_do_not_feed"
+        }
+      ]
+    },
+    {
+      "id": "WDG-070",
+      "description": "Disarming or reconfiguring the ground watchdog, or a feed with the wrong identifier, count or type, does not restart its countdown.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_gndwdt/src/main.c",
+          "scenario": "kfsw.services.gndwdt",
+          "suite": "services_gndwdt",
+          "case": "test_disarming_and_configuration_do_not_feed"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_gndwdt/src/main.c",
+          "scenario": "kfsw.services.gndwdt",
+          "suite": "services_gndwdt",
+          "case": "test_wrong_id_count_and_type_do_not_feed"
+        }
+      ]
+    },
+    {
+      "id": "WDG-080",
+      "description": "The ground watchdog refuses a timeout outside its configured bounds.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_gndwdt/src/main.c",
+          "scenario": "kfsw.services.gndwdt",
+          "suite": "services_gndwdt",
+          "case": "test_timeout_bounds_are_enforced"
+        }
+      ]
+    },
+    {
+      "id": "WDG-090",
+      "description": "The reference Golden and flight images use the same compiled default ground-watchdog timeout. Independently changed runtime parameters need not match.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/golden-test.py",
+          "suite": "GoldenComposition",
+          "case": "test_nucleo_golden_resolved_configuration",
+          "configuration": "Partial composition regression only; it checks GNDWDT enablement, not equality of resolved default timeouts."
+        },
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Compare resolved default ground-watchdog timeouts in reference flight and Golden builds (planned: H1)."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Observe ground-watchdog runtime expiry in Golden and flight independently; composition checks do not prove runtime behavior."
+        }
+      ]
+    },
+    {
+      "id": "WDG-100",
+      "description": "On non-POSIX targets with CONFIG_REBOOT, the fatal handler records the available fault address and requests cold reboot. Other configurations halt; watchdog recovery requires an armed watchdog.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Exercise fatal recovery and retained diagnostics on hardware, including the configured cold-reboot path and watchdog dependence of halt-only configurations."
+        }
+      ]
+    }
+  ]
+}

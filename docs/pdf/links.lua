@@ -15,6 +15,7 @@ local references = {
   development = { "Contributing", "development" },
   firmware_update = { "Firmware update", "firmware_update" },
   testing = { "Testing", "testing" },
+  requirements = { "Requirements", "requirements" },
   project_status = { "Project status", "project_status" },
   api_reference = { "generated API reference", nil },
   kfsw_comms = { "generated communications API reference", nil },

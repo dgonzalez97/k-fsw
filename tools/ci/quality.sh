@@ -21,9 +21,7 @@ quality_python="$KFSW_WORKSPACE_ROOT/.venv/bin/python"
 echo "QUALITY: HIL descriptions"
 "$quality_python" "$KFSW_REPO_DIR/tests/hil-descriptions-test.py"
 echo "QUALITY: release evidence and requirement traceability"
-"$quality_python" "$KFSW_REPO_DIR/tools/requirement_trace.py"
-"$quality_python" "$KFSW_REPO_DIR/tools/requirement_trace.py" \
-	"$KFSW_REPO_DIR/tests/requirements/boot-update/requirements.json"
+"$quality_python" "$KFSW_REPO_DIR/tools/requirement_trace.py" --check
 "$quality_python" "$KFSW_REPO_DIR/tests/requirements-test.py"
 "$quality_python" "$KFSW_REPO_DIR/tests/release-test.py"
 echo "QUALITY: CAN load fixture tests"

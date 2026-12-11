@@ -1,0 +1,267 @@
+{
+  "version": 1,
+  "component": "filesystem",
+  "title": "Filesystem",
+  "summary": "`kfsw-platform` mounts LittleFS at `/kfsw` and a RAM disk at `/kfsw/tmp`. Services save small records through atomic snapshots, and file transfer moves files over the link. @ref persistence describes the layout.",
+  "behaviour": [
+    "Startup mounts `/kfsw` and reports it ready and writable. Media that is not fully erased is never formatted.",
+    "A failed mount counts as a startup failure: the node prints `@SERVICES degraded` and stays commandable.",
+    "A small record is written to a temporary file, synced and renamed over the old one; interrupted replacement must recover a complete old or new record.",
+    "Each record carries a CRC32. A damaged one is refused and the compiled defaults stay.",
+    "`/kfsw/tmp` is formatted at every boot.",
+    "File transfer reads and writes only inside its root, and an interrupted transfer continues where it stopped."
+  ],
+  "failure_modes": [
+    {
+      "mode": "The volume holds data that is not LittleFS, or is corrupt",
+      "detection": "The mount fails",
+      "recovery": "Nothing is formatted; the node runs degraded without storage and reports it"
+    },
+    {
+      "mode": "Power is cut during a write",
+      "detection": "The temporary file or the ZMS record is incomplete",
+      "recovery": "Recover a complete old or new record; failure before atomic commit preserves the previous record"
+    },
+    {
+      "mode": "A record is damaged or truncated",
+      "detection": "The CRC32 or length check fails at load",
+      "recovery": "The record is refused and the compiled defaults stay"
+    },
+    {
+      "mode": "The volume fills up",
+      "detection": "Writes return an error",
+      "recovery": "The volume still remounts with its files"
+    },
+    {
+      "mode": "The link drops during a transfer",
+      "detection": "The transfer stalls or loses bytes",
+      "recovery": "The transfer continues from where it stopped"
+    },
+    {
+      "mode": "A request names a path outside the transfer root",
+      "detection": "The server checks every path",
+      "recovery": "The request is refused"
+    }
+  ],
+  "acceptance": [
+    "The hosted terminal shows storage ready and writable, and parameters back after a restart.",
+    "The storage and persistence unit suites pass their refusal to format, cut write, damaged record and full volume cases.",
+    "Hosted ground cases move a file both ways, across a link that drops bytes and across the end of a pass."
+  ],
+  "requirements": [
+    {
+      "id": "FILE-010",
+      "description": "Storage comes up ready and writable, and says so.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/hil/terminal.robot",
+          "suite": "Terminal",
+          "case": "KFSW Linux Storage Is Ready And Writable"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_storage/src/main.c",
+          "scenario": "kfsw.platform.storage",
+          "suite": "platform_storage",
+          "case": "test_basic_file_operation"
+        }
+      ]
+    },
+    {
+      "id": "FILE-020",
+      "description": "A file crosses the link in both directions and arrives identical.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/hil/ground.robot",
+          "suite": "Ground",
+          "case": "A File Crosses The Ground Pair Both Ways"
+        }
+      ]
+    },
+    {
+      "id": "FILE-030",
+      "description": "A transfer interrupted mid-way continues from where it stopped rather than starting again, in both directions.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/hil/ground.robot",
+          "suite": "Ground",
+          "case": "A Download Continues After The Pass Ends"
+        },
+        {
+          "kind": "software",
+          "test": "tests/hil/ground.robot",
+          "suite": "Ground",
+          "case": "A File Crosses A Link That Drops Bytes"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_ftp_transfer/src/main.c",
+          "scenario": "kfsw.services.ftp_transfer",
+          "suite": "services_ftp_transfer",
+          "case": "test_an_interrupted_upload_is_continued_from_its_partial"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_ftp_server/src/main.c",
+          "scenario": "kfsw.services.ftp.server",
+          "suite": "kfsw_ftp_server",
+          "case": "test_an_upload_is_offered_the_partial_it_left_behind"
+        }
+      ]
+    },
+    {
+      "id": "FILE-050",
+      "description": "Storage never formats media that is not fully erased.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_storage/src/main.c",
+          "scenario": "kfsw.platform.storage",
+          "suite": "platform_storage",
+          "case": "test_corrupt_non_erased_media_is_not_formatted"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_storage_zms/src/main.c",
+          "scenario": "kfsw.platform.storage_zms",
+          "suite": "storage_zms",
+          "case": "test_mount_refuses_corrupt_littlefs_without_changes"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_storage_zms/src/main.c",
+          "scenario": "kfsw.platform.storage_zms",
+          "suite": "storage_zms",
+          "case": "test_mount_refuses_unknown_media_without_changes"
+        }
+      ]
+    },
+    {
+      "id": "FILE-060",
+      "description": "A failed mount leaves the node running, reporting `@SERVICES degraded` and answering CSP.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "No hosted case boots a node whose flash file is corrupt (planned: H1)"
+        }
+      ]
+    },
+    {
+      "id": "FILE-070",
+      "description": "Saved data survives a restart.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/hil/terminal.robot",
+          "suite": "Terminal",
+          "case": "KFSW Linux Persists Parameters Across Restart"
+        }
+      ]
+    },
+    {
+      "id": "FILE-080",
+      "description": "Interrupted record replacement recovers a complete old or new record; failure before atomic commit preserves the previous record.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_storage_zms/src/main.c",
+          "scenario": "kfsw.platform.storage_zms",
+          "suite": "storage_zms",
+          "case": "test_interrupted_append"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_storage_zms/src/main.c",
+          "scenario": "kfsw.platform.storage_zms",
+          "suite": "storage_zms",
+          "case": "test_interrupted_gc"
+        },
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "The cut-point cases cover the ZMS backend only; the plain LittleFS snapshot rename has no case (planned: H1)"
+        }
+      ]
+    },
+    {
+      "id": "FILE-090",
+      "description": "A damaged or truncated record is refused, and the compiled defaults stay.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_param_persistence/src/main.c",
+          "scenario": "kfsw.services.param_persistence",
+          "suite": "param_persistence",
+          "case": "test_crc_and_truncation_are_rejected_without_changes"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_hk_persistence/src/main.c",
+          "scenario": "kfsw.services.hk.persistence",
+          "suite": "kfsw_hk_persistence",
+          "case": "test_a_damaged_file_is_refused"
+        }
+      ]
+    },
+    {
+      "id": "FILE-100",
+      "description": "`/kfsw/tmp` is empty at every boot.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_storage/src/main.c",
+          "scenario": "kfsw.platform.storage",
+          "suite": "platform_storage",
+          "case": "test_tmp_starts_empty"
+        }
+      ]
+    },
+    {
+      "id": "FILE-110",
+      "description": "A volume filled to capacity still remounts with its files.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_storage_zms/src/main.c",
+          "scenario": "kfsw.platform.storage_zms",
+          "suite": "storage_zms",
+          "case": "test_littlefs_tree_full_and_remount"
+        }
+      ]
+    },
+    {
+      "id": "FILE-120",
+      "description": "File transfer stays inside its root and refuses to remove a root or an invalid path.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/hil/terminal.robot",
+          "suite": "Terminal",
+          "case": "KFSW Linux Transfers Files Through Remote CSP Node"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_ftp_server/src/main.c",
+          "scenario": "kfsw.services.ftp.server",
+          "suite": "kfsw_ftp_server",
+          "case": "test_remove_refuses_roots_and_invalid_paths"
+        }
+      ]
+    }
+  ]
+}

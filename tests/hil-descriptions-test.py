@@ -641,6 +641,7 @@ class ProjectCatalogTest(unittest.TestCase):
     def manifest(self, name, data):
         import json
 
+        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
         (self.root / name).write_text(json.dumps(data))
 
     def test_mixed_catalog_and_legacy_normalization(self):
@@ -986,6 +987,7 @@ class ProjectCatalogTest(unittest.TestCase):
         self.assertEqual(
             set(robot["fwu.can-both-images"]["requirements"]),
             {
+                "BOOT-060",
                 "KFSW-BOOT-003",
                 "KFSW-BOOT-004",
                 "KFSW-BOOT-005",
@@ -995,6 +997,52 @@ class ProjectCatalogTest(unittest.TestCase):
                 "KFSW-FWU-015",
             },
         )
+
+    def test_r1_manifest_backlinks(self):
+        verification = {"kind": "physical", "test": "tests/hil/boot.robot",
+                        "suite": "Boot", "case": self.item["test"]}
+        record = {"id": "BOOT-010", "verification": [verification]}
+        self.manifest("tests/requirements/bootloader/requirements.json",
+                      {"requirements": [record]})
+        self.write(self.item, self.script)
+        self.assertIn("BOOT-010: catalog link missing", self.check()[0])
+        self.write(dict(self.item, requirements=["BOOT-010"]), self.script)
+        self.assertEqual(self.check(), ("ok\n", 0))
+        self.write(dict(self.item, requirements=["BOOT-010"]),
+                   dict(self.script, requirements=["BOOT-010"]))
+        self.assertIn("unbacked requirement: BOOT-010", self.check()[0])
+        record["verification"] = [{"kind": "physical", "test": self.script["path"]}]
+        self.manifest("tests/requirements/bootloader/requirements.json",
+                      {"requirements": [record]})
+        self.write(self.item, dict(self.script, requirements=["BOOT-010"]))
+        self.assertEqual(self.check(), ("ok\n", 0))
+        self.write(self.item, self.script)
+        self.assertIn("BOOT-010: catalog link missing", self.check()[0])
+        self.write(self.item)
+        self.assertIn("requirement script has no catalog entry", self.check()[0])
+        self.write(self.item, dict(self.script, requirements=["RECOV-999"]))
+        self.assertIn("unknown requirement: RECOV-999", self.check()[0])
+
+    def test_python_unit_selectors_do_not_claim_script_backlinks(self):
+        self.manifest("tests/requirements/watchdog/requirements.json", {
+            "requirements": [{"id": "WDG-090", "verification": [{
+                "kind": "software", "test": "tests/golden-test.py",
+                "suite": "GoldenComposition", "case": "test_configuration"}]}]})
+        self.write(self.item, self.script)
+        self.assertEqual(self.check(), ("ok\n", 0))
+
+    def test_physical_requirement_script_must_be_registered(self):
+        (self.root / "tests/unregistered.sh").write_text("#!/bin/sh\n")
+        self.manifest("tests/requirements/watchdog/requirements.json", {
+            "requirements": [{"id": "WDG-020", "verification": [{
+                "kind": "physical", "test": "tests/unregistered.sh"}]}]})
+        self.write(self.item, self.script)
+        self.assertIn("requirement script has no catalog entry: tests/unregistered.sh", self.check()[0])
+
+    def test_repository_catalog_backlinks(self):
+        report, code = self.module.run_check(ROOT / "tests/hil/catalog.yaml",
+                                             [str(ROOT / "tests/hil")], repo_root=ROOT)
+        self.assertEqual(code, 0, report)
 
 
 if __name__ == "__main__":
