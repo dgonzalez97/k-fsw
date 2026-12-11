@@ -8,6 +8,9 @@
 #include <kfsw/services/boot.h>
 #include <kfsw/services/boot_budget.h>
 #include <kfsw/services/fwu.h>
+#if CONFIG_KFSW_HEALTH
+#include <kfsw/services/health.h>
+#endif
 #include <kfsw/services/parameter.h>
 
 #include <cmdline.h>
@@ -50,7 +53,23 @@ static int cut_write(const struct device *device, off_t offset, uint8_t value)
 }
 static const struct flash_simulator_cb cut_callbacks = {.write_byte = cut_write};
 
-static bool fail_write;
+static atomic_t fail_write;
+#if CONFIG_KFSW_BOOT_BUDGET_STABLE_S > 0
+static struct k_work_delayable *scheduled_refill;
+static atomic_t refill_enabled;
+static K_SEM_DEFINE(refill_checked, 0, 1);
+
+int __real_k_work_schedule(struct k_work_delayable *work, k_timeout_t delay);
+int __wrap_k_work_schedule(struct k_work_delayable *work, k_timeout_t delay)
+{
+	/* Hold the startup timer until the test has installed its faults. */
+	if (!atomic_get(&refill_enabled)) {
+		scheduled_refill = work;
+		return 0;
+	}
+	return __real_k_work_schedule(work, delay);
+}
+#endif
 static uint8_t image[1024];
 static const struct kfsw_param_definition_set *const param_sets[] = {
 	&kfsw_boot_param_definitions,
@@ -69,8 +88,33 @@ int boot_request_upgrade(int permanent)
 ssize_t __real_nvs_write(struct nvs_fs *fs, uint16_t id, const void *data, size_t size);
 ssize_t __wrap_nvs_write(struct nvs_fs *fs, uint16_t id, const void *data, size_t size)
 {
-	return fail_write ? -EIO : __real_nvs_write(fs, id, data, size);
+	ssize_t result = atomic_get(&fail_write) ? -EIO : __real_nvs_write(fs, id, data, size);
+
+#if CONFIG_KFSW_BOOT_BUDGET_STABLE_S > 0 && !CONFIG_KFSW_HEALTH
+	if (k_current_get() == k_work_queue_thread_get(&k_sys_work_q)) {
+		k_sem_give(&refill_checked);
+	}
+#endif
+	return result;
 }
+
+#if CONFIG_KFSW_HEALTH
+static int health_result = -EAGAIN;
+static struct kfsw_health_status health;
+static K_MUTEX_DEFINE(health_lock);
+
+int __wrap_kfsw_health_get_status(struct kfsw_health_status *status)
+{
+	int result;
+
+	k_mutex_lock(&health_lock, K_FOREVER);
+	*status = health;
+	result = health_result;
+	k_mutex_unlock(&health_lock);
+	k_sem_give(&refill_checked);
+	return result;
+}
+#endif
 
 static uint8_t remaining(void)
 {
@@ -85,7 +129,7 @@ static void before(void *fixture)
 	if (hosted) {
 		return;
 	}
-	fail_write = false;
+	atomic_set(&fail_write, 0);
 	zassert_ok(kfsw_boot_budget_set_max(3U));
 	zassert_ok(kfsw_boot_budget_refill());
 }
@@ -150,17 +194,17 @@ ZTEST(boot_budget, test_fwu_install_keeps_ready_when_the_refill_fails)
 	zassert_ok(kfsw_fwu_write(0U, image, sizeof(image)));
 	zassert_ok(kfsw_fwu_get_status(&before));
 	zassert_ok(kfsw_fwu_session_verify(&before.handle, &status));
-	fail_write = true;
+	atomic_set(&fail_write, 1);
 	zassert_ok(kfsw_fwu_session_activate(&status.handle, &status));
-	fail_write = false;
+	atomic_set(&fail_write, 0);
 	zassert_equal(status.state, KFSW_FWU_READY);
 	zassert_equal(status.completed, before.completed + 1U);
 	zassert_equal(status.failed, before.failed);
 	zassert_equal(status.budget_refill_failed, before.budget_refill_failed + 1U);
 	zassert_equal(remaining(), 1U);
-	fail_write = true;
+	atomic_set(&fail_write, 1);
 	zassert_ok(kfsw_fwu_session_activate(&status.handle, &status));
-	fail_write = false;
+	atomic_set(&fail_write, 0);
 	zassert_equal(status.state, KFSW_FWU_READY);
 	zassert_equal(status.completed, before.completed + 1U);
 	zassert_equal(status.budget_refill_failed, before.budget_refill_failed + 1U);
@@ -194,14 +238,14 @@ ZTEST(boot_budget, test_stable_run_refills_a_spent_budget)
 	zassert_equal(remaining(), 1U);
 	zassert_ok(kfsw_boot_budget_mark_stable());
 	zassert_equal(remaining(), 3U);
-	fail_write = true;
+	atomic_set(&fail_write, 1);
 	zassert_ok(kfsw_boot_budget_mark_stable(), "a full budget is not written again");
-	fail_write = false;
+	atomic_set(&fail_write, 0);
 	zassert_ok(kfsw_boot_budget_set_max(10U));
-	fail_write = true;
+	atomic_set(&fail_write, 1);
 	zassert_equal(kfsw_boot_budget_mark_stable(), -EIO);
 	zassert_equal(remaining(), 3U);
-	fail_write = false;
+	atomic_set(&fail_write, 0);
 	zassert_ok(kfsw_boot_budget_mark_stable());
 	zassert_equal(remaining(), 10U);
 }
@@ -209,7 +253,7 @@ ZTEST(boot_budget, test_stable_run_refills_a_spent_budget)
 ZTEST(boot_budget, test_failed_write_preserves_cached_budget)
 {
 	zassert_ok(kfsw_boot_budget_set_left(1U));
-	fail_write = true;
+	atomic_set(&fail_write, 1);
 	zassert_equal(kfsw_boot_budget_set_left(3U), -EIO);
 	zassert_equal(kfsw_boot_budget_refill(), -EIO);
 	zassert_equal(remaining(), 1U);
@@ -231,12 +275,65 @@ ZTEST(boot_budget, test_evidence_parameters_and_reserved_offset)
 	}
 }
 
+#if CONFIG_KFSW_BOOT_BUDGET_STABLE_S > 0
+static void next_window(void)
+{
+	zassert_ok(k_sem_take(&refill_checked, K_SECONDS(3)));
+	/* The stub runs inside the handler; wait for its persistence and reschedule. */
+	zassert_true(k_work_queue_drain(&k_sys_work_q, false) >= 0);
+}
+
+static void start_windows(void)
+{
+	zassert_not_null(scheduled_refill);
+	k_sem_reset(&refill_checked);
+	atomic_set(&refill_enabled, 1);
+	zassert_equal(
+		k_work_schedule(scheduled_refill, K_SECONDS(CONFIG_KFSW_BOOT_BUDGET_STABLE_S)), 1);
+}
+#endif
+
+/* One test: the work stops for good once a refill succeeds. */
 ZTEST(boot_budget, test_scheduled_stable_refill)
 {
-#if CONFIG_KFSW_BOOT_BUDGET_STABLE_S > 0
+#if CONFIG_KFSW_HEALTH
 	zassert_ok(kfsw_boot_budget_set_left(0U));
-	k_sleep(K_MSEC(CONFIG_KFSW_BOOT_BUDGET_STABLE_S * 1000 + 10));
+	k_mutex_lock(&health_lock, K_FOREVER);
+	health_result = -EAGAIN;
+	health = (struct kfsw_health_status){.state = KFSW_HEALTH_OK};
+	k_mutex_unlock(&health_lock);
+	start_windows();
+	next_window();
+	zassert_equal(remaining(), 0U);
+	k_mutex_lock(&health_lock, K_FOREVER);
+	health_result = 0;
+	health.state = KFSW_HEALTH_FAULTED;
+	k_mutex_unlock(&health_lock);
+	next_window();
+	zassert_equal(remaining(), 0U);
+	k_mutex_lock(&health_lock, K_FOREVER);
+	health.state = KFSW_HEALTH_OK;
+	health.faults = 1U;
+	k_mutex_unlock(&health_lock);
+	next_window();
+	zassert_equal(remaining(), 0U);
+	atomic_set(&fail_write, 1);
+	next_window();
+	zassert_equal(remaining(), 0U);
+	atomic_set(&fail_write, 0);
+	next_window();
 	zassert_equal(remaining(), 3U);
+	zassert_equal(k_work_delayable_busy_get(scheduled_refill), 0);
+#elif CONFIG_KFSW_BOOT_BUDGET_STABLE_S > 0
+	zassert_ok(kfsw_boot_budget_set_left(0U));
+	atomic_set(&fail_write, 1);
+	start_windows();
+	next_window();
+	zassert_equal(remaining(), 0U, "a failed refill changes nothing");
+	atomic_set(&fail_write, 0);
+	next_window();
+	zassert_equal(remaining(), 3U, "a failed refill is tried again");
+	zassert_equal(k_work_delayable_busy_get(scheduled_refill), 0);
 #else
 	ztest_test_skip();
 #endif

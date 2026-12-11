@@ -9,3 +9,39 @@ tests:
     integration_platforms: [native_sim/native/64]
     extra_configs:
       - CONFIG_KFSW_BOOT_BUDGET_STABLE_S=1
+  kfsw.services.boot_budget.supervised:
+    tags: [unit, services, boot]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_configs:
+      - CONFIG_KFSW_BOOT_BUDGET_STABLE_S=1
+      - CONFIG_WATCHDOG=y
+      - CONFIG_KFSW_WATCHDOG=y
+      - CONFIG_KFSW_HEALTH=y
+  kfsw.services.boot_budget.cold.damaged:
+    tags: [unit, services, boot]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_args: BOOT_BUDGET_COLD=DAMAGED
+    extra_configs:
+      - CONFIG_KFSW_FWU=n
+      - CONFIG_KFSW_PARAM=n
+      - CONFIG_KFSW_PARAM_PERSISTENCE=n
+  kfsw.services.boot_budget.cold.empty:
+    tags: [unit, services, boot]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_args: BOOT_BUDGET_COLD=EMPTY
+    extra_configs:
+      - CONFIG_KFSW_FWU=n
+      - CONFIG_KFSW_PARAM=n
+      - CONFIG_KFSW_PARAM_PERSISTENCE=n
+  kfsw.services.boot_budget.cold.implausible:
+    tags: [unit, services, boot]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_args: BOOT_BUDGET_COLD=IMPLAUSIBLE
+    extra_configs:
+      - CONFIG_KFSW_FWU=n
+      - CONFIG_KFSW_PARAM=n
+      - CONFIG_KFSW_PARAM_PERSISTENCE=n

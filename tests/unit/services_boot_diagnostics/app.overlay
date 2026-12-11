@@ -10,5 +10,9 @@
             label = "test-budget";
             reg = <0x00181000 0x2000>;
         };
+        test_small_slot: partition@183000 {
+            label = "test-small-slot";
+            reg = <0x00183000 0x1000>;
+        };
     };
 };

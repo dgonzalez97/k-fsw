@@ -39,4 +39,7 @@ if(CONFIRMATION_TEST)
     target_compile_definitions(kfsw_services PRIVATE
         CONFIG_BOOTLOADER_MCUBOOT=1 CONFIG_MCUBOOT_IMG_MANAGER=1)
     target_link_libraries(kfsw_services PRIVATE MCUBOOT_BOOTUTIL)
+    target_link_libraries(app PRIVATE MCUBOOT_BOOTUTIL)
+    zephyr_link_libraries(-Wl,--wrap=fs_open -Wl,--wrap=fs_read -Wl,--wrap=fs_close
+        -Wl,--wrap=flash_area_open -Wl,--wrap=flash_area_read)
 endif()
