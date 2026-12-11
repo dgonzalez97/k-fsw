@@ -81,11 +81,14 @@ node. Only a feed command from the ground restarts its countdown, 24 hours by
 default. At zero it reboots the node, on the assumption that a node nobody
 has reached for a day has lost its way and should start again from a known
 state.
-The Golden recovery image runs it too, with the same timeout: its only
-startup and system workqueue supervision also run, as in the flight image.
+The reference Golden and flight images enable it with the same compiled
+default timeout. Their runtime parameters can be changed independently.
+Golden also runs startup and system workqueue supervision.
 
-A fatal error writes the faulting address into the last words note
-(`app/src/fatal.c`) and halts the CPU, and the hardware watchdog resets it.
+A fatal error records the available fault address in the last words note
+(`app/src/fatal.c`). On non-POSIX targets with `CONFIG_REBOOT`, the handler
+requests a cold reboot. Other configurations halt; a watchdog reset then
+requires an armed hardware watchdog.
 On the NUCLEO MCUboot profile the bootloader arms the 30 s IWDG before jumping,
 so a fault before `main()` still resets.
 

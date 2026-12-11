@@ -1,8 +1,8 @@
 # HIL descriptions; format and inventory rules: docs/testing/index.md.
 #
 # Requirement IDs are derived from Robot selections and verification records in
-# tests/requirements/software.json, l496.json, boot-update/requirements.json
-# and release/requirements.json. Entries without manifest links have empty lists.
+# tests/requirements/software.json, l496.json and */requirements.json.
+# Entries without manifest links have empty lists.
 # Durations are rounded up from the hosted software run of 2026-12-05;
 # board-only tests stay null until timed on the bench.
 
@@ -14,7 +14,7 @@ tests:
       Checks that a NUCLEO-L496ZG prints @BOOT and @READY on the debug
       UART and that the watchdog is armed before storage.
     tags: [smoke, nucleo, physical, needs-nucleo]
-    requirements: [startup.l496, KFSW-BOOT-010]
+    requirements: [BOOT-010, BOOT-020, KFSW-BOOT-010, startup.l496]
     hardware: [nucleo]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: true
@@ -31,7 +31,7 @@ tests:
       Checks that the hosted Linux image prints ordered boot markers and
       that table 32 is readable. This does not show a silicon reset.
     tags: [software, boot]
-    requirements: [startup.hosted]
+    requirements: [BOOT-010, startup.hosted]
     hardware: ["none"]
     duration_s: 1  # measured on the hosted software run, 2026-12-05
     destructive: false
@@ -49,7 +49,7 @@ tests:
       Runs the hosted image again against one flash file and checks that
       the saved boot count advances. This records the counter, not a reset cause.
     tags: [software, boot, persistence]
-    requirements: []  # no selection in k-fsw tests/requirements
+    requirements: [BOOT-030]
     hardware: ["none"]
     duration_s: 1  # measured on the hosted software run, 2026-12-05
     destructive: false
@@ -234,7 +234,7 @@ tests:
       commanded, the restart was counted, and the log ring kept its
       sequence numbers.
     tags: [physical, nucleo, lastwords, logs, persistence, needs-nucleo]
-    requirements: [reset.retention.l496]
+    requirements: [BOOT-040, reset.retention.l496]
     hardware: [nucleo]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: true
@@ -445,7 +445,7 @@ tests:
       checks both slots, reverts a trial, then confirms and reboots the
       candidate.
     tags: [physical, nucleo, can, fwu, ftp, needs-can]
-    requirements: [KFSW-BOOT-003, KFSW-BOOT-004, KFSW-BOOT-005, KFSW-FWU-001, KFSW-FWU-006, KFSW-FWU-008, KFSW-FWU-015]
+    requirements: [BOOT-060, KFSW-BOOT-003, KFSW-BOOT-004, KFSW-BOOT-005, KFSW-FWU-001, KFSW-FWU-006, KFSW-FWU-008, KFSW-FWU-015]
     hardware: [nucleo, can-adapter]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: true
@@ -464,7 +464,7 @@ tests:
       the board each time, and checks that each reset spends one boot
       attempt and leaves the primary image readable.
     tags: [physical, nucleo, can, fwu, needs-can]
-    requirements: [KFSW-BOOT-006]
+    requirements: [BOOT-050, KFSW-BOOT-006]
     hardware: [nucleo, can-adapter]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: true
@@ -637,7 +637,7 @@ tests:
       Checks that silence past the ground watchdog reboots the hosted
       node. Coarse native_sim ticks stand in for the normal two-hour minimum.
     tags: [software, ground, ground-services, gndwdt]
-    requirements: []  # no selection in k-fsw tests/requirements
+    requirements: [HEALTH-020]
     hardware: ["none"]
     duration_s: 51  # measured on the hosted software run, 2026-12-05
     destructive: false
@@ -670,7 +670,7 @@ tests:
       Arms the hosted flight watchdog, feeds it from ground over a
       pseudo-terminal, and checks that the ground node refuses to feed itself.
     tags: [software, ground, gndwdt]
-    requirements: []  # no selection in k-fsw tests/requirements
+    requirements: [HEALTH-030]
     hardware: ["none"]
     duration_s: 17  # measured on the hosted software run, 2026-12-05
     destructive: false
@@ -688,7 +688,7 @@ tests:
       Copies a file both ways between the hosted ground pair and checks
       the size and checksum.
     tags: [software, ground, ftp]
-    requirements: []  # no selection in k-fsw tests/requirements
+    requirements: [FILE-020]
     hardware: ["none"]
     duration_s: 44  # measured on the hosted software run, 2026-12-05
     destructive: false
@@ -705,7 +705,7 @@ tests:
       Copies a file across a link that drops bytes and checks that the
       transfer reports dropped and resent counts and still matches.
     tags: [software, ground, ftp, lossy]
-    requirements: []  # no selection in k-fsw tests/requirements
+    requirements: [FILE-030]
     hardware: ["none"]
     duration_s: 36  # measured on the hosted software run, 2026-12-05
     destructive: false
@@ -722,7 +722,7 @@ tests:
       Cuts a download in the middle, brings the link back, and checks
       that the partial file continues instead of starting over.
     tags: [software, ground, ftp, resume]
-    requirements: []  # no selection in k-fsw tests/requirements
+    requirements: [FILE-030]
     hardware: ["none"]
     duration_s: 55  # measured on the hosted software run, 2026-12-05
     destructive: false
@@ -1130,7 +1130,7 @@ tests:
       image into the slot and checks that the next sweep reports a
       mismatch. The suite reflashes the board.
     tags: [physical, nucleo, scrub, needs-nucleo]
-    requirements: []  # no selection in k-fsw tests/requirements
+    requirements: [RECOV-030]
     hardware: [nucleo]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: true
@@ -1201,7 +1201,7 @@ tests:
       Checks that hosted storage is mounted at /kfsw, reports ready, and
       passes its storage test.
     tags: [software, terminal, shell, storage]
-    requirements: []  # no selection in k-fsw tests/requirements
+    requirements: [FILE-010]
     hardware: ["none"]
     duration_s: 2  # measured on the hosted software run, 2026-12-05
     destructive: false
@@ -1218,7 +1218,7 @@ tests:
       Generates a file, copies it to a remote node and back, and checks
       the byte count, a missing path, and a rejected path.
     tags: [software, terminal, shell, csp, ftp, storage]
-    requirements: []  # no selection in k-fsw tests/requirements
+    requirements: [FILE-120]
     hardware: ["none"]
     duration_s: 4  # measured on the hosted software run, 2026-12-05
     destructive: false
@@ -1236,7 +1236,7 @@ tests:
       Saves a parameter, restarts the hosted process, and checks that a
       load brings the saved value back while a clear does not.
     tags: [software, terminal, shell, storage, param, persistence]
-    requirements: [parameters.persistence.hosted]
+    requirements: [FILE-070, parameters.persistence.hosted]
     hardware: ["none"]
     duration_s: 4  # measured on the hosted software run, 2026-12-05
     destructive: false
@@ -1805,7 +1805,7 @@ tests:
     - Preserved first-boot, reset and Golden console captures in the selected evidence directory.
     tags:
     - bench
-    requirements: []
+    requirements: [RECOV-010]
     duration_s: null
 
   - id: script.tests.hil.golden-corrupt-smoke
@@ -1825,7 +1825,7 @@ tests:
     - Golden damage artifact, slot1 dumps, OpenOCD and boot logs.
     tags:
     - bench
-    requirements: []
+    requirements: [RECOV-020]
     duration_s: null
 
   - id: script.tests.hil.golden-hang-smoke
@@ -1844,7 +1844,7 @@ tests:
     - Hang image, watchdog/reset logs and selected recovery image evidence.
     tags:
     - bench
-    requirements: []
+    requirements: [RECOV-010]
     duration_s: null
 
   - id: script.tests.hil.golden-recovery-smoke
@@ -1865,7 +1865,7 @@ tests:
     - Golden/flight flash logs and recovery readiness/identity captures.
     tags:
     - bench
-    requirements: []
+    requirements: [RECOV-050]
     duration_s: null
 
   - id: script.tests.hil.golden-slot0-smoke
@@ -1904,7 +1904,7 @@ tests:
     - Health slot listing, watchdog reset and next-boot reason captures.
     tags:
     - bench
-    requirements: []
+    requirements: [WDG-060]
     duration_s: null
 
   - id: script.tests.hil.limits.released-on-two-links
@@ -1971,7 +1971,7 @@ tests:
     - OpenOCD logs, signed-image hashes, swap and parameter console captures.
     tags:
     - bench
-    requirements: []
+    requirements: [BOOT-060]
     duration_s: null
 
   - id: script.tests.hil.scrub.learned-reference
@@ -2154,7 +2154,7 @@ tests:
     - Watchdog timing, console captures and next-boot reset cause.
     tags:
     - bench
-    requirements: []
+    requirements: [WDG-020, WDG-030]
     duration_s: null
 
   - id: script.tests.journal-smoke

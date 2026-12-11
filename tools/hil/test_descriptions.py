@@ -491,7 +491,11 @@ def _requirement_errors(root, descriptions, sources):
     known = set()
     selectors = []
     script_links = {}
-    for name in REQUIREMENT_MANIFESTS:
+    physical_scripts = set()
+    manifests = set(REQUIREMENT_MANIFESTS)
+    manifests.update(path.relative_to(root).as_posix()
+                     for path in (root / "tests/requirements").glob("*/requirements.json"))
+    for name in sorted(manifests):
         path = _repository_file(root, name)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -509,8 +513,10 @@ def _requirement_errors(root, descriptions, sources):
                 known.add(record["id"])
                 for verification in record["verification"]:
                     source = verification["test"]
-                    if source.endswith((".sh", ".py")):
+                    if source.endswith((".sh", ".py")) and "suite" not in verification:
                         script_links.setdefault(source, set()).add(record["id"])
+                        if verification.get("kind") in ("physical", "hil"):
+                            physical_scripts.add(source)
                     if source.endswith(".robot"):
                         selectors.append(
                             (
@@ -542,6 +548,10 @@ def _requirement_errors(root, descriptions, sources):
             if identifier not in known:
                 errors.append(f"{item['id']}: unknown requirement: {identifier}")
     robot_links = {}
+    registered_scripts = {item["path"] for item in descriptions if item.get("kind") == "script"}
+    required_scripts = physical_scripts | (script_links.keys() & discover_scripts(root))
+    for source in sorted(required_scripts - registered_scripts):
+        errors.append(f"requirement script has no catalog entry: {source}")
     for identifier, source, suite, case in selectors:
         leaf = suite[-1] if isinstance(suite, tuple) else suite
         actual = sources.get((leaf, case), [])

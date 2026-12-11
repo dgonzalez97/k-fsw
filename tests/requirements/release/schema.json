@@ -5,6 +5,23 @@
   "required": ["version", "requirements"],
   "properties": {
     "version": {"const": 1, "type": "integer"},
+    "component": {"$ref": "#/$defs/text"},
+    "title": {"$ref": "#/$defs/text"},
+    "summary": {"$ref": "#/$defs/text"},
+    "behaviour": {"$ref": "#/$defs/text_list"},
+    "acceptance": {"$ref": "#/$defs/text_list"},
+    "failure_modes": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["mode", "detection", "recovery"],
+        "properties": {
+          "mode": {"$ref": "#/$defs/text"},
+          "detection": {"$ref": "#/$defs/text"},
+          "recovery": {"$ref": "#/$defs/text"}
+        }
+      }
+    },
     "requirements": {
       "type": "array",
       "minItems": 1,
@@ -13,8 +30,9 @@
         "additionalProperties": false,
         "required": ["id", "description", "verification"],
         "properties": {
-          "id": {"type": "string", "pattern": "^KFSW-[A-Z]+-[0-9]{3}$"},
+          "id": {"type": "string", "pattern": "^(KFSW-[A-Z]+|BOOT|RECOV|WDG|HEALTH|FILE)-[0-9]{3}$"},
           "description": {"$ref": "#/$defs/text"},
+          "status": {"enum": ["derived", "confirmed"]},
           "parents": {
             "type": "array", "minItems": 1, "uniqueItems": true,
             "items": {"$ref": "#/$defs/parent"}
@@ -36,16 +54,17 @@
                 "suite": {"$ref": "#/$defs/text"},
                 "case": {"$ref": "#/$defs/text"},
                 "configuration": {"$ref": "#/$defs/text"},
+                "scenario": {"$ref": "#/$defs/text"},
                 "reason": {"$ref": "#/$defs/text"}
               },
-              "dependentRequired": {"suite": ["case"], "case": ["suite"]},
+              "dependentRequired": {"suite": ["case"], "case": ["suite"], "scenario": ["suite", "case"]},
               "allOf": [{
                 "if": {"properties": {"test": {"const": "none"}}},
                 "then": {
                   "required": ["reason"],
                   "not": {"anyOf": [
                     {"required": ["suite"]}, {"required": ["case"]},
-                    {"required": ["configuration"]}
+                    {"required": ["configuration"]}, {"required": ["scenario"]}
                   ]}
                 },
                 "else": {"not": {"required": ["reason"]}}
@@ -54,6 +73,34 @@
           }
         },
         "allOf": [
+          {
+            "if": {"properties": {"id": {"pattern": "^(BOOT|RECOV|WDG|HEALTH|FILE)-"}}},
+            "then": {
+              "required": ["status"],
+              "properties": {
+                "status": {"const": "derived"},
+                "verification": {"items": {
+                  "allOf": [
+                    {
+                      "if": {"properties": {"test": {"pattern": "\\.(c|py|robot)$"}}},
+                      "then": {"required": ["suite", "case"]}
+                    },
+                    {
+                      "if": {"properties": {"test": {"pattern": "\\.c$"}}},
+                      "then": {"required": ["scenario"]}
+                    },
+                    {
+                      "if": {"properties": {"test": {"pattern": "\\.sh$"}}},
+                      "then": {
+                        "properties": {"kind": {"enum": ["physical", "hil"]}},
+                        "not": {"required": ["suite"]}
+                      }
+                    }
+                  ]
+                }}
+              }
+            }
+          },
           {
             "if": {"properties": {"id": {"pattern": "^KFSW-(BOOT|FWU)-"}}},
             "then": {
@@ -83,6 +130,7 @@
     }
   },
   "$defs": {
+    "text_list": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
     "text": {"type": "string", "pattern": "\\S"},
     "parent": {
       "type": "object",

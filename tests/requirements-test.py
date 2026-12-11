@@ -342,5 +342,164 @@ class Flowdown(unittest.TestCase):
             self.check()
 
 
+class PublicRequirements(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='kfsw-public-requirements-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.path = self.root / 'requirements.json'
+        self.unit = self.root / 'tests/unit/demo/src/main.c'
+        self.unit.parent.mkdir(parents=True)
+        self.unit.write_text('ZTEST(demo, good) {}\n')
+        (self.root / 'tests/hil').mkdir()
+        self.record = {'id': 'BOOT-010', 'description': 'A public obligation.',
+                       'status': 'derived', 'verification': [{
+                           'kind': 'software', 'test': 'tests/unit/demo/src/main.c',
+                           'scenario': 'kfsw.demo', 'suite': 'demo', 'case': 'good'}]}
+        self.scenarios = self.unit.parent.parent / 'testcase.yaml'
+        self.scenarios.write_text('tests:\n  kfsw.demo:\n    tags: [unit]\n')
+
+    def check(self):
+        self.path.write_text(json.dumps({'version': 1, 'requirements': [self.record]}))
+        return TRACE.load_requirements(self.path, root=self.root)
+
+    def test_all_r1_families_and_legacy_records(self):
+        for identifier in ('BOOT-010', 'RECOV-010', 'WDG-010', 'HEALTH-020', 'FILE-010',
+                           'KFSW-RELEASE-004'):
+            with self.subTest(identifier=identifier):
+                self.record['id'] = identifier
+                self.check()
+
+    def test_r1_status_and_structured_scenario_are_required(self):
+        self.check()
+        del self.record['status']
+        with self.assertRaises(ValueError):
+            self.check()
+        self.record['status'] = 'confirmed'
+        with self.assertRaises(ValueError):
+            self.check()
+        self.record['status'] = 'derived'
+        verification = self.record['verification'][0]
+        del verification['scenario']
+        verification['configuration'] = 'kfsw.demo, native 64-bit'
+        with self.assertRaisesRegex(ValueError, 'scenario'):
+            self.check()
+
+    def test_wrong_removed_or_external_scenario_is_rejected(self):
+        self.record['verification'][0]['scenario'] = 'kfsw.other'
+        with self.assertRaisesRegex(ValueError, 'scenario'):
+            self.check()
+        self.record['verification'][0]['scenario'] = 'kfsw.demo'
+        self.scenarios.unlink()
+        with self.assertRaises(ValueError):
+            self.check()
+        external = self.root / 'external.yaml'
+        external.write_text('tests:\n  kfsw.demo: {}\n')
+        self.scenarios.symlink_to(external)
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_malformed_and_duplicate_scenarios_are_rejected(self):
+        for source in ('tests: null\n', 'tests: [kfsw.demo]\n',
+                       'tests:\n  kfsw.demo: null\n',
+                       'tests:\n  kfsw.demo: {}\n  kfsw.demo: {}\n',
+                       'tests: [\n'):
+            with self.subTest(source=source):
+                self.scenarios.write_text(source)
+                with self.assertRaises((ValueError, TRACE.yaml.YAMLError)):
+                    self.check()
+
+    def test_robot_inherited_tags_and_default_overrides(self):
+        robot = self.root / 'tests/hil/demo.robot'
+        robot.write_text('*** Settings ***\nTest Tags    software\n'
+                         'Default Tags    physical\n*** Test Cases ***\n'
+                         'Hosted Case\n    [Tags]    storage\n    No Operation\n')
+        self.record['verification'] = [{'kind': 'software', 'test': 'tests/hil/demo.robot',
+                                        'suite': 'Demo', 'case': 'Hosted Case'}]
+        self.check()
+        robot.write_text(robot.read_text().replace('    [Tags]    storage\n', ''))
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_scenario_rejects_non_c_and_gap(self):
+        for verification in (
+            {'kind': 'software', 'test': 'none', 'reason': 'Missing', 'scenario': 'kfsw.demo'},
+            {'kind': 'software', 'test': 'tests/hil/demo.robot', 'suite': 'Demo',
+             'case': 'Hosted Case', 'scenario': 'kfsw.demo'},
+        ):
+            self.record['verification'] = [verification]
+            with self.assertRaises(ValueError):
+                self.check()
+
+    def test_complete_check_and_generation(self):
+        folder = self.root / 'tests/requirements/demo'
+        folder.mkdir(parents=True)
+        self.path = folder / 'requirements.json'
+        self.check()
+        page = self.root / 'docs/requirements/index.md'
+        command = [sys.executable, str(TOOL), '--root', str(self.root)]
+        def run(mode):
+            return subprocess.run(command + [mode], capture_output=True, text=True, check=False)
+        self.assertEqual(run('--check').returncode, 1)
+        self.assertFalse(page.exists())
+        result = run('--write')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        original = page.read_bytes()
+        self.assertEqual(run('--check').returncode, 0)
+        self.assertEqual(page.read_bytes(), original)
+        self.assertEqual(run('--write').returncode, 0)
+        self.assertEqual(page.read_bytes(), original)
+        page.write_text(page.read_text() + 'Manual edit\n')
+        edited = page.read_bytes()
+        self.assertEqual(run('--check').returncode, 1)
+        self.assertEqual(page.read_bytes(), edited)
+        self.assertEqual(run('--write').returncode, 0)
+        self.unit.write_text('ZTEST(demo, renamed) {}\n')
+        result = run('--check')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('selector', result.stderr)
+        self.unit.write_text('ZTEST(demo, good) {}\n')
+        other = folder.parent / 'other'
+        other.mkdir()
+        (other / 'requirements.json').write_bytes(self.path.read_bytes())
+        result = run('--check')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('duplicate requirement', result.stderr)
+
+    def test_metadata_rendering_and_malformed_fields(self):
+        records = self.check()
+        records.update(component='demo', title='Demo', summary='Summary.',
+                       behaviour=['It runs.'], acceptance=['Observe a run.'],
+                       failure_modes=[{'mode': 'Stops', 'detection': 'Timeout', 'recovery': 'Reboot'}])
+        records['requirements'][0]['verification'].append({
+            'kind': 'physical', 'test': 'none', 'reason': 'Observe hardware | reset.\nKeep evidence.'})
+        self.path.write_text(json.dumps(records))
+        TRACE.load_requirements(self.path, root=self.root)
+        page = TRACE.render([(Path('tests/requirements/demo/requirements.json'), records)])
+        self.assertIn('### Demo: behaviour', page)
+        self.assertIn('| Stops | Timeout | Reboot |', page)
+        self.assertIn('scenario `kfsw.demo`', page)
+        self.assertIn('Missing physical verification: Observe hardware \\| reset.<br>Keep evidence.', page)
+        for field, value in (('title', ' '), ('behaviour', []), ('failure_modes', [{}])):
+            with self.subTest(field=field):
+                malformed = dict(records, **{field: value})
+                self.path.write_text(json.dumps(malformed))
+                with self.assertRaises(ValueError):
+                    TRACE.load_requirements(self.path, root=self.root)
+
+    def test_r1_inventory_and_historical_gaps(self):
+        missing = set()
+        for component, count in (('bootloader', 14), ('watchdog', 13), ('filesystem', 11)):
+            records = TRACE.load_requirements(REPO / f'tests/requirements/{component}/requirements.json')
+            self.assertEqual(len(records['requirements']), count)
+            for record in records['requirements']:
+                self.assertEqual(record['status'], 'derived')
+                self.assertNotEqual(record['id'], 'FILE-040')
+                if any(v['test'] == 'none' for v in record['verification']):
+                    missing.add(record['id'])
+        self.assertTrue({'BOOT-090', 'RECOV-050', 'RECOV-060', 'FILE-060', 'FILE-080',
+                         'WDG-060', 'WDG-090', 'WDG-100'} <= missing)
+
+
 if __name__ == '__main__':
     unittest.main()
