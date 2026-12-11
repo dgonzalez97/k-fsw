@@ -16,7 +16,7 @@ metrics report, the ICD check, the golden recovery builds (`golden.py`), then `q
 
 | Stage | Also runs |
 | --- | --- |
-| `quality.sh` | `tests/build-options-test.sh` and `tests/ci-suite-test.py` (the build and CI scripts against stubs), the synthetic F746 proof tests, the release evidence tests, requirement schema/reference and generated-page checks, ruff, clang-format, the description and health slot checks, cppcheck |
+| `quality.sh` | `tests/build-options-test.sh` and `tests/ci-suite-test.py` (the build and CI scripts against stubs), the synthetic F746 proof tests, the release evidence and manifest fixture tests, requirement schema/reference and generated-page checks, ruff, clang-format, the description and health slot checks, cppcheck |
 | `unit.sh` | Twister on both native widths over `tests/unit` and `kfsw-modules/tests`, then the FWU recovery guard and restart check |
 
 The exit status of `all.sh` is the verdict. Every stage prints
@@ -31,6 +31,96 @@ For a focused native suite:
 ```bash
 ./k-fsw/tools/ci/unit.sh -s kfsw.services.fwu
 ```
+
+### Release manifest
+
+From the workspace root, with a clean checkout at the intended commit:
+
+```bash
+./k-fsw/tools/release/build.sh build/release-images 2.0.0+1
+python3 k-fsw/tools/release/manifest.py write --version 2.0.0+1 \
+  --builds build/release-images
+./k-fsw/tools/release/verify.sh k-fsw/release/manifest-2.0.0+1.json
+```
+
+The build output directory must be new. The driver reuses `tools/build.sh`
+and `tools/ci/golden.py`, including Golden composition and partition-fit checks.
+It explicitly selects MCUboot's public development key for those checks.
+`--without-f746` skips the optional F746 Golden build. An existing F746 build
+directory with a missing image is an error.
+
+| Image | Build directory under `--builds` | Compared artifact |
+| --- | --- | --- |
+| `linux` | `linux` | Normalized `zephyr/zephyr.exe` |
+| `nucleo_l496zg` | `nucleo_l496zg` | Raw unsigned `zephyr/zephyr.bin` |
+| `nucleo_l496zg-golden` | `ci-golden-nucleo_l496zg` | Raw unsigned `app/zephyr/zephyr.bin` |
+| `nucleo_f746zg-golden` (optional) | `ci-golden-nucleo_f746zg` | Raw unsigned `app/zephyr/zephyr.bin` |
+
+Schema 2 records sources, declared west revisions and resolved commits,
+manifest and patch digests, build recipes, tool versions, compiler hashes,
+boards, profiles, overlays, required flags and comparison hashes. It retains
+raw image sizes and hashes and raw configuration hashes as artifact evidence.
+The earlier schema 1 draft is rejected. JSON keys are sorted; no current time
+is inserted. Versions accept 1 to 40 letters, digits, periods, plus signs,
+underscores or hyphens, beginning with a letter or digit.
+
+Source discovery reads this checkout's `west.yml`, including imports and active
+groups. It reuses the source and exact Zephyr patch checks in `tools/release.py`.
+Project HEADs must match their declared revisions. Dirty sources are refused.
+Only the explicitly selected, untracked `release/manifest-<version>.json` is
+allowed during verification; edits to tracked files are always rejected.
+Existing manifests are never overwritten. Use a clean candidate workspace with
+this commit at `workspace/k-fsw`: the pinned services revision banner still
+reads that location. A differing or dirty banner checkout is rejected.
+
+Before compilation, the driver writes `build-inputs.json` with the source
+snapshot, version, epoch, recipes and build tools. It validates those inputs
+again after compilation and during collection. Collection requires a completed
+receipt. A supplied `SOURCE_DATE_EPOCH` must be a valid UTC Unix timestamp;
+otherwise the application commit timestamp is used. Verification restores the
+recorded epoch. Builds enable `CONFIG_BUILD_OUTPUT_STRIP_PATHS=y` and
+`CONFIG_CSP_REPRODUCIBLE_BUILDS=y` through `release-manifest.conf` and set
+`KFSW_IMAGE_VERSION` explicitly.
+
+Fresh verification builds at a different output path and compares sources,
+recipes, epoch, tools, configuration choices and comparison hashes. For Linux,
+it uses the build's `CMAKE_OBJCOPY` on a temporary copy:
+
+```text
+objcopy --strip-debug --remove-section=.note.gnu.build-id
+```
+
+The original executable is untouched. The manifest records this normalization
+identifier and the tool's version and SHA-256. No other sections are removed.
+Code or data differences must still fail. Raw Linux identity and configuration
+hashes remain evidence, outside rebuild equality because they can contain
+absolute paths. This is not a claim of complete manifest JSON equality.
+
+Success prints the comparison scope and `VERIFY RESULT: PASS`, exiting 0.
+A mismatch prints `MISMATCH <field>` and exits 1. CLI argument errors exit 2;
+missing artifacts and invalid inputs exit nonzero. Verification rejects a
+reference manifest that changes during the rebuild or collection.
+Failed fresh builds retain
+their temporary diagnostics; `KFSW_VERIFY_OUTPUT` selects a new persistent
+output path. For a consistency check of supplied outputs:
+
+```bash
+./k-fsw/tools/release/verify.sh k-fsw/release/manifest-2.0.0+1.json \
+  --builds build/release-images
+```
+
+A receipt and cache cannot attest the provenance of arbitrary supplied files.
+Rebuild when their origin is uncertain. Same-host comparisons do not establish
+cross-machine reproducibility; compilers, binutils, libraries and build tools
+must also match. Signed images, MCUboot, map files and other ELF files are
+outside the comparison. B085's `tools/release.py` owns signing policy, signature
+verification and signed-release evidence. M1 does not replace that gate.
+
+The `Release manifest` workflow builds, collects, performs a fresh verification,
+and uploads the manifest and diagnostics on `develop` and manual runs. Collection
+alone does not establish reproducibility. Fixture coverage runs through
+`tests/release-manifest-test.py` in `tools/ci/quality.sh`. These are software
+checks; publication, cross-machine comparison and HIL require separate evidence.
 
 ### Published software metrics
 

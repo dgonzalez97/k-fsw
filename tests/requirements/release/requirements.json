@@ -4,17 +4,92 @@
     {
       "id": "KFSW-RELEASE-001",
       "description": "Release sources must match the frozen manifest, allowing only the exact approved Zephyr patches.",
-      "verification": [{"kind": "software", "test": "tests/zephyr-patch.sh"}]
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/zephyr-patch.sh"
+        }
+      ]
     },
     {
       "id": "KFSW-RELEASE-002",
       "description": "The release bundle must record tool versions, resolved configuration hashes and software check outcomes, and must preserve failed outcomes.",
-      "verification": [{"kind": "software", "test": "tests/release-test.py"}]
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/release-test.py"
+        }
+      ]
     },
     {
       "id": "KFSW-RELEASE-003",
       "description": "Requirement identifiers must be unique and each requirement must reference an existing test with an explicit verification kind.",
-      "verification": [{"kind": "software", "test": "tests/requirements-test.py"}]
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/requirements-test.py"
+        }
+      ]
+    },
+    {
+      "id": "KFSW-RELEASE-004",
+      "description": "M1 must bind collection to unchanged source, version, epoch and recipe inputs through a completed build receipt.",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/release-manifest-test.py",
+          "suite": "ManifestTests",
+          "case": "test_receipt_missing_incomplete_changed_and_duplicate_keys"
+        }
+      ]
+    },
+    {
+      "id": "KFSW-RELEASE-005",
+      "description": "M1 must compare Linux after removing only debug information and the GNU build ID, retaining raw identity and detecting code or data changes.",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/release-manifest-test.py",
+          "suite": "LinuxNormalization",
+          "case": "test_debug_paths_and_build_ids_only"
+        }
+      ]
+    },
+    {
+      "id": "KFSW-RELEASE-006",
+      "description": "M1 must compare raw unsigned MCU payloads and identify the changed field on mismatch.",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/release-manifest-test.py",
+          "suite": "ManifestTests",
+          "case": "test_mcu_raw_payload_change_fails_with_field"
+        }
+      ]
+    },
+    {
+      "id": "KFSW-RELEASE-007",
+      "description": "M1 verification must rebuild at a different output path using the recorded version, epoch and optional image set.",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/release-manifest-test.py",
+          "suite": "ShellTests",
+          "case": "test_verify_rebuild_version_epoch_and_optional_board"
+        }
+      ]
+    },
+    {
+      "id": "KFSW-RELEASE-008",
+      "description": "M1 must discover active imported projects from this checkout and reject declared pin mismatches.",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/release-manifest-test.py",
+          "suite": "SourceTests",
+          "case": "test_project_pins_and_active_imports"
+        }
+      ]
     }
   ]
 }

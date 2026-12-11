@@ -24,6 +24,7 @@ echo "QUALITY: release evidence and requirement traceability"
 "$quality_python" "$KFSW_REPO_DIR/tools/requirement_trace.py" --check
 "$quality_python" "$KFSW_REPO_DIR/tests/requirements-test.py"
 "$quality_python" "$KFSW_REPO_DIR/tests/release-test.py"
+"$quality_python" "$KFSW_REPO_DIR/tests/release-manifest-test.py"
 echo "QUALITY: CAN load fixture tests"
 "$quality_python" "$KFSW_REPO_DIR/tests/can-acceptance-test.py"
 echo "QUALITY: F746 offline proof tests"

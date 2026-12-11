@@ -17,6 +17,38 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
 
+class SourceValidation(unittest.TestCase):
+    def test_nul_filenames_and_explicit_untracked_outputs(self):
+        output = 'release/manifest-v2.json'
+        for staged, untracked, allowed, valid in (
+                ('', output + '\0', (), False),
+                ('', output + '\0', (output,), True),
+                (output + '\0', '', (output,), False),
+                ('two words.c\0line\nbreak.c\0', '', (), False),
+                ('', output + '\0other.c\0', (output,), False)):
+            with self.subTest(staged=staged, untracked=untracked), \
+                    patch.object(release, 'run', side_effect=[staged, untracked]), \
+                    patch.object(release, 'patched_files', return_value=set()):
+                if valid:
+                    release.clean_source('k-fsw', Path('/fixture'), allowed_outputs=allowed)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'dirty'):
+                        release.clean_source('k-fsw', Path('/fixture'), allowed_outputs=allowed)
+
+    def test_nul_command_output_preserves_filename_whitespace(self):
+        with patch.object(release.subprocess, 'check_output', return_value=' file\n\0'):
+            self.assertEqual(release.run('git', 'diff', '-z'), ' file\n\0')
+
+    def test_b085_requires_full_sha_and_frozen_project_set(self):
+        with patch.object(release, 'projects', return_value=[]), \
+                patch.dict(release.os.environ, {'KFSW_RELEASE_SOURCE': 'short'}), \
+                self.assertRaisesRegex(ValueError, 'full commit SHA'):
+            release.source_state({'manifest': {'projects': []}})
+        with patch.object(release, 'projects', return_value=[]), \
+                self.assertRaisesRegex(ValueError, 'every active'):
+            release.source_state({'manifest': {'projects': [{'name': 'missing'}]}})
+
+
 class ReleaseEvidence(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='kfsw-release-test-')
