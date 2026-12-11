@@ -63,7 +63,7 @@ class Console:
         elif command.startswith('csp ident '):
             text = 'revision: fixture-one'
         elif command.startswith('param listall '):
-            text = 'node_id\nparam_requests_dropped'
+            text = 'board_node_id\nparam_requests_dropped'
         elif command.startswith('param get '):
             text = f'2:board_node_id = {self.remote_node}\n'
         elif command.startswith('status '):
@@ -115,7 +115,11 @@ class Soak(unittest.TestCase):
         self.assertEqual(result['reads'], result['control_reads'])
         self.assertIn('interleaved', result['latency_method'])
         operations = [json.loads(line) for line in (self.output / 'operations.jsonl').read_text().splitlines()]
-        self.assertEqual(len(operations), 6)
+        self.assertEqual(len(operations), 2 * load.IDLE_SAMPLES + 6)
+        self.assertEqual(result['idle']['samples'], load.IDLE_SAMPLES)
+        self.assertEqual(result['operations']['idle_param']['succeeded'], load.IDLE_SAMPLES)
+        self.assertLess(ground.commands.index('status 2'),
+                        ground.commands.index('ftp put 2 /soak-source.bin /soak.bin'))
         self.assertTrue(all(operation['result'] == 'PASS' for operation in operations))
 
     def test_obc_uses_ground17_and_requires_hk_progress(self):
@@ -133,7 +137,8 @@ class Soak(unittest.TestCase):
             self.run_soak(Console(), Console(node=20))
         result = self.result()
         self.assertEqual(result['result'], 'FAIL')
-        self.assertEqual(result['operations']['param']['failed'], 1)
+        self.assertEqual(result['operations']['idle_param']['failed'], 1)
+        self.assertNotIn('ftp_put', result['operations'])
 
     def test_primary_and_cleanup_failures_both_survive(self):
         board = Console(fail={'hk period 0 0'})
@@ -170,7 +175,8 @@ class Soak(unittest.TestCase):
 
     def test_no_active_work_and_invalid_minimal_probes_fail(self):
         board, ground = Console(), Console()
-        with patch.object(load.time, 'monotonic', side_effect=[0, 1, 3, 4, 5]):
+        with patch.object(load.time, 'monotonic', side_effect=[0, 0, 0, 1, 3, 4, 5]), \
+                patch.object(load, 'IDLE_SAMPLES', 0):
             with self.assertRaisesRegex(RuntimeError, 'No complete'):
                 load.soak(board, ground, 1, self.output, 'minimal')
         self.assertEqual(self.result()['result'], 'FAIL')
@@ -231,6 +237,37 @@ class Soak(unittest.TestCase):
         self.assertLess(self.result()['duration_active_s'], 5)
         self.assertEqual(self.result()['result'], 'PASS')
         self.assertEqual(self.result()['hk_beacons_delta'], 0)
+
+    def test_idle_pairs_precede_target_transfers_and_obc_setup(self):
+        events = []
+        board, ground = Console(), Console()
+        for name, console in (('board', board), ('ground', ground)):
+            original = console.run
+            def run(command, *args, name=name, original=original, **kwargs):
+                events.append((name, command))
+                return original(command, *args, **kwargs)
+            console.run = run
+        self.run_soak(board, ground, 'obc')
+        idle_end = next(index for index, event in enumerate(events) if event == ('board', 'hk show'))
+        before = events[:idle_end]
+        self.assertEqual(sum(command == 'param get 2 board_node_id' for _, command in before), load.IDLE_SAMPLES)
+        self.assertEqual(sum(command == 'status 2' for _, command in before), load.IDLE_SAMPLES)
+        self.assertFalse(any(command.startswith(('ftp put', 'ftp get')) for _, command in before))
+        self.assertIn('persisted activity', self.result()['idle']['condition'])
+
+    def test_idle_status_failure_preserves_partial_pair_and_timing(self):
+        ground = Console(fail={'status 2'})
+        with self.assertRaises(RuntimeError):
+            self.run_soak(Console(), ground)
+        result = self.result()
+        self.assertEqual(result['idle']['samples'], 0)
+        self.assertIn('duration_s', result['idle'])
+        self.assertEqual(result['operations']['idle_param']['succeeded'], 1)
+        self.assertEqual(result['operations']['idle_control']['failed'], 1)
+        operations = [json.loads(line) for line in (self.output / 'operations.jsonl').read_text().splitlines()]
+        self.assertEqual([operation['result'] for operation in operations], ['PASS', 'FAIL'])
+        self.assertTrue(all(operation['duration_s'] > 0 for operation in operations))
+        self.assertNotIn('ftp_put', result['operations'])
 
 
 class Inputs(unittest.TestCase):

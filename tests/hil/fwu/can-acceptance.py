@@ -21,6 +21,7 @@ bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)
 
 BEACON_INTERVAL_MS = 5000
+IDLE_SAMPLES = 20
 
 
 def write_json(path, value):
@@ -80,8 +81,28 @@ def soak(board, ground, seconds, output, profile, probes=False):
                                       "duration_s": elapsed, "result": status}) + "\n")
 
     try:
-        ground.run(f"param listall {bench.FLIGHT}", "node_id")
+        ground.run(f"param listall {bench.FLIGHT}", "board_node_id")
         ground.run("ftp generate /soak-source.bin 4096", ": PASS")
+
+        def read_node(name):
+            operation(name, ground, f"param get {bench.FLIGHT} board_node_id", "board_node_id = ",
+                      pattern=rf"^{bench.FLIGHT}:board_node_id = {bench.FLIGHT}$")
+
+        def read_status(name):
+            operation(name, ground, f"status {bench.FLIGHT}", "storage: ready",
+                      pattern=r"^  k-fsw: \S+$")
+
+        idle_started = time.monotonic()
+        result["idle"] = {"samples": 0, "requested_samples": IDLE_SAMPLES,
+                          "condition": "No fixture target transfers or HK setup; "
+                                       "target services as found, including persisted activity"}
+        try:
+            for _ in range(IDLE_SAMPLES):
+                read_node("idle_param")
+                read_status("idle_control")
+                result["idle"]["samples"] += 1
+        finally:
+            result["idle"]["duration_s"] = time.monotonic() - idle_started
         if profile == "obc":
             before = board.run("hk show", "collections:")
             (output / "hk-before.txt").write_text(before)
@@ -112,11 +133,9 @@ def soak(board, ground, seconds, output, profile, probes=False):
             result["transfer_cycles"] += 1
             result["transfer_cycle_max_s"] = max(result["transfer_cycle_max_s"],
                                                    time.monotonic() - cycle_started)
-            operation("param", ground, f"param get {bench.FLIGHT} board_node_id", "board_node_id = ",
-                      pattern=rf"^{bench.FLIGHT}:board_node_id = {bench.FLIGHT}$")
+            read_node("param")
             result["reads"] += 1
-            operation("control", ground, f"status {bench.FLIGHT}", "storage: ready",
-                      pattern=r"^  k-fsw: \S+$")
+            read_status("control")
             result["control_reads"] += 1
             write_json(output / "soak.json", result)
             print(f"Soak: {result['transfer_cycles']} verified transfer cycles", flush=True)

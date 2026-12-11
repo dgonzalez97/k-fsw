@@ -77,6 +77,53 @@ queue reduces queue exhaustion; it does not fix the native driver's failure
 to report a refused write. If CAN TX stops, restore an acknowledged bus and
 restart the ground process. Driver error handling and retry remain required.
 
+## Campaign with restoration
+
+`can-campaign.py` wraps `can-update.py` for a board whose starting flash must be
+put back. Install and confirm the baseline first, then run:
+
+```bash
+python k-fsw/tests/hil/fwu/can-campaign.py \
+  --baseline "$B/before/app/zephyr/zephyr.signed.bin" \
+  --image "$B/after/app/zephyr/zephyr.signed.bin" \
+  --stlink "$KFSW_STLINK_SERIAL" \
+  --output "$B/campaign-1" \
+  --ground "$B/ground/zephyr/zephyr.exe" \
+  --revision fwu-can-after \
+  --serial "$KFSW_DEBUG_SERIAL" \
+  --interface can0
+```
+
+It reads the whole 1 MiB over SWD and refuses to start the update unless the
+primary slot holds `--baseline`. After a passing update it reads the flash again
+and checks that the primary slot holds `--image`. Once the update has started,
+the backup is written back and compared byte for byte whether the update passed,
+failed or was interrupted. `campaign.json` records the baseline, candidate,
+backup and restored hashes. Its phase entries resolve the observed slot file to
+those captured image hashes, including completed phases before a failure.
+`update/phases.json` records the revision, observed confirm state and matching
+slot file for the baseline, FTP trial, revert, FWU lite trial and confirmation
+phases. If restoration fails, keep `backup.bin`. RTC backup
+registers, retained RAM, option bytes and external state are not part of the
+restored state. The byte comparison uses a readback captured while halted;
+booting afterwards may legitimately change persistent flash.
+
+Inputs must be distinct, nonempty signed images no larger than the 352 KiB
+primary slot. The wrapper captures private read-only copies before accessing
+hardware and passes the candidate copy to the updater. It rejects duplicate or
+conflicting image/output arguments and OpenOCD paths containing braces,
+backslashes or newlines. The Linux runner stops the updater process group and reaps the updater and
+any orphaned ground children before SWD restoration. SIGTERM and Ctrl+C produce failed records and
+restoration; further interrupts are ignored during cleanup and restoration.
+SIGKILL, host power loss and a disconnected probe cannot guarantee restoration.
+Keep the backup until a human has checked the bench state. This wrapper has
+software regression coverage; physical backup, update and restoration remain
+**HIL: NOT RUN**.
+
+Activation acceptance is followed by a bounded wait for target `state: ready`
+and `swap_scheduled: yes` before reboot. An unknown activation outcome fails the
+campaign and requires reconciliation rather than an activation retry.
+
 ## Reference-image load
 
 `can-acceptance.py` uses the existing CAN ground node and an explicitly selected
@@ -133,6 +180,12 @@ a short requested run extended by an in-flight transfer. There is no dependency
 on the temperature example. The fixture records HK settings before and after, then
 stops the periods and beacon. It does not restore overwritten report definitions
 or their persisted state; back up and restore the bench state separately.
+
+Before the load and the OBC housekeeping setup, the fixture times 20 PARAM and
+status reads with no file transfer of its own. `soak.json` records the conditions
+under `idle` and the maxima under `idle_param` and `idle_control` in
+`operations`. Target services run as found, including persisted housekeeping
+periods.
 
 A ground console serialises commands. PARAM and status latency is therefore
 measured between completed transfers, not during concurrent FTP. Measurements
@@ -199,9 +252,9 @@ still boots and reads back unchanged. Resets happen between flash operations;
 this does not test loss of power during an individual erase/program pulse.
 Golden storage and the primary slot are never selected by the probes.
 
-The update script leaves its confirmed candidate running. Neither script restores
-the original complete target flash automatically. Preserve the actual starting
-flash and verify restoration separately, including after failures.
+The update script leaves its confirmed candidate running; use `can-campaign.py`
+to restore the starting flash after an update. The load and interruption runner
+does not restore it. Preserve and verify that flash separately.
 
 Add `flight-diagnostics.conf` to the flight configuration and pass `--stack-check`
 to `can-update.py` to record stack high-water marks after candidate PARAM requests.
