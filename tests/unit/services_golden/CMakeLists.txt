@@ -8,4 +8,5 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(kfsw_services_golden_tests LANGUAGES C)
 target_sources(app PRIVATE src/main.c)
 target_link_libraries(app PRIVATE kfsw::services MCUBOOT_BOOTUTIL)
-zephyr_link_libraries(-Wl,--wrap=nvs_write)
+zephyr_link_libraries(-Wl,--wrap=nvs_write
+    -Wl,--wrap=flash_area_open -Wl,--wrap=flash_area_read)

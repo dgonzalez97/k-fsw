@@ -1,13 +1,9 @@
 /* The boot service's accessors and its start-up report.
  *
  * capture_reset() is a SYS_INIT at priority 51 and has already consumed the
- * lastwords record before the first test runs, so the branch that reports a
- * note from the previous run is driven on hardware rather than here.
- *
- * That puts a ceiling on this file: the hardware-id fallback, the unavailable
- * reset cause, the watchdog cause and the whole lastwords report read state
- * that capture_reset() fixed before the suite started, so they are reachable
- * only by making that handler injectable.
+ * lastwords record before the first test runs. The report's failure, watchdog
+ * and lastwords paths depend on what it latched, so injected.c drives them in a
+ * separate build that wraps the platform calls.
  */
 
 #include <zephyr/ztest.h>
