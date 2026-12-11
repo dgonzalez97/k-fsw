@@ -189,6 +189,11 @@ Source: `tests/requirements/release/requirements.json`.
 | KFSW-RELEASE-001 | Release sources must match the frozen manifest, allowing only the exact approved Zephyr patches. | unspecified | software: `tests/zephyr-patch.sh` |
 | KFSW-RELEASE-002 | The release bundle must record tool versions, resolved configuration hashes and software check outcomes, and must preserve failed outcomes. | unspecified | software: `tests/release-test.py` |
 | KFSW-RELEASE-003 | Requirement identifiers must be unique and each requirement must reference an existing test with an explicit verification kind. | unspecified | software: `tests/requirements-test.py` |
+| KFSW-RELEASE-004 | M1 must bind collection to unchanged source, version, epoch and recipe inputs through a completed build receipt. | unspecified | software: `tests/release-manifest-test.py` `ManifestTests :: test_receipt_missing_incomplete_changed_and_duplicate_keys` |
+| KFSW-RELEASE-005 | M1 must compare Linux after removing only debug information and the GNU build ID, retaining raw identity and detecting code or data changes. | unspecified | software: `tests/release-manifest-test.py` `LinuxNormalization :: test_debug_paths_and_build_ids_only` |
+| KFSW-RELEASE-006 | M1 must compare raw unsigned MCU payloads and identify the changed field on mismatch. | unspecified | software: `tests/release-manifest-test.py` `ManifestTests :: test_mcu_raw_payload_change_fails_with_field` |
+| KFSW-RELEASE-007 | M1 verification must rebuild at a different output path using the recorded version, epoch and optional image set. | unspecified | software: `tests/release-manifest-test.py` `ShellTests :: test_verify_rebuild_version_epoch_and_optional_board` |
+| KFSW-RELEASE-008 | M1 must discover active imported projects from this checkout and reject declared pin mismatches. | unspecified | software: `tests/release-manifest-test.py` `SourceTests :: test_project_pins_and_active_imports` |
 
 ## Watchdog
 
