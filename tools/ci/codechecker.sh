@@ -148,8 +148,9 @@ fi
 analysis_jobs="${KFSW_JOBS:-0}"
 [[ "$analysis_jobs" != 0 ]] || analysis_jobs="$(nproc)"
 analyze_status=0
+# Picolibc builds use -nostdinc and need GCC's intrinsic headers for clang analysis.
 CodeChecker analyze "$out_dir/compile_commands.json" --analyzers clang-tidy \
-	--compile-uniqueing none \
+	--keep-gcc-intrin --compile-uniqueing none \
 	--skip "$out_dir/skip.txt" "${checker_args[@]}" \
 	-j "$analysis_jobs" -o "$reports" \
 	>"$out_dir/analyze.log" 2>&1 || analyze_status=$?

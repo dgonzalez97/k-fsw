@@ -26,12 +26,17 @@ DEFINE_FFF_GLOBALS;
 #define MAX_NODE 63U
 #define TEST_PATH "build"
 
+// codechecker_false_positive [bugprone-sizeof-expression] fff records pointer arguments by value.
 FAKE_VALUE_FUNC(int, __wrap_kfsw_ftp_link_connect, struct kfsw_ftp_link *, uint16_t);
+// codechecker_false_positive [bugprone-sizeof-expression] fff records pointer arguments by value.
 FAKE_VALUE_FUNC(int, __wrap_kfsw_ftp_link_send, struct kfsw_ftp_link *,
 		const struct kfsw_ftp_message *);
+// codechecker_false_positive [bugprone-sizeof-expression] fff records pointer arguments by value.
 FAKE_VALUE_FUNC(int, __wrap_kfsw_ftp_link_receive, struct kfsw_ftp_link *,
 		struct kfsw_ftp_link_frame *);
+// codechecker_false_positive [bugprone-sizeof-expression] fff records pointer arguments by value.
 FAKE_VOID_FUNC(__wrap_kfsw_ftp_link_release, struct kfsw_ftp_link_frame *);
+// codechecker_false_positive [bugprone-sizeof-expression] fff records pointer arguments by value.
 FAKE_VOID_FUNC(__wrap_kfsw_ftp_link_close, struct kfsw_ftp_link *);
 FAKE_VALUE_FUNC(bool, __wrap_kfsw_ftp_link_is_ready);
 FAKE_VALUE_FUNC(uint16_t, __wrap_kfsw_ftp_link_local_node);

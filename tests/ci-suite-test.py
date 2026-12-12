@@ -330,6 +330,8 @@ echo '[]' > "$2/compile_commands.json"''')
                 result = subprocess.run([str(self.ci / 'codechecker.sh')], env=self.env,
                                         text=True, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                arguments = (Path(self.env['KFSW_OUTPUT_ROOT']) / 'arguments').read_text()
+                self.assertIn('--keep-gcc-intrin', arguments)
 
     def test_worktree_findings_and_dependency_policy(self):
         for path, severity, expected in (
@@ -366,6 +368,7 @@ echo '[]' > "$2/compile_commands.json"''')
                             fnmatch.fnmatch(str(self.source), pattern[1:])
                             for pattern in skip_patterns))
         self.assertIn('--compile-uniqueing none', arguments)
+        self.assertIn('--keep-gcc-intrin', arguments)
         self.assertIn('--analyzer-config clang-tidy:cc-verbatim-args-file=', arguments)
         profile_args = shlex.split((output / 'codechecker-tests/tidyargs.txt').read_text())
         profile = json.loads(profile_args[0].removeprefix('-config='))
