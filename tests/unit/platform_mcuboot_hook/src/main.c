@@ -1,4 +1,9 @@
 #include <errno.h>
+#if CONFIG_BOOT_FIRMWARE_LOADER
+#include <setjmp.h>
+#include <zephyr/retention/bootmode.h>
+#include <zephyr/sys/reboot.h>
+#endif
 #include <string.h>
 #include <zephyr/ztest.h>
 #include <zephyr/storage/flash_map.h>
@@ -29,11 +34,50 @@ static uint8_t left;
 static struct kfsw_boot_entry entry;
 static struct image_header primary_header;
 
+#if CONFIG_BOOT_FIRMWARE_LOADER
+static int boot_mode;
+static int mode_error;
+static unsigned int requests;
+static bool button;
+static jmp_buf reboot_return;
+
+int bootmode_check(uint8_t mode)
+{
+	zassert_equal(mode, BOOT_MODE_TYPE_BOOTLOADER);
+	return boot_mode;
+}
+
+int bootmode_set(uint8_t mode)
+{
+	zassert_equal(mode, BOOT_MODE_TYPE_BOOTLOADER);
+	requests++;
+	if (mode_error == 0) {
+		boot_mode = 1;
+	}
+	return mode_error;
+}
+
+void sys_reboot(int type)
+{
+	zassert_equal(type, SYS_REBOOT_COLD);
+	longjmp(reboot_return, 1);
+}
+#endif
+
 fih_ret boot_go(struct boot_rsp *rsp)
 {
 	boot_done = true;
 	rsp->br_hdr = &primary_header;
 	rsp->br_image_off = DT_REG_ADDR(DT_NODELABEL(slot0_partition));
+#if CONFIG_BOOT_FIRMWARE_LOADER
+	bool recovery = button || boot_mode == 1 || !primary_valid;
+
+	boot_mode = 0;
+	if (recovery && signature_valid) {
+		rsp->br_image_off = DT_REG_ADDR(GOLDEN);
+		FIH_RET(FIH_SUCCESS);
+	}
+#endif
 	FIH_RET(primary_valid ? FIH_SUCCESS : FIH_FAILURE);
 }
 
@@ -174,6 +218,7 @@ static struct boot_rsp run(void)
 	return rsp;
 }
 
+#if !CONFIG_BOOT_FIRMWARE_LOADER
 ZTEST(mcuboot_hook, test_primary_trial_and_last_attempt)
 {
 	left = 1U;
@@ -291,5 +336,64 @@ ZTEST(mcuboot_hook, test_interrupted_golden_copy_keeps_confirmed_flight)
 	zassert_equal(rsp.br_hdr, &primary_header);
 	zassert_equal(entry.entries, 0U);
 }
+
+#else
+ZTEST(mcuboot_hook, test_loader_budget_request_and_fallback)
+{
+	requests = 0U;
+	mode_error = boot_mode = 0;
+	button = false;
+	left = 1U;
+	struct boot_rsp rsp = run();
+
+	zassert_equal(rsp.br_hdr, &primary_header);
+	zassert_equal(left, 0U);
+	zassert_equal(requests, 0U);
+	if (setjmp(reboot_return) == 0) {
+		(void)run();
+		zassert_unreachable("exhaustion must request a reboot");
+	}
+	zassert_equal(requests, 1U);
+	zassert_equal(budget_writes, 1U);
+	rsp = run();
+	zassert_equal(rsp.br_image_off, DT_REG_ADDR(GOLDEN));
+	zassert_equal(entry.reason, KFSW_BOOT_REASON_BUDGET);
+	zassert_equal(entry.entries, 1U);
+	button = true;
+	(void)run();
+	zassert_equal(left, 0U);
+	zassert_equal(entry.entries, 1U);
+	button = false;
+	signature_valid = false;
+	boot_mode = 1;
+	rsp = run();
+	zassert_equal(rsp.br_hdr, &primary_header);
+	zassert_equal(requests, 1U, "consumed request must keep valid A fallback");
+	mode_error = -EIO;
+	rsp = run();
+	zassert_equal(rsp.br_hdr, &primary_header);
+	zassert_equal(requests, 2U, "failed request must return without reboot");
+	boot_mode = -EIO;
+	(void)run();
+	zassert_equal(requests, 2U);
+	open_error = -EIO;
+	unsigned int saved = budget_writes;
+
+	(void)run();
+	zassert_equal(budget_writes, saved);
+	zassert_equal(requests, 2U);
+	open_error = 0;
+	primary_valid = false;
+	signature_valid = true;
+	left = 3U;
+	rsp = run();
+	zassert_equal(rsp.br_image_off, DT_REG_ADDR(GOLDEN));
+	zassert_equal(left, 3U, "Golden must not consume A attempts");
+	signature_valid = false;
+	saved = opens;
+	zassert_equal(boot_go_hook(&rsp), FIH_FAILURE);
+	zassert_equal(opens, saved, "both invalid must not mount the store");
+}
+#endif
 
 ZTEST_SUITE(mcuboot_hook, NULL, NULL, before, NULL, NULL);

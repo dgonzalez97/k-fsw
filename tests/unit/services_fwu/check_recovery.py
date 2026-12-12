@@ -26,7 +26,6 @@ cases = {
     "swap_integration": ("#define CONFIG_KFSW_FWU_MCUBOOT 1", "secondary-slot services"),
     "golden": ("#define CONFIG_KFSW_GOLDEN 1", "secondary-slot services"),
     "scrub": ("#define CONFIG_KFSW_SCRUB 1", "secondary-slot services"),
-    "files": ("#define CONFIG_KFSW_FWU_FILES 1", "secondary-slot services"),
     "target": ("#include <zephyr/devicetree.h>\n"
                "#undef DT_CHOSEN_kfsw_fwu_partition\n"
                "#define DT_CHOSEN_kfsw_fwu_partition DT_NODELABEL(slot1_partition)",

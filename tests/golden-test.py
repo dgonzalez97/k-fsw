@@ -55,6 +55,22 @@ class GoldenComposition(unittest.TestCase):
                         self.settings[key] = wrong
                     self.assertTrue(any(key in failure for failure in self.check()))
 
+    def test_f746_requires_both_front_ends_and_preserves_recovery_guards(self):
+        self.settings = {f"CONFIG_{symbol}": "y"
+                         for symbol in GOLDEN.REQUIRED | GOLDEN.BOARD_REQUIRED["nucleo_f746zg"]}
+        self.settings["CONFIG_KFSW_FWU_SLOT_OFFSET_SECTORS"] = "0"
+        original = self.settings.copy()
+        for symbol, expected in (
+                [(name, "y") for name in GOLDEN.BOARD_REQUIRED["nucleo_f746zg"]] +
+                [(name, "n") for name in GOLDEN.BOARD_FORBIDDEN["nucleo_f746zg"]]):
+            with self.subTest(symbol=symbol):
+                self.settings = original.copy()
+                self.config.write_text("".join(f"{key}={value}\n" for key, value in self.settings.items()))
+                self.assertEqual(GOLDEN.check_config(self.config, "nucleo_f746zg"), [])
+                self.settings[f"CONFIG_{symbol}"] = "n" if expected == "y" else "y"
+                self.config.write_text("".join(f"{key}={value}\n" for key, value in self.settings.items()))
+                self.assertTrue(GOLDEN.check_config(self.config, "nucleo_f746zg"))
+
     def test_additional_fragment_preserves_each_recipe_and_checks(self):
         for board, recipe in GOLDEN.RECOVERY.items():
             build = self.config.parents[2] / board

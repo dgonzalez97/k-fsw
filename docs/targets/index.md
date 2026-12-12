@@ -279,8 +279,10 @@ there is no B update slot and no rollback to a previous A.
 | --- | --- |
 | `f746-uart.conf`, `f746-can.conf`, `f746-minimal.conf` | Image A: node 3, both CSP links, PARAM and the command service, no shell, no storage |
 | `f746-golden.conf` | Golden on top of A's profiles: CSP and PARAM, commands and shell off |
-| `f746-golden-upload.conf` | The recovery writer: FWU lite over CSP writes A from Golden, with the command service back for the reboot |
-| `f746-zms-storage.conf` and `.overlay` | LittleFS over the ZMS disk in the file region, with parameter persistence and FTP, for image A |
+| `f746-golden-upload.conf` | FTP and lite write A from Golden, physical slot readback and CSP reboot commands; destructive Golden and swap services disabled |
+| `f746-zms-storage.conf` and `.overlay` | LittleFS over the shared ZMS disk; A persists parameters and Golden disables parameter persistence |
+| `f746-boot-budget.conf`, `f746-boot-mode.overlay` | Shared durable budget and retained boot-mode reservation for MCUboot, A and Golden |
+| `f746-boot-budget-app.conf` | Stable-run refill in A; fatal-error and commanded reboots use the existing application handler |
 
 UART/KISS runs on USART6, PG14 TX and PG9 RX, at 115200 8N1; USART3 is the
 ST-LINK console. CAN is the default route.
@@ -290,12 +292,19 @@ ST-LINK console. CAN is the default route.
 applies to both), falls back to Golden when A is invalid
 (`BOOT_FIRMWARE_LOADER_NO_APPLICATION`) and enters Golden when the user button,
 PC13 active high, is held at reset (`mcuboot-button0`). If Golden is invalid on
-a forced entry, the bootloader still tries A. A correctly signed A that hangs
-is not detected by this policy. @ref firmware_update describes the upload into
+a forced entry, the bootloader still tries A. The platform hook consumes a
+durable attempt before each A launch. At an exhausted budget it sets MCUboot
+boot mode and reboots into Golden. A consumed request with invalid Golden
+keeps valid A without another reset on that boot. The retained byte occupies
+the last 256 bytes of SRAM1, excluded from kernel RAM in every image; cache
+management flushes writes. Fatal exceptions use the application reboot hook.
+No watchdog is armed in this F746 composition, so a scheduler hang still
+requires an external reset. @ref firmware_update describes the upload into
 A.
 
-`tools/f746-proof.sh` builds A and Golden without the upload and storage
-profiles and checks them offline. From the `k-fsw` directory:
+`tools/f746-proof.sh` builds A with storage and stable-budget refill, and the
+actual FTP/lite recovery composition. It checks them offline. From the
+`k-fsw` directory:
 
 ```bash
 # KFSW_MCUBOOT_KEY defaults to ~/.config/kfsw/mcuboot-signing-key.pem.
@@ -309,20 +318,26 @@ Kconfig, ELF files and signed binaries. It checks the shared map, entry
 bounds, signed lengths and headers, compares the SHA-256 TLV (type `0x10`) with
 the hash of the MCUboot header and payload, verifies the ECDSA signatures
 against the generated public key, and rejects wrong modes, missing validation,
-overlap and oversized images. `check` needs Python's `cryptography` package and
+overlap, oversized images, the shared boot-mode configuration and ELF load
+segments overlapping the retained reservation. `check` needs Python's
+`cryptography` package and
 the pinned Zephyr devicetree sources; only use `edt.pickle` files generated
 locally.
 
 `tools/ci/golden.py`, part of `tools/ci/all.sh`, builds Golden with the upload
 profile and checks that it fits `slot1_partition`. `tools/ci/quality.sh` runs
 the synthetic `f746-proof-test.py` cases, and `tools/ci/all.sh --suite board`
-runs the real offline build when a signing key is readable. No test or tool
-builds the ZMS storage profile.
+runs the real offline build when a signing key is readable. These commands
+perform no hardware actions. Both F746 recipes include ZMS storage and budget
+records with the same partition map.
 
 None of this has run on an F746. Before physical trials it still needs
-valid-A selection, invalid-A fallback, button entry, invalid-Golden and
-wrong-key refusal evidence, then interrupted upload, bounded erase and write,
-filesystem durability and usable capacity. Do not enable the L4 swap path on
+valid-A selection, exhausted-budget entry, invalid-A fallback, button entry,
+invalid-Golden with valid A, wrong-key refusal, repeated Golden resets and
+refill exit. Test interrupted FTP and lite uploads, verify Golden bytes remain
+unchanged, and record reset causes, boot budget/entry evidence, both transport
+routes/counters, signed-image hashes, storage latency and usable capacity.
+Do not enable the L4 swap path on
 this map: its erase and trailer region would overlap the running A.
 
 ## Raspberry Pi Pico W

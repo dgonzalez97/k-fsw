@@ -11,6 +11,8 @@
 #include <zephyr/ztest.h>
 
 #include <kfsw/platform/storage.h>
+#include <kfsw/platform/boot_store.h>
+#include "storage_zms.h"
 #include "storage_zms_disk.h"
 #include "flash_read.h"
 #undef flash_read
@@ -578,6 +580,55 @@ ZTEST(storage_zms, test_littlefs_tree_full_and_remount)
 	zassert_ok(fs_close(&file));
 	zassert_ok(kfsw_storage_unmount());
 	printk("LittleFS full-volume payload: %zu bytes\n", stored);
+}
+
+ZTEST(storage_zms, test_shared_budget_history_and_failure_recovery)
+{
+	uint8_t left;
+	uint8_t maximum;
+	struct kfsw_boot_entry entry = {KFSW_BOOT_GOLDEN, KFSW_BOOT_REASON_BUDGET, 7U};
+	struct kfsw_boot_entry loaded;
+	uint8_t damaged[8] = {0};
+
+	reset_media();
+	zassert_ok(kfsw_boot_store_open());
+	zassert_equal(kfsw_boot_store_read(&left, &maximum), -ENOENT);
+	zassert_ok(kfsw_boot_store_write(2U, 3U));
+	zassert_ok(kfsw_boot_store_write_entry(&entry));
+	bool erased;
+
+	zassert_ok(disk_access_init(NAME));
+	zassert_ok(kfsw_storage_zms_is_erased(&erased));
+	zassert_true(erased, "boot records do not make the logical disk nonblank");
+	for (uint32_t cycle = 0U; cycle < 3U; cycle++) {
+		for (uint32_t sector = 0U; sector < COUNT; sector++) {
+			memset(data, cycle + sector, SIZE);
+			zassert_ok(disk_access_write(NAME, data, sector, 1));
+		}
+	}
+	remount();
+	zassert_ok(kfsw_boot_store_open());
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_equal(left, 2U);
+	zassert_equal(maximum, 3U);
+	zassert_ok(kfsw_boot_store_read_entry(&loaded));
+	zassert_equal(loaded.entries, 7U);
+	zassert_ok(kfsw_storage_zms_write(KFSW_STORAGE_ZMS_BUDGET_ID, damaged, sizeof(damaged)));
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_equal(left, 2U, "damaged newest record retains history");
+	fail_after = 4;
+	zassert_equal(kfsw_boot_store_write(1U, 3U), -EIO);
+	fail_after = -1;
+	zassert_equal(disk_access_read(NAME, readback, 0, 1), -EACCES);
+	zassert_ok(kfsw_boot_store_open());
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_equal(left, 2U);
+	zassert_ok(disk_access_read(NAME, readback, COUNT - 1U, 1));
+	memset(data, COUNT + 1U, SIZE);
+	zassert_mem_equal(data, readback, SIZE);
+	fail_zms_read_length = 16U;
+	zassert_equal(kfsw_boot_store_read(&left, &maximum), -EIO);
+	fail_zms_read_length = 0U;
 }
 
 ZTEST_SUITE(storage_zms, NULL, setup, NULL, NULL, NULL);

@@ -115,8 +115,9 @@ backend. The front ends are selected separately:
 
 Enable the shared backend for either path. Lite over CSP also needs
 `CONFIG_KFSW_FWU_LITE_CSP=y`. Standard defaults on when the shared backend is
-selected, preserving existing compositions; Golden profiles explicitly select
-lite only. Generic FTP remains independent. In a lite-only build, `firmware.bin`
+selected, preserving existing compositions. L496 Golden selects lite only;
+F746 Golden carries both FTP and lite. Generic FTP remains independent. In a
+lite-only build, `firmware.bin`
 is an ordinary FTP filename, and the normal `fwu` shell group is absent.
 
 Both update paths accept the same target-specific artifact bytes. MCUboot
@@ -213,12 +214,49 @@ Golden composition, partition fit and linkage. No hardware evidence is implied.
 
 ## Permanent Golden replacement of A
 
-The opt-in F746 recovery composition uses the existing FWU-lite CSP service.
-Apply `f746-minimal.conf`, `f746-golden.conf`, then
-`f746-golden-upload.conf`, with the shared `f746-recovery-flash.overlay`
-and `f746-golden-upload.overlay`. Retain the selected link configuration.
+The F746 recovery composition carries standard FTP and FWU lite over CSP.
+`tools/ci/golden.py --board nucleo_f746zg` builds it with
+`f746-minimal.conf`, `f746-golden.conf`, `f746-zms-storage.conf`,
+`f746-boot-budget.conf` and `f746-golden-upload.conf`, plus the CAN, UART,
+flash-map, recovery-target and boot-mode overlays. Do not layer the L496
+`nucleo-mcuboot-fwu.conf` swap/scrub profile into it.
+
 The layout is boot 64 KiB, executable Golden 192 KiB, A 256 KiB and files
-512 KiB. There is no B slot. This profile does not enable storage.
+512 KiB. There is no B slot. FTP uses LittleFS over the shared ZMS owner.
+Golden disables parameter persistence, swap integration, scrub, Golden
+replacement, automatic confirmation and stable-run budget refill. If storage
+mount fails, FTP is unavailable; lite, parameters and commands still start.
+Unknown media is refused without formatting it.
+
+From an authorized ground node with a matching return route:
+
+```text
+ftp put 3 /build/zephyr.signed.bin /firmware.bin
+ftp get 3 /boot/firmware_1.bin /build/readback.bin
+```
+
+Compare the readback with the uploaded signed artifact. `firmware_1.bin` is
+physical A and `firmware_2.bin` is permanent Golden. Both file views are
+read-only. A reader of A excludes uploads and aborts; active or failed writes
+exclude A readers. Recovery bounds reads by the complete partition without a
+swap trailer, including F746's single-sector A. Golden bytes must remain
+unchanged throughout both upload paths. Upload completion does not reboot the
+node or establish MCUboot signature acceptance.
+
+The supported composition matrix has seven full cells. H denotes hosted
+native_sim, L denotes L496, F denotes F746, 1 means replacement of A from
+recovery, 2 means the A/B swap layout, and S/L denote standard FTP/lite.
+
+| Target/layout | Standard FTP | Lite |
+| --- | --- | --- |
+| Hosted replacement | H1S core coverage only | H1L |
+| Hosted swap | H2S | H2L |
+| L496 swap | L2S | L2L |
+| F746 recovery replacement | F1S | F1L |
+
+H1S supplements the seven full cells; it is not an eighth full acceptance
+cell. L496 replacement and F746 swap cells remain excluded by layout. This
+matrix describes composition support, not physical acceptance.
 
 Only permanent Golden writes A. BEGIN erases all of A, destroying the previous
 image. ABORT also erases A. An interrupted upload may leave A incomplete;
@@ -536,12 +574,13 @@ repeat from step 2.
 ## Boot budget and MCUboot
 
 The NUCLEO composition completes swaps and reverts before selecting an image.
-`CONFIG_KFSW_MCUBOOT_HOOK` is enabled only in MCUboot with swap-using-offset
-and both chosen partitions. F746 firmware-loader mode and the other boards do
-not enable this hook. `CONFIG_KFSW_BOOT_BUDGET` now schedules the stable flight
+`CONFIG_KFSW_MCUBOOT_HOOK` supports swap-using-offset with the dedicated
+NVS partition and F746 firmware-loader mode with the shared ZMS owner.
+`CONFIG_KFSW_BOOT_BUDGET` schedules the stable flight
 refill; it performs no application-side counting. Linux does not count boots.
 
-Every primary start spends one attempt, including a commanded reset. The last
+On the L496 swap layout every primary start spends one attempt, including a
+commanded reset. The last
 attempt still runs. At zero, a valid unconfirmed trial still runs so MCUboot
 can revert it on the next reset. Otherwise MCUboot validates Golden using its
 own hash/signature/TLV validator with populated swap geometry. The complete
@@ -551,10 +590,34 @@ IWDG reset, with no store writes. Invalid Golden with valid primary continues
 the primary. A store I/O fault disables counting and writes for that boot;
 a store that is empty or has no valid budget uses the compiled maximum.
 
+F746 uses the same durable B002 budget API. Its MCUboot hook first calls the
+pinned firmware loader, which validates and selects A or Golden. An actual A
+launch consumes one attempt; the last allowed attempt runs. At an already
+exhausted budget, the hook checks `bootmode_set(BOOT_MODE_TYPE_BOOTLOADER)`
+and reboots only if it succeeds. On the next boot MCUboot consumes that
+request and tries Golden. Invalid Golden retains MCUboot's valid-A fallback;
+the hook remembers the consumed request and does not request another reset
+on that boot. A boot-mode read/write error also keeps valid A and logs the
+error. Golden launches never consume A attempts.
+
+Both F746 recipes reserve `0x2004ff00..0x2004ffff` outside kernel SRAM and
+select the same retained boot-mode byte. Cache management enables the pinned
+retained-RAM driver's flush before reset on Cortex-M7. Hardware retention
+across reset remains a bench acceptance requirement. The F746 composition
+uses the application's existing fatal-error reboot and commanded reset;
+it does not arm a watchdog or detect a scheduler hang.
+
+The F746 ZMS store uses IDs `0x10000` for budget and `0x10002` for entry
+evidence; logical disk sectors use IDs 1 through 48. Bootloader, A and Golden
+use the same format, initialization, locking and failed-append recovery.
+No second store mounts over the region. Record CRC validation and bounded
+history recovery remain unchanged. Garbage collection can discard older
+history. ZMS CRC/I/O failures remain errors rather than granting attempts.
+
 `boot_attempts_left` (table 32, `0x2b`) and `boot_attempts_max` (`0x3c`) remain
 read/write u8 parameters. Accepted maxima are 3, 5 and 10; default 3. Raising
 the maximum never refills, lowering clamps. `golden attempts 3` or
-`param set boot_attempts_left 3` refills immediately in the owner NVS store;
+`param set boot_attempts_left 3` refills immediately in the platform boot store;
 `param save` is unnecessary. Snapshots and defaults never overwrite it.
 Operators refill before planned reboots if they need to preserve the budget.
 Stable healthy flight runs refill after 600 s by default. Golden never
@@ -570,10 +633,12 @@ Read-only evidence in table 32:
 
 | Parameter | Offset | Meaning |
 | --- | --- | --- |
-| `boot_golden_reason` | `0x3f` (PROVISIONAL) | 0 primary, 1 budget, 2 primary invalid, 255 unavailable |
+| `boot_golden_reason` | `0x3f` (PROVISIONAL) | 0 no classified reason, 1 budget, 2 primary invalid (swap hook), 255 unavailable |
 | `boot_golden_entries` | `0xb0` (PROVISIONAL) | PRIMARY to GOLDEN transitions, saturating at 65535; 65535 also unavailable |
 
-A blank entry history starts with primary and zero transitions. Repeated Golden
+F746 firmware-loader selection does not distinguish button entry from invalid
+A; both have reason 0 when the budget is nonzero. A blank entry history starts
+with primary and zero transitions. Repeated Golden
 starts leave the count unchanged. NVS ID 3 stores `G`, version 2, last image,
 reason, little-endian u16 entries and CRC32. Reads walk valid history, including
 an interrupted append. Budget ID 1 and B204 history recovery are unchanged.

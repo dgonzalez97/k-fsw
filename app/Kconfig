@@ -91,6 +91,10 @@ config SHELL_PROMPT_BUFF_SIZE
 configdefault MAIN_THREAD_PRIORITY
 	default 3 if KFSW_HEALTH
 
+# Parameter listings use more than the default 2048 bytes on the NUCLEO boards.
+configdefault SHELL_STACK_SIZE
+	default 3072 if BOARD_NUCLEO_F746ZG || BOARD_NUCLEO_L496ZG
+
 source "Kconfig.zephyr"
 
 config KFSW_APP_STARTUP_SUPERVISION

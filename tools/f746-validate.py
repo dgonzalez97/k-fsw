@@ -44,6 +44,29 @@ def layout(edt):
     return result
 
 
+def retention(edt, elf):
+    start, size = 0x2004ff00, 0x100
+    ram = edt.label2node["sram0"].regs[0]
+    retained = edt.label2node["sram_retained"].regs[0]
+    require(ram.addr == 0x20010000 and ram.size == 0x3ff00,
+            "kernel SRAM must exclude the retained tail")
+    require((retained.addr, retained.size) == (start, size), "wrong retained memory reservation")
+    mode = edt.chosen_node("zephyr,boot-mode")
+    require(mode == edt.label2node["boot_mode0"] and len(mode.regs) == 1
+            and (mode.regs[0].addr, mode.regs[0].size) == (start, 1),
+            "boot mode must use the shared retained byte")
+    # Every loadable ELF segment, including zeroed BSS, must exclude retention.
+    offset = struct.unpack_from("<I", elf, 28)[0]
+    length, count = struct.unpack_from("<HH", elf, 42)
+    require(length >= 32 and count > 0 and offset + count * length <= len(elf),
+            "invalid ELF program headers")
+    for index in range(count):
+        kind, _, address, _, _, memory_size = struct.unpack_from("<IIIIII", elf,
+                                                               offset + index * length)
+        require(kind != 1 or memory_size == 0 or address + memory_size <= start
+                or address >= start + size, "ELF segment overlaps retained memory")
+
+
 def entry_check(data, image, start, header):
     require(data[:7] == b"\x7fELF\x01\x01\x01", "expected ELF32 little endian")
     require(struct.unpack_from("<HH", data, 16) == (2, 40), "expected ARM executable")
@@ -57,7 +80,7 @@ def signed_image(data, limit, header, public):
     magic, load, hdr, protected, size, flags = struct.unpack_from("<IIHHII", data)
     require(magic == 0x96F3B83D and load == 0 and hdr == header and flags == 0,
             "wrong MCUboot header, load address, header size or flags")
-    require(protected == 0, "unexpected protected TLVs in phase 1")
+    require(protected == 0, "unexpected protected TLVs")
     end = hdr + size
     require(size > 0 and end + 4 <= len(data), "truncated image payload")
     tlv_magic, total = struct.unpack_from("<HH", data, end)
@@ -102,11 +125,15 @@ def check(root, workspace):
             with (directory / "edt.pickle").open("rb") as stream:
                 edt = pickle.load(stream)
             regions = layout(edt)
+            if cfg.get("DCACHE") == "y":
+                enabled(cfg, "CACHE_MANAGEMENT")
             digest = None
             if domain == "mcuboot":
                 enabled(cfg, "BOOT_FIRMWARE_LOADER BOOT_VALIDATE_SLOT0 "
                         "BOOT_FIRMWARE_LOADER_NO_APPLICATION GPIO "
-                        "BOOT_FIRMWARE_LOADER_ENTRANCE_GPIO BOOT_SIGNATURE_TYPE_ECDSA_P256")
+                        "BOOT_FIRMWARE_LOADER_ENTRANCE_GPIO BOOT_SIGNATURE_TYPE_ECDSA_P256 "
+                        "BOOT_FIRMWARE_LOADER_BOOT_MODE KFSW_MCUBOOT_HOOK KFSW_BOOT_STORE "
+                        "KFSW_STORAGE_ZMS ZMS_DATA_CRC REBOOT")
                 enabled(cfg, "BOOT_VALIDATE_SLOT0_ONCE BOOT_SWAP_USING_OFFSET "
                         "BOOT_SWAP_USING_MOVE BOOT_SWAP_USING_SCRATCH BOOT_UPGRADE_ONLY "
                         "SINGLE_APPLICATION_SLOT BOOT_DIRECT_XIP BOOT_RAM_LOAD MCUBOOT_SERIAL", "n")
@@ -122,11 +149,19 @@ def check(root, workspace):
                 enabled(cfg, "BOOTLOADER_MCUBOOT MCUBOOT_BOOTLOADER_MODE_FIRMWARE_UPDATER "
                         "USE_DT_CODE_PARTITION KFSW_CSP CAN KFSW_CSP_CAN KFSW_CSP_KISS_UART "
                         "KFSW_CSP_UART_INTERRUPT_DRIVEN KFSW_PARAM KFSW_PARAM_CSP")
-                enabled(cfg, "KFSW_FWU KFSW_FWU_LITE KFSW_GOLDEN KFSW_STORAGE "
-                        "KFSW_STORAGE_TMP KFSW_PARAM_PERSISTENCE FILE_SYSTEM SHELL "
-                        "KFSW_FTP KFSW_HK KFSW_FBO KFSW_JOURNAL KFSW_HEALTH "
-                        "KFSW_LIMITS KFSW_REMEXEC KFSW_WATCHDOG KFSW_LASTWORDS", "n")
-                enabled(cfg, "KFSW_COMMAND KFSW_COMMAND_CSP", "y" if role == "a" else "n")
+                enabled(cfg, "KFSW_GOLDEN KFSW_STORAGE_TMP SHELL KFSW_HK KFSW_FBO KFSW_JOURNAL KFSW_HEALTH "
+                        "KFSW_LIMITS KFSW_REMEXEC KFSW_WATCHDOG KFSW_LASTWORDS "
+                        "IMG_MANAGER MCUBOOT_IMG_MANAGER", "n")
+                enabled(cfg, "KFSW_COMMAND KFSW_COMMAND_CSP KFSW_STORAGE KFSW_STORAGE_ZMS_DISK "
+                        "KFSW_STORAGE_ZMS KFSW_BOOT_STORE ZMS_DATA_CRC FILE_SYSTEM KFSW_FTP "
+                        "REBOOT")
+                enabled(cfg, "KFSW_PARAM_PERSISTENCE KFSW_BOOT_BUDGET", "y" if role == "a" else "n")
+                enabled(cfg, "KFSW_FWU KFSW_FWU_STANDARD KFSW_FWU_FILES KFSW_FWU_LITE "
+                        "KFSW_FWU_LITE_CSP KFSW_FWU_RECOVERY KFSW_GOLDEN_IMAGE KFSW_LOG_REMOTE",
+                        "y" if role == "golden" else "n")
+                enabled(cfg, "KFSW_FWU_MCUBOOT KFSW_SCRUB KFSW_GOLDEN_UPDATE KFSW_BOOT_CONFIRM_AT_START", "n")
+                if role == "golden":
+                    require(cfg.get("KFSW_FWU_SLOT_OFFSET_SECTORS") == "0", "recovery cannot reserve a swap offset")
                 enabled(cfg, "MCUBOOT_APPLICATION_FIRMWARE_UPDATER", "y" if role == "golden" else "n")
                 require(cfg.get("KFSW_CSP_CAN_INTERFACE_NAME") == '"CAN"'
                         and cfg.get("KFSW_CSP_ROUTE_TABLE") == '"1 KISS,0/0 CAN"'
@@ -142,11 +177,12 @@ def check(root, workspace):
             require(int(cfg["FLASH_LOAD_OFFSET"], 0) == offset, "wrong configured load offset")
             require(int(cfg["FLASH_LOAD_SIZE"], 0) == budget, "wrong configured region size")
             require(len(image) <= budget, "image exceeds region")
-            entry_check((directory / "zephyr.elf").read_bytes(), image,
-                        BASE + offset, header)
+            executable = (directory / "zephyr.elf").read_bytes()
+            entry_check(executable, image, BASE + offset, header)
+            retention(edt, executable)
             print(f"{role}/{domain}: offset={offset:#x}, bytes={len(image)}, budget={budget}"
                   + (f", sha256={digest}" if digest else ""))
-    print("F746 offline proof PASS; boot execution and recovery upload NOT RUN")
+    print("F746 offline proof PASS; physical boot execution and recovery upload NOT RUN")
 
 
 def main():

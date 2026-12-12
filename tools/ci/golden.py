@@ -21,9 +21,7 @@ REQUIRED = {
 }
 FORBIDDEN = {
     "KFSW_GOLDEN_UPDATE": "Golden must never replace itself",
-    "KFSW_STORAGE": "recovery must work without a filesystem",
     "KFSW_PARAM_PERSISTENCE": "persistent state must not prevent recovery",
-    "KFSW_FTP": "recovery updates use FWU rather than filesystem transfer",
     "KFSW_CSP_HMAC_REQUIRE": "authentication must not lock operators out of recovery",
     "KFSW_DEBUG_SHELL": "recovery is commanded over CSP; there is no shell in orbit",
     "SHELL": "recovery is commanded over CSP; there is no shell in orbit",
@@ -46,6 +44,8 @@ def check_config(path, board=None):
             if value != expected:
                 failures.append(f"CONFIG_{symbol}={value}, expected {expected}: {reason}")
 
+    if board == "nucleo_f746zg" and config.get("CONFIG_KFSW_FWU_SLOT_OFFSET_SECTORS") != "0":
+        failures.append("CONFIG_KFSW_FWU_SLOT_OFFSET_SECTORS must be 0 in recovery")
     if board == "nucleo_l496zg":
         value = config.get("CONFIG_KFSW_FWU_SLOT_OFFSET_SECTORS")
         if value != "1":
@@ -101,6 +101,21 @@ def check(build, partition_label, board=None):
 # Per-board additions: NUCLEO Golden runs startup supervision (B013); the F746
 # recovery prototype stays health-disabled as regression coverage.
 BOARD_REQUIRED = {
+    "nucleo_f746zg": {
+        "KFSW_STORAGE_ZMS_DISK": "FTP uses the shared ZMS disk",
+        "KFSW_STORAGE_ZMS": "boot records share the mounted ZMS owner",
+        "KFSW_BOOT_STORE": "ground can refill the durable budget",
+        "KFSW_STORAGE": "FTP requires mounted storage",
+        "KFSW_FTP": "F746 recovery provides standard FTP",
+        "KFSW_FWU_STANDARD": "FTP uploads target A",
+        "KFSW_FWU_FILES": "operators can read back physical slots",
+        "KFSW_FWU_RECOVERY": "Golden writes A only",
+        "KFSW_COMMAND": "operators can reboot after an upload",
+        "KFSW_COMMAND_CSP": "reboot commands remain reachable over CSP",
+        "KFSW_FWU_LITE_CSP": "lite remains available",
+        "KFSW_CSP_CAN": "recovery retains CAN",
+        "KFSW_CSP_KISS_UART": "recovery retains KISS",
+    },
     "nucleo_l496zg": {
         "KFSW_FWU_MCUBOOT": "recovery must stage MCUboot images",
         "KFSW_FWU_LITE_CSP": "recovery must include the lite CSP consumer",
@@ -114,8 +129,16 @@ BOARD_REQUIRED = {
     },
 }
 BOARD_FORBIDDEN = {
-    "KFSW_GOLDEN_UPDATE": "Golden must never replace itself",
+    "nucleo_f746zg": {
+        "KFSW_FWU_MCUBOOT": "firmware loader does not swap",
+        "KFSW_GOLDEN": "Golden cannot install itself",
+        "KFSW_SCRUB": "swap geometry does not apply",
+        "KFSW_BOOT_BUDGET": "Golden never schedules stable refill",
+        "KFSW_BOOT_CONFIRM_AT_START": "Golden never confirms A",
+    },
     "nucleo_l496zg": {
+        "KFSW_STORAGE": "L496 recovery must work without a filesystem",
+        "KFSW_FTP": "L496 recovery uses lite",
         "KFSW_CSP_LIVENESS": "the CSP probe stays off in recovery",
         "KFSW_BOOT_BUDGET": "Golden must never schedule its own stable refill",
         "KFSW_HEALTH_TIMING": "timing capture is a bench tool, not flight code",
@@ -134,20 +157,19 @@ RECOVERY = {
         "partition": "kfsw_golden_partition",
         "cmake_args": "",
     },
-    # Permanent executable recovery: the image lives in slot 1 and MCUboot runs
-    # it instead of the application. The updater mode and its boot mode
-    # entrance are sysbuild settings; an application fragment cannot set them,
-    # which is why this composition went years without building.
+    # Firmware-loader mode and its retained entrance are sysbuild settings.
     "nucleo_f746zg": {
         "confs": ("f746-uart.conf", "f746-can.conf", "f746-minimal.conf",
-                  "f746-golden.conf", "f746-golden-upload.conf"),
+                  "f746-golden.conf", "f746-zms-storage.conf",
+                  "f746-boot-budget.conf", "f746-golden-upload.conf"),
         "overlays": ("f746-uart.overlay", "f746-can.overlay",
                      "f746-recovery-flash.overlay", "f746-golden-upload.overlay",
                      "f746-boot-mode.overlay"),
         "mcuboot_overlays": ("f746-recovery-flash.overlay", "f746-boot-mode.overlay"),
         "partition": "slot1_partition",
         "cmake_args": ("-DSB_CONFIG_MCUBOOT_MODE_FIRMWARE_UPDATER=y "
-                       "-DSB_CONFIG_MCUBOOT_MODE_FIRMWARE_UPDATER_BOOT_MODE_ENTRANCE=y"),
+                       "-DSB_CONFIG_MCUBOOT_MODE_FIRMWARE_UPDATER_BOOT_MODE_ENTRANCE=y "
+                       f"-Dmcuboot_EXTRA_CONF_FILE={PROFILES}/f746-mcuboot.conf;{PROFILES}/f746-boot-budget.conf"),
     },
 }
 
