@@ -11,6 +11,7 @@ while [[ $# -gt 0 ]]; do
 	*) echo "unknown argument: $1" >&2; exit 2 ;;
 	esac
 done
+# shellcheck source=tests/hil/resources/board.sh
 source "$here/../resources/board.sh"
 if ! hil_board "$board_name" limits-links; then
 	echo "LIMITS LINKS RESULT: NOT RUN - $hil_board_reason"

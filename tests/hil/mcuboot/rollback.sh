@@ -36,7 +36,6 @@ readonly SLOT1_ADDR=0x08068000
 # MCUboot uses swap-using-offset, so an update goes one sector into the
 # secondary slot. An image written at the start is not swapped and the old one
 # keeps running.
-readonly SECTOR_SIZE=0x800
 readonly SLOT1_IMAGE_ADDR=0x08068800
 readonly SLOT_SIZE=360448
 readonly HEADER_SIZE=0x200

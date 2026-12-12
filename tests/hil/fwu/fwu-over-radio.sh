@@ -33,7 +33,6 @@ readonly REVISION_BEFORE="fwu-before"
 readonly REVISION_AFTER="fwu-after"
 readonly FLIGHT_NODE=2
 readonly GROUND_NODE=16
-readonly SLOT1_IMAGE_ADDR=0x08068800
 readonly FLASH_BASE=0x08000000
 
 cleanup()
@@ -90,9 +89,9 @@ wait_for_output()
 # Wait until the node answers after a reboot; the first request can time out.
 wait_for_link()
 {
-	local marker="$1" attempt
+	local marker="$1" _attempt
 
-	for attempt in $(seq 1 20); do
+	for _attempt in $(seq 1 20); do
 		printf '%s\n' "csp ping $FLIGHT_NODE" >&3
 		sleep 5
 		if sed -n "/$marker/,\$p" "$work_dir/ground.log" 2>/dev/null |
@@ -106,9 +105,9 @@ wait_for_link()
 # Read the node identity over the radio, with retries.
 remote_revision()
 {
-	local marker="$1" attempt revision
+	local marker="$1" _attempt revision
 
-	for attempt in $(seq 1 6); do
+	for _attempt in $(seq 1 6); do
 		printf '%s\n' "csp ident $FLIGHT_NODE" >&3
 		sleep 10
 		revision="$(sed -n "/$marker/,\$p" "$work_dir/ground.log" 2>/dev/null |

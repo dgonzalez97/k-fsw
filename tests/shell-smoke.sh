@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# shellcheck source=tests/csp-version.sh
 source "$(dirname "$0")/csp-version.sh"
 build_dir_override="${KFSW_BUILD_DIR:-}"
 source "$(dirname "$0")/../tools/_common.sh" linux

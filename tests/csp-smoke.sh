@@ -15,6 +15,7 @@ if [[ $# -ne 0 ]]; then
     exit 1
 fi
 
+# shellcheck source=tests/csp-version.sh
 source "$KFSW_ROOT/k-fsw/tests/csp-version.sh"
 # A CSP 1 run uses its own builds of both nodes.
 [[ -n "$csp_suffix" ]] && KFSW_BUILD_DIR="${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/linux$csp_suffix"

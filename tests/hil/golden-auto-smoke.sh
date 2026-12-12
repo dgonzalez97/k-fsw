@@ -12,9 +12,6 @@ trap 'echo "GOLDEN AUTO: evidence in $work"' EXIT
 
 # shellcheck source=/dev/null
 set -a; . "$here/stm32/nucleo-l496zg/can-bench.env"; set +a
-interface="${KFSW_CAN_INTERFACE:-can0}"
-flight="${KFSW_CAN_FLIGHT_NODE:-2}"
-ground="${KFSW_CAN_GROUND_NODE:-17}"
 
 fail() { echo "GOLDEN AUTO RESULT: FAIL - $*"; exit 1; }
 skip() { echo "GOLDEN AUTO RESULT: NOT RUN - $*"; exit 0; }

@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tests/hil/resources/board.sh
 source "$here/../resources/board.sh"
 skip() { echo "CAN INTERRUPTIONS RESULT: NOT RUN - $*"; exit 0; }
 if ! hil_board nucleo_l496zg fwu-can-acceptance; then

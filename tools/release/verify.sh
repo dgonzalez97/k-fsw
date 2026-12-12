@@ -26,7 +26,7 @@ else
 	else
 		temporary="$(mktemp -d -t kfsw-manifest-XXXXXX)"
 		builds="$temporary/images"
-		trap 'status=$?; if [[ $status == 0 ]]; then rm -rf -- "$temporary"; else echo "Verification diagnostics retained: $temporary" >&2; fi' EXIT
+		trap 'if [[ $? == 0 ]]; then rm -rf -- "$temporary"; else echo "Verification diagnostics retained: $temporary" >&2; fi' EXIT
 	fi
 	options=()
 	if ! [[ "$images" == *nucleo_f746zg-golden* ]]; then

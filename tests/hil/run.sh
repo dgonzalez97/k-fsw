@@ -25,9 +25,7 @@ output_dir="${KFSW_ROBOT_OUT_DIR:-${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build
 # which is a slow thing to recognise. The runner owns the output tree, so it
 # clears those directories here rather than asking each case to tolerate
 # leftovers. tools/ci/robot.sh does the same for the suites it drives.
-for stale in iperf-bench; do
-	rm -rf -- "$output_dir/$stale"
-done
+rm -rf -- "${output_dir:?}/iperf-bench"
 
 # shellcheck source=tests/hil/shapes.sh
 source "$KFSW_HIL_DIR/shapes.sh"
