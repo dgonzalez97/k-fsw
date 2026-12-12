@@ -63,6 +63,7 @@ subject under about 72 characters, with no trailing period.
 Use a body when the reason or evidence needs explanation, wrapped at 72
 characters. Put backlog card IDs such as `B204` or `item-57` in the body,
 not in the subject.
+
 Make one commit per coherent change; related fixes in the same area go in the
 same commit.
 
@@ -72,7 +73,8 @@ Use the same title format as commits. Keep the body to the change, relevant
 checks, and issue number if there is one:
 
 ```text
-Group the docs by task and use the demo colours.
+[DOCS] Task grouping and demo colours
+
 Checked: Doxygen, PDF, links, desktop and mobile layout.
 ```
 
