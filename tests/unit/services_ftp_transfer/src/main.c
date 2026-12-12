@@ -30,11 +30,13 @@ DEFINE_FFF_GLOBALS;
 #define TEST_NOTE_PATH KFSW_FTP_STORAGE_ROOT "/transfer.part.map"
 #define TEST_REQUEST_ID 0x51EDU
 
+/* NOLINTBEGIN(bugprone-sizeof-expression) FFF copies pointer argument values. */
 FAKE_VALUE_FUNC(int, __wrap_kfsw_ftp_link_send, struct kfsw_ftp_link *,
 		const struct kfsw_ftp_message *);
 FAKE_VALUE_FUNC(int, __wrap_kfsw_ftp_link_receive, struct kfsw_ftp_link *,
 		struct kfsw_ftp_link_frame *);
 FAKE_VOID_FUNC(__wrap_kfsw_ftp_link_release, struct kfsw_ftp_link_frame *);
+/* NOLINTEND(bugprone-sizeof-expression) */
 
 /* One scripted inbound message per call. */
 #define SCRIPT_MAX 4

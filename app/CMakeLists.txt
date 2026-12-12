@@ -36,9 +36,12 @@ include("${KFSW_REPO_ROOT}/cmake/release.cmake")
 set(CSP_USE_RDP ON CACHE BOOL "" FORCE)
 set(CSP_USE_PROMISC OFF CACHE BOOL "" FORCE)
 
+list(APPEND EXTRA_GEN_EDT_ARGS --edtlib-Werror)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
 project(kfsw LANGUAGES C)
+
+target_compile_options(app PRIVATE "$<$<COMPILE_LANGUAGE:C>:-Wextra;-Werror>")
 
 if(NOT CONFIG_KFSW_FWU_STANDARD AND NOT CONFIG_KFSW_FWU_LITE)
     message(WARNING

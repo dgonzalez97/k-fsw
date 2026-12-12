@@ -16,7 +16,7 @@ metrics report, the ICD check, the golden recovery builds (`golden.py`), then `q
 
 | Stage | Also runs |
 | --- | --- |
-| `quality.sh` | `tests/build-options-test.sh` and `tests/ci-suite-test.py` (the build and CI scripts against stubs), the synthetic F746 proof tests, the release evidence and manifest fixture tests, requirement schema/reference and generated-page checks, ruff, clang-format, the description and health slot checks, cppcheck |
+| `quality.sh` | `tests/build-options-test.sh` and `tests/ci-suite-test.py` (the build and CI scripts against stubs), the synthetic F746 proof tests, the release evidence and manifest fixture tests, requirement schema/reference and generated-page checks, ruff, clang-format, the description and health slot checks, cppcheck, ShellCheck |
 | `unit.sh` | Twister on both native widths over `tests/unit` and `kfsw-modules/tests`, then the FWU recovery guard and restart check |
 
 The exit status of `all.sh` is the verdict. Every stage prints
@@ -254,7 +254,7 @@ keeps its output under `build/`.
 | --- | --- | --- |
 | `sca.sh` | GCC's `-fanalyzer`: null dereferences, leaks, use after free, along paths through the code. The NUCLEO image, plus the services only Linux carries, built with the board's compiler | under a minute |
 | `asan.sh` | AddressSanitizer and LeakSanitizer over the unit suites, 64-bit native_sim | about 5 minutes |
-| `codechecker.sh` | clang-tidy through CodeChecker, the same sources as `sca.sh`; HTML report in `build/codechecker/html` | under a minute |
+| `codechecker.sh` | clang-tidy through CodeChecker, the same sources as `sca.sh`; HTML report in `build/codechecker/html`. `--tests-only` consumes existing UNIT compilation databases | depends on compilation variants |
 | `sbom.sh` | SPDX 2.3 bill of materials for the NUCLEO image, in `build/sbom/spdx` | under a minute |
 | `ubsan.sh` | Undefined behaviour in the unit suites | about 5 minutes |
 | `footprint.sh` | Flash and RAM per symbol, see @ref footprint | under a minute |
@@ -262,8 +262,54 @@ keeps its output under `build/`.
 `sca.sh` and `codechecker.sh` fail on a finding in a K-FSW repository; Zephyr,
 its modules and the libcsp and libparam forks are left out. A finding reviewed
 as a false positive is marked where it is, with a `codechecker_false_positive`
-or `codechecker_intentional` comment and the reason. CodeChecker needs
-`./.venv/bin/pip install codechecker clang-tidy`.
+or `codechecker_intentional` comment and the reason. Install the pinned analysis
+tools from the workspace root:
+
+```bash
+./.venv/bin/pip install -r k-fsw/tools/ci/analysis-requirements.txt
+sudo apt-get install shellcheck
+```
+
+QUALITY runs ShellCheck at warning/error severity on tracked shell files under
+`tools/` and `tests/`, including extensionless shell entrypoints. Third-party
+directories are excluded. A missing checker or checker failure fails the stage.
+Run `k-fsw/tools/ci/shellcheck.sh` for this check alone.
+
+The application target compiles its C sources with PRIVATE `-Wextra -Werror`; these
+options do not change dependency-library compilation. Zephyr checks Kconfig
+during configuration. Undefined symbols and Kconfiglib validation warnings are
+fatal; mismatches between assigned and effective values are reported but are
+not fatal on the pinned version. Application configuration also appends
+`--edtlib-Werror` through `EXTRA_GEN_EDT_ARGS`: deprecated properties and unknown
+vendor prefixes become errors on the pinned Zephyr. Devicetree parsing, binding
+validation and Kconfig checks run during builds. This does not make every dtc
+warning fatal or check every possible Kconfig composition.
+
+The CI UNIT job runs the following after Twister, without another build:
+
+```bash
+k-fsw/tools/ci/codechecker.sh --tests-only build/twister
+```
+
+The test profile enables `bugprone-sizeof-expression`,
+`bugprone-suspicious-memset-usage`, `bugprone-misplaced-widening-cast` and
+`clang-analyzer-core.*` through an explicit clang-tidy configuration, since
+CodeChecker's normal checker selection omits the analyzer group. Dependency
+macro false positives use narrow `NOLINT` directives with a reason. The profile
+selects owned `.c` translation units under `tests/`,
+excludes third-party directories and retains distinct working-directory/command
+variants. Any finding in the selected tests fails this curated gate. The normal
+application analysis retains its MEDIUM-or-worse gate for the application and
+the four K-FSW dependency repositories, resolved by path rather than checkout
+name. Dependency findings must be reported to their owner.
+
+Empty or malformed databases, analyzer failures, incomplete test analysis and
+report-export failures fail the stage. Test reports and analyzer logs are in
+`build/codechecker-tests/`; CI uploads them separately from the application
+reports. `KFSW_OUTPUT_ROOT` changes both analysis output locations. Test C files
+outside the UNIT build selection, including HIL and standalone testbench
+programs, have no compilation database in that run and are not covered by this
+profile. These are software checks and provide no physical acceptance evidence.
 
 Not in place yet: clang as a second compiler and sparse, which need system
 packages, and LTO. LTO does not link on the pinned Zephyr: it needs

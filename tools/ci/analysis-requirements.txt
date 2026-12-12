@@ -1,0 +1,2 @@
+codechecker==6.29.1
+clang-tidy==22.1.8
