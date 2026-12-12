@@ -57,7 +57,7 @@ manifest:
     - name: libcsp
       remote: kfsw
       repo-path: kfsw-libcsp
-      revision: 80e9d835c05f690a4c20b2391264f94b71d9429e
+      revision: c92f2736c83095032a1679d3502ccd770412f4b6
       path: kfsw-comms/third_party/libcsp
 
     - name: libparam
