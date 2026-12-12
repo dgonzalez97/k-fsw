@@ -6,6 +6,7 @@
 #include <csp/csp.h>
 #include <csp/csp_buffer.h>
 #include <csp/csp_id.h>
+#include "csp_buffer_private.h"
 #include "uart_irq.h"
 #include "uart_link.h"
 

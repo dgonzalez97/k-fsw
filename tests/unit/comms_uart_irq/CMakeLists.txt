@@ -23,4 +23,5 @@ target_sources(app PRIVATE src/main.c)
 target_link_libraries(app PRIVATE kfsw::comms)
 
 target_include_directories(app PRIVATE "${KFSW_WORKSPACE_ROOT}/kfsw-comms/src")
+target_include_directories(app PRIVATE "${KFSW_WORKSPACE_ROOT}/kfsw-comms/third_party/libcsp/src")
 zephyr_link_libraries(-Wl,--wrap=csp_kiss_rx -Wl,--wrap=csp_qfifo_write)
