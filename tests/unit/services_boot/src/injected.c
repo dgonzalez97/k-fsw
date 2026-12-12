@@ -92,7 +92,7 @@ static void before(void *fixture)
 
 ZTEST(boot_injected, test_report_without_reset_cause_or_hardware_id)
 {
-	struct kfsw_event_record record;
+	struct kfsw_event_record record = {0};
 
 	fail_hardware_id = true;
 	kfsw_boot_service_start();
@@ -109,7 +109,7 @@ ZTEST(boot_injected, test_report_without_reset_cause_or_hardware_id)
 ZTEST(boot_injected, test_report_after_a_watchdog_reset_with_a_note)
 {
 	const struct kfsw_lastwords *note = kfsw_boot_get_lastwords();
-	struct kfsw_event_record record;
+	struct kfsw_event_record record = {0};
 	uint8_t left, maximum;
 	char expected[64];
 

@@ -486,6 +486,9 @@ size_t fixture_feed(struct kfsw_uart_link_engine *engine, const uint8_t *data, s
 		}
 	}
 	zassert_not_null(context);
+	if (context == NULL) {
+		return 0U;
+	}
 	static csp_iface_t iface;
 
 	context->interface = &iface;

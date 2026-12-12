@@ -592,7 +592,7 @@ ZTEST(comms_uart_irq, test_deferred_parser_drops_exhausted_frames_and_recovers)
 {
 	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
 	csp_iface_t reference_iface = {.interface_data = &reference_data};
-	csp_packet_t *held[CSP_BUFFER_COUNT];
+	csp_packet_t *held[CSP_BUFFER_COUNT] = {0};
 	int free_before = csp_buffer_remaining();
 
 	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(32), 1));
@@ -654,7 +654,7 @@ ZTEST(comms_uart_irq, test_interrupt_parser_drops_at_reserve_and_empty_pool)
 {
 	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
 	csp_iface_t reference_iface = {.interface_data = &reference_data};
-	csp_packet_t *held[CSP_BUFFER_COUNT];
+	csp_packet_t *held[CSP_BUFFER_COUNT] = {0};
 	int free_before = csp_buffer_remaining();
 
 	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(32), 1));
