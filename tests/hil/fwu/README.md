@@ -320,13 +320,22 @@ cannot be combined with a flash checkpoint.
 Each cut requires its exact marker and offset, followed by new native restart,
 ready and successful-service markers. The bridge is stopped at the cut. Only
 after the interrupted sender terminates within its deadline and the new PTY is
-found may the bridge reconnect. Before another upload, local status must be
+found may the bridge reconnect. While still isolated, local status must be
 idle with zero received bytes and no scheduled swap; lite must also report
-zero committed session bytes. The entire persisted secondary slot must match
-the exact erased extent or committed candidate prefix. A new upload replaces
-the partial session. Lite must reject activation before verification, verify
-explicitly, then activate once; an unknown outcome is reconciled through local
-ready status without retrying activation.
+zero identity, generation and committed session bytes. The entire persisted
+secondary slot must match the exact erased extent or committed candidate
+prefix. FTP may report an unknown interrupted PUT outcome; the local restart
+and flash checks establish the stored state before recovery.
+
+After reconnecting a lite erase case, queued BEGIN retries may create a new
+empty receiving session. It must have the interrupted BEGIN's transfer ID,
+the first post-restart generation, and the candidate's exact size, CRC32 and
+SHA-256, with zero received and committed bytes, zero actual CRC and no swap.
+Only erase cases accept this replay; write cases still require idle. The
+missing-file probe must leave the entire observed session unchanged. The next
+upload completes that candidate from the start. Lite must reject activation
+before verification, verify explicitly, then activate once; an unknown outcome
+is reconciled through local ready status without retrying activation.
 
 Final status must report no scheduled swap. Byte-for-byte slot readback, CRC32,
 SHA-256 and remote byte-count/CRC parameters must match. Seeded primary and
@@ -338,9 +347,14 @@ Robot retains evidence beneath `${OUTPUT DIR}/fwu-interrupted`, including node,
 bridge and build logs, resolved configs, executable/DTS/candidate hashes,
 `interruption.json`, `result.json` with elapsed time, and baseline/interrupted/
 recovered flash snapshots. The interruption bridge statistics and recovery
-statistics are separate. A failed assertion keeps the evidence and fails the
-case; no missing checkpoint is accepted as a skip. Measured case durations must
-come from runtime evidence; build-only and dry-run checks provide no such result.
+statistics are separate. Lite records block offsets and lengths by transfer ID
+and generation. The completed target session must contain exactly the expected
+block set, including the final short block; queued stale blocks and retries
+remain visible in aggregate statistics. For the deterministic candidate this
+requires 820 lite blocks, while FTP still requires exactly 683. A failed
+assertion keeps the evidence and fails the case; no missing checkpoint is
+accepted as a skip. Measured case durations must come from runtime evidence;
+build-only and dry-run checks provide no such result.
 
 The requirement links are partial: KFSW-BOOT-003 and KFSW-FWU-001 cover offset
 placement and containment, KFSW-FWU-002 stored integrity, KFSW-FWU-009 discarded

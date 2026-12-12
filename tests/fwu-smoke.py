@@ -21,6 +21,10 @@ from firmware_fixture import NativeNode
 
 REPO = Path(__file__).resolve().parents[1]
 WORKSPACE = REPO.parent
+INTERRUPTED_FTP_TERMINAL = (
+    r'ftp put: node 16 did not answer|FTP put 16 firmware.bin: FAIL[^\r\n]*|'
+    r'FTP put 16 firmware.bin: outcome-unknown; reconcile image and boot status, do not retry(?:\r?\n|$)'
+)
 
 
 def require(condition, message):
@@ -176,6 +180,36 @@ def compare_flash(flash, baseline, geometry, expected, work, phase):
     return dict(slot_sha256=hashlib.sha256(slot).hexdigest(), guards_unchanged=True)
 
 
+def lite_status(target):
+    snapshot = target.command('fwu_lite status', r'state: \w+\r?\n[\s\S]*?# ')[0]
+    return dict(re.findall(r'^(\w+): ([^\r\n]+)\r?$', snapshot, re.MULTILINE))
+
+
+def check_lite_precondition(status, image, interruption=None):
+    expected = dict(state='idle', transfer_id='0', generation='0', total_size='0',
+                    received='0', committed='0', expected_crc32='00000000',
+                    actual_crc32='00000000', swap_scheduled='no')
+    if status == expected:
+        return
+    require(interruption is not None and interruption['checkpoint'] in ('erase-1', 'erase-80'),
+            f'Unexpected lite recovery state: {status}')
+    expected.update(state='receiving', transfer_id=str(interruption['begin_transfer_id']),
+                    generation='1', total_size=str(len(image)),
+                    expected_crc32=f'{zlib.crc32(image) & 0xffffffff:08x}',
+                    sha256=hashlib.sha256(image).hexdigest())
+    require(status == expected, f'Replayed BEGIN differs from the interrupted candidate: {status}')
+
+
+def check_lite_blocks(observed, status, size):
+    require(all(re.fullmatch(r'[1-9]\d*', status[field]) for field in ('transfer_id', 'generation')),
+            'Completed lite session has no valid identity')
+    handle = f'{status["transfer_id"]}:{status["generation"]}'
+    expected = [[offset, min(160, size - offset)] for offset in range(0, size, 160)]
+    require(sorted(observed['sessions'].get(handle, [])) == expected,
+            f'Bridge did not observe the exact image blocks for completed lite session {handle}')
+    return handle
+
+
 def interrupt_upload(source, target, protocol, path, boundary, geometry, baseline, work, bridge):
     operation, count = boundary.split('-')
     count = int(count)
@@ -194,15 +228,16 @@ def interrupt_upload(source, target, protocol, path, boundary, geometry, baselin
     target.wait(r'@READY ', restart_offset, timeout=60)
     target.wait(r'@SERVICES ok failures=0', restart_offset, timeout=60)
     target.device = target.wait(r'uart_1 connected to pseudotty: (\S+)', restart_offset)[1]
-    terminal = (r'ftp put: node 16 did not answer|FTP put 16 firmware.bin: FAIL[^\r\n]*' if protocol == 'ftp'
+    terminal = (INTERRUPTED_FTP_TERMINAL if protocol == 'ftp'
                 else r'Upload stopped[^\r\n]*')
     sender = source.wait(terminal, sender_offset, timeout=600)[0]
     source.command('param get board_node_id', r'board_node_id = 19\b')
-    status_command = 'fwu status' if protocol == 'ftp' else 'fwu_lite status'
-    idle = target.command(status_command,
-                          r'state: idle\r?\n[\s\S]*?received: 0\r?\n[\s\S]*?swap_scheduled: no')
     if protocol == 'lite':
-        require(re.search(r'committed: 0\r?\n', idle[0]), 'Restart retained committed session bytes')
+        idle = lite_status(target)
+        check_lite_precondition(idle, path.read_bytes())
+    else:
+        idle = target.command('fwu status',
+                              r'state: idle\r?\n[\s\S]*?received: 0\r?\n[\s\S]*?swap_scheduled: no')[0]
     slot = bytearray(baseline[geometry['start']:geometry['end']])
     if operation == 'erase':
         slot[:expected_offset] = b'\xff' * expected_offset
@@ -212,7 +247,11 @@ def interrupt_upload(source, target, protocol, path, boundary, geometry, baselin
         slot[offset:offset + count] = path.read_bytes()[:count]
     comparisons = compare_flash(target.flash, baseline, geometry, slot, work, 'interrupted')
     result = dict(checkpoint=boundary, marker=marker[0].strip(), sender=sender,
-                  restart_log_offset=restart_offset, idle_status=idle[0], **comparisons)
+                  restart_log_offset=restart_offset, idle_status=idle, **comparisons)
+    if protocol == 'lite':
+        begins = json.loads((work / 'stats.json').read_text())['begins']
+        require(len(begins) == 1 and begins[0] > 0, 'Interrupted lite BEGIN identity missing or ambiguous')
+        result['begin_transfer_id'] = begins[0]
     (work / 'interruption.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
 
@@ -229,11 +268,15 @@ def remote_parameter(node, field, value):
                 raise
 
 
-def lite_transfer(source, target, path, size, contacts):
+def lite_transfer(source, target, path, size, contacts, interruption=None):
     missing = path.parent / 'missing-image.bin'
     require(not missing.exists(), 'Missing-file fixture already exists')
+    before_probe = lite_status(target)
+    check_lite_precondition(before_probe, path.read_bytes(), interruption)
     source.command(f'fwu_lite send 16 {missing}', r'Upload stopped \(-2\)')
-    target.command('fwu_lite status', r'state: idle[\s\S]*?received: 0')
+    require(lite_status(target) == before_probe, 'Missing-file probe changed the lite session')
+    if interruption is not None:
+        interruption['reconnected_status'] = before_probe
     progress = []
     for _ in range(16):
         result = source.command(f'fwu_lite send 16 {path}',
@@ -380,8 +423,12 @@ def main():
                 command[command.index(stats_option) + 1] = str(stats)
                 bridge = start_bridge(stack, work, command, ready, 'recovery-bridge')
             source.command('csp ping 16', r'CSP ping 16: success')
+            completed_lite = None
             if args.protocol == 'lite':
-                progress = lite_transfer(source, target, path, len(image), args.contacts)
+                progress = lite_transfer(source, target, path, len(image), args.contacts, interruption)
+                completed_lite = lite_status(target)
+                require(completed_lite['state'] == 'ready' and completed_lite['swap_scheduled'] == 'no',
+                        'Completed lite session is not ready without a swap')
                 remote_parameter(source, 'fwu_started', '1')
                 remote_parameter(source, 'fwu_completed', '1')
                 source.command('ftp generate /build/probe.bin 32', r'crc32: [0-9a-f]{8}')
@@ -411,9 +458,13 @@ def main():
             remote_parameter(source, 'fwu_actual_crc', '0x' + crc)
             remote_parameter(source, 'fwu_expected_crc', '0x' + crc)
             observed = json.loads(stats.read_text())
-            block_size = 160 if args.protocol == 'lite' else 192
-            require(observed['blocks'] == (len(image) + block_size - 1) // block_size,
-                    'Bridge did not observe every image block')
+            recovery_session = None
+            if args.protocol == 'lite':
+                recovery_session = check_lite_blocks(observed, completed_lite, len(image))
+            else:
+                block_size = 192
+                require(observed['blocks'] == (len(image) + block_size - 1) // block_size,
+                        'Bridge did not observe every image block')
             if args.lossy:
                 require(observed['resent'] > 0 and observed['dropped'] > 0, 'Loss did not cause retry')
                 if args.protocol == 'lite':
@@ -424,7 +475,8 @@ def main():
             result = dict(protocol=args.protocol, csp_version=version, default_ground=default_ground,
                           bytes=len(image), crc32=crc,
                           sha256=received_sha, progress=progress, interruption=interruption,
-                          recovery_comparison=recovery_comparison, elapsed_s=time.monotonic() - started, **observed)
+                          recovery_comparison=recovery_comparison, recovery_session=recovery_session,
+                          elapsed_s=time.monotonic() - started, **observed)
             (work / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
             if args.interrupt:
                 print(f'HOSTED INTERRUPTION: PASS protocol={args.protocol} checkpoint={args.interrupt} '

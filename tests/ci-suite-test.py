@@ -470,7 +470,7 @@ echo '[]' > "$2/compile_commands.json"''')
         self.assertNotEqual(run().returncode, 0)
 
     @unittest.skipUnless(shutil.which('shellcheck'), 'ShellCheck is not installed')
-    def test_shellcheck_rejects_unquoted_expansion(self):
+    def test_shellcheck_rejects_unassigned_variable(self):
         (self.binary / 'shellcheck').symlink_to(shutil.which('shellcheck'))
         path = self.repo / 'tests/fixture.sh'
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -480,10 +480,10 @@ echo '[]' > "$2/compile_commands.json"''')
         command = [str(self.ci / 'shellcheck.sh')]
         result = subprocess.run(command, env=self.env, text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        path.write_text(path.read_text().replace('"$value"', '$value'))
+        path.write_text(path.read_text().replace('value="two words"\n', ''))
         result = subprocess.run(command, env=self.env, text=True, capture_output=True, timeout=10)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('SC2086', result.stdout)
+        self.assertIn('SC2154', result.stdout)
 
 
 class RequiredEvidence(unittest.TestCase):
