@@ -4,7 +4,7 @@
 # tests/requirements/software.json, l496.json and */requirements.json.
 # Entries without manifest links have empty lists.
 # Durations are rounded up from the hosted software run of 2026-12-05;
-# board-only tests stay null until timed on the bench.
+# Unmeasured hosted and board tests stay null until executed.
 
 tests:
   - id: watchdog.hosted-application-recovery
@@ -653,6 +653,174 @@ tests:
     evidence:
       - "Pass marker K-GROUND FWU-FTP RESULT: PASS with lossy=yes and a non-zero resent count."
       - "Parameters fwu_received, fwu_actual_crc, and fwu_expected_crc agree."
+
+  - id: fwu.interrupted.ftp.erase-1
+    suite: Fwu
+    test: Hosted FTP Update Recovers After Erased Page 1
+    purpose: >
+      Resets the hosted FTP receiver after erased page 1, checks idle
+      state and exact partial flash before recovery, then uploads a fresh image
+      and compares byte count, CRC32, SHA-256 and primary/adjacent guards.
+      Covers staging only; boot selection, confirmation and revert remain bench-only.
+    tags: [software, fwu, interrupted, ftp]
+    requirements: [fwu.interrupted.ftp.erase-1, KFSW-BOOT-003, KFSW-FWU-001, KFSW-FWU-002, KFSW-FWU-006, KFSW-FWU-009, KFSW-FWU-015]
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available; no supplied test-image override."
+      - "Receiver uses probes.conf, a 512-byte stream buffer and MCUboot disabled."
+    evidence:
+      - "HOSTED INTERRUPTION: PASS protocol=ftp checkpoint=erase-1 bytes=131089 swap_scheduled=no."
+      - "Process log named for the test beneath the Robot output directory."
+      - "fwu-interrupted/interrupted-ftp-csp2 contains per-run node/bridge/build logs, resolved configs, executable/candidate hashes, checkpoint offsets, partial/recovered flash snapshots and result.json with elapsed time."
+
+  - id: fwu.interrupted.ftp.erase-80
+    suite: Fwu
+    test: Hosted FTP Update Recovers After Erased Page 80
+    purpose: >
+      Resets the hosted FTP receiver after erased page 80, checks idle
+      state and exact partial flash before recovery, then uploads a fresh image
+      and compares byte count, CRC32, SHA-256 and primary/adjacent guards.
+      Covers staging only; boot selection, confirmation and revert remain bench-only.
+    tags: [software, fwu, interrupted, ftp]
+    requirements: [fwu.interrupted.ftp.erase-80, KFSW-BOOT-003, KFSW-FWU-001, KFSW-FWU-002, KFSW-FWU-006, KFSW-FWU-009, KFSW-FWU-015]
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available; no supplied test-image override."
+      - "Receiver uses probes.conf, a 512-byte stream buffer and MCUboot disabled."
+    evidence:
+      - "HOSTED INTERRUPTION: PASS protocol=ftp checkpoint=erase-80 bytes=131089 swap_scheduled=no."
+      - "Process log named for the test beneath the Robot output directory."
+      - "fwu-interrupted/interrupted-ftp-csp2 contains per-run node/bridge/build logs, resolved configs, executable/candidate hashes, checkpoint offsets, partial/recovered flash snapshots and result.json with elapsed time."
+
+  - id: fwu.interrupted.ftp.write-512
+    suite: Fwu
+    test: Hosted FTP Update Recovers After Written Byte 512
+    purpose: >
+      Resets the hosted FTP receiver after 512 committed bytes, checks idle
+      state and exact partial flash before recovery, then uploads a fresh image
+      and compares byte count, CRC32, SHA-256 and primary/adjacent guards.
+      Covers staging only; boot selection, confirmation and revert remain bench-only.
+    tags: [software, fwu, interrupted, ftp]
+    requirements: [fwu.interrupted.ftp.write-512, KFSW-BOOT-003, KFSW-FWU-001, KFSW-FWU-002, KFSW-FWU-006, KFSW-FWU-009, KFSW-FWU-015]
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available; no supplied test-image override."
+      - "Receiver uses probes.conf, a 512-byte stream buffer and MCUboot disabled."
+    evidence:
+      - "HOSTED INTERRUPTION: PASS protocol=ftp checkpoint=write-512 bytes=131089 swap_scheduled=no."
+      - "Process log named for the test beneath the Robot output directory."
+      - "fwu-interrupted/interrupted-ftp-csp2 contains per-run node/bridge/build logs, resolved configs, executable/candidate hashes, checkpoint offsets, partial/recovered flash snapshots and result.json with elapsed time."
+
+  - id: fwu.interrupted.ftp.write-65536
+    suite: Fwu
+    test: Hosted FTP Update Recovers After Written Byte 65536
+    purpose: >
+      Resets the hosted FTP receiver after 65,536 committed bytes, checks idle
+      state and exact partial flash before recovery, then uploads a fresh image
+      and compares byte count, CRC32, SHA-256 and primary/adjacent guards.
+      Covers staging only; boot selection, confirmation and revert remain bench-only.
+    tags: [software, fwu, interrupted, ftp]
+    requirements: [fwu.interrupted.ftp.write-65536, KFSW-BOOT-003, KFSW-FWU-001, KFSW-FWU-002, KFSW-FWU-006, KFSW-FWU-009, KFSW-FWU-015]
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available; no supplied test-image override."
+      - "Receiver uses probes.conf, a 512-byte stream buffer and MCUboot disabled."
+    evidence:
+      - "HOSTED INTERRUPTION: PASS protocol=ftp checkpoint=write-65536 bytes=131089 swap_scheduled=no."
+      - "Process log named for the test beneath the Robot output directory."
+      - "fwu-interrupted/interrupted-ftp-csp2 contains per-run node/bridge/build logs, resolved configs, executable/candidate hashes, checkpoint offsets, partial/recovered flash snapshots and result.json with elapsed time."
+
+  - id: fwu.interrupted.lite.erase-1
+    suite: Fwu
+    test: Hosted Lite Update Recovers After Erased Page 1
+    purpose: >
+      Resets the hosted FWU-lite receiver after erased page 1, checks idle
+      state and exact partial flash before recovery, then uploads a fresh image
+      and compares byte count, CRC32, SHA-256 and primary/adjacent guards.
+      Covers staging only; boot selection, confirmation and revert remain bench-only.
+    tags: [software, fwu, interrupted, fwu-lite]
+    requirements: [fwu.interrupted.lite.erase-1, KFSW-BOOT-003, KFSW-FWU-001, KFSW-FWU-002, KFSW-FWU-009, KFSW-FWU-015]
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available; no supplied test-image override."
+      - "Receiver uses probes.conf, a 512-byte stream buffer and MCUboot disabled."
+    evidence:
+      - "HOSTED INTERRUPTION: PASS protocol=lite checkpoint=erase-1 bytes=131089 swap_scheduled=no."
+      - "Process log named for the test beneath the Robot output directory."
+      - "fwu-interrupted/interrupted-lite-csp2 contains per-run node/bridge/build logs, resolved configs, executable/candidate hashes, checkpoint offsets, partial/recovered flash snapshots and result.json with elapsed time."
+
+  - id: fwu.interrupted.lite.erase-80
+    suite: Fwu
+    test: Hosted Lite Update Recovers After Erased Page 80
+    purpose: >
+      Resets the hosted FWU-lite receiver after erased page 80, checks idle
+      state and exact partial flash before recovery, then uploads a fresh image
+      and compares byte count, CRC32, SHA-256 and primary/adjacent guards.
+      Covers staging only; boot selection, confirmation and revert remain bench-only.
+    tags: [software, fwu, interrupted, fwu-lite]
+    requirements: [fwu.interrupted.lite.erase-80, KFSW-BOOT-003, KFSW-FWU-001, KFSW-FWU-002, KFSW-FWU-009, KFSW-FWU-015]
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available; no supplied test-image override."
+      - "Receiver uses probes.conf, a 512-byte stream buffer and MCUboot disabled."
+    evidence:
+      - "HOSTED INTERRUPTION: PASS protocol=lite checkpoint=erase-80 bytes=131089 swap_scheduled=no."
+      - "Process log named for the test beneath the Robot output directory."
+      - "fwu-interrupted/interrupted-lite-csp2 contains per-run node/bridge/build logs, resolved configs, executable/candidate hashes, checkpoint offsets, partial/recovered flash snapshots and result.json with elapsed time."
+
+  - id: fwu.interrupted.lite.write-512
+    suite: Fwu
+    test: Hosted Lite Update Recovers After Written Byte 512
+    purpose: >
+      Resets the hosted FWU-lite receiver after 512 committed bytes, checks idle
+      state and exact partial flash before recovery, then uploads a fresh image
+      and compares byte count, CRC32, SHA-256 and primary/adjacent guards.
+      Covers staging only; boot selection, confirmation and revert remain bench-only.
+    tags: [software, fwu, interrupted, fwu-lite]
+    requirements: [fwu.interrupted.lite.write-512, KFSW-BOOT-003, KFSW-FWU-001, KFSW-FWU-002, KFSW-FWU-009, KFSW-FWU-015]
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available; no supplied test-image override."
+      - "Receiver uses probes.conf, a 512-byte stream buffer and MCUboot disabled."
+    evidence:
+      - "HOSTED INTERRUPTION: PASS protocol=lite checkpoint=write-512 bytes=131089 swap_scheduled=no."
+      - "Process log named for the test beneath the Robot output directory."
+      - "fwu-interrupted/interrupted-lite-csp2 contains per-run node/bridge/build logs, resolved configs, executable/candidate hashes, checkpoint offsets, partial/recovered flash snapshots and result.json with elapsed time."
+
+  - id: fwu.interrupted.lite.write-65536
+    suite: Fwu
+    test: Hosted Lite Update Recovers After Written Byte 65536
+    purpose: >
+      Resets the hosted FWU-lite receiver after 65,536 committed bytes, checks idle
+      state and exact partial flash before recovery, then uploads a fresh image
+      and compares byte count, CRC32, SHA-256 and primary/adjacent guards.
+      Covers staging only; boot selection, confirmation and revert remain bench-only.
+    tags: [software, fwu, interrupted, fwu-lite]
+    requirements: [fwu.interrupted.lite.write-65536, KFSW-BOOT-003, KFSW-FWU-001, KFSW-FWU-002, KFSW-FWU-009, KFSW-FWU-015]
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available; no supplied test-image override."
+      - "Receiver uses probes.conf, a 512-byte stream buffer and MCUboot disabled."
+    evidence:
+      - "HOSTED INTERRUPTION: PASS protocol=lite checkpoint=write-65536 bytes=131089 swap_scheduled=no."
+      - "Process log named for the test beneath the Robot output directory."
+      - "fwu-interrupted/interrupted-lite-csp2 contains per-run node/bridge/build logs, resolved configs, executable/candidate hashes, checkpoint offsets, partial/recovered flash snapshots and result.json with elapsed time."
 
   - id: ground-services.param-and-hk
     suite: Ground-Services

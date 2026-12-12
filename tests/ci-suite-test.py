@@ -621,7 +621,11 @@ class RequiredEvidence(unittest.TestCase):
             self.write_report([(tuple(case['suite']) + (case['test'],), 'PASS')
                                for case in manifest['required']])
             self.assertEqual(self.check().returncode, 0)
-        self.assertEqual(len(identifiers), 6)
+        interrupted = {f'fwu.interrupted.{protocol}.{boundary}'
+                       for protocol in ('ftp', 'lite')
+                       for boundary in ('erase-1', 'erase-80', 'write-512', 'write-65536')}
+        self.assertTrue(interrupted <= identifiers)
+        self.assertEqual(len(identifiers), 6 + len(interrupted))
         mapping = REPO / 'tests/requirements/README.md'
         for target in re.findall(r'\]\(([^)]+)\)', mapping.read_text()):
             self.assertTrue((mapping.parent / target).is_file(), target)

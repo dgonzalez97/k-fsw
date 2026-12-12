@@ -277,3 +277,81 @@ Check `ip -details -statistics link show can0` before transmitting.
 Require `ERROR-ACTIVE`, bitrate 500000 and `qlen 1000` or higher; record the
 error counters too. Repeat `can-up.sh` after an adapter reset to restore the
 queue length.
+
+## Hosted staging recovery (H2)
+
+All eight between-operation checkpoints have native_sim analogues. Each Robot
+case runs `tests/fwu-smoke.py` through the production FTP or FWU-lite path over
+PTY KISS, using the existing `probes.conf` on the receiver only. No physical
+hardware is needed. The receiver has MCUboot disabled and a 512-byte stream
+buffer; the deterministic candidate contains 131,089 bytes.
+
+| Checkpoint | FTP Robot case | Lite Robot case |
+| --- | --- | --- |
+| First erased page | Hosted FTP Update Recovers After Erased Page 1 | Hosted Lite Update Recovers After Erased Page 1 |
+| Eightieth erased page | Hosted FTP Update Recovers After Erased Page 80 | Hosted Lite Update Recovers After Erased Page 80 |
+| 512 committed bytes | Hosted FTP Update Recovers After Written Byte 512 | Hosted Lite Update Recovers After Written Byte 512 |
+| 65,536 committed bytes | Hosted FTP Update Recovers After Written Byte 65536 | Hosted Lite Update Recovers After Written Byte 65536 |
+
+From the workspace root, build the exact images without starting either node:
+
+```bash
+./.venv/bin/python k-fsw/tests/fwu-smoke.py --protocol ftp --interrupt erase-1 --build-only
+./.venv/bin/python k-fsw/tests/fwu-smoke.py --protocol lite --interrupt write-65536 --build-only
+./k-fsw/tests/hil/run.sh --dryrun --include interrupted
+```
+
+The four checkpoints share an image per protocol; the cut is armed at runtime.
+For runtime execution in the parent environment:
+
+```bash
+./k-fsw/tests/hil/run.sh --include softwareANDfwuANDinterrupted
+./.venv/bin/python k-fsw/tools/ci/robot-counts.py build/robot/software/output.xml \
+  --required k-fsw/tests/requirements/software.json
+```
+
+The second command applies to the complete `tools/ci/robot.sh` software output,
+which also contains the existing required startup and persistence cases. CI's
+ROBOT job requires all eight interrupted cases to PASS; absent cases and SKIPs
+fail the required-selection check. Do not set `KFSW_FWU_TEST_IMAGE` for these
+cases. `--lossy` and `--contacts` remain separate link-loss regressions and
+cannot be combined with a flash checkpoint.
+
+Each cut requires its exact marker and offset, followed by new native restart,
+ready and successful-service markers. The bridge is stopped at the cut. Only
+after the interrupted sender terminates within its deadline and the new PTY is
+found may the bridge reconnect. Before another upload, local status must be
+idle with zero received bytes and no scheduled swap; lite must also report
+zero committed session bytes. The entire persisted secondary slot must match
+the exact erased extent or committed candidate prefix. A new upload replaces
+the partial session. Lite must reject activation before verification, verify
+explicitly, then activate once; an unknown outcome is reconciled through local
+ready status without retrying activation.
+
+Final status must report no scheduled swap. Byte-for-byte slot readback, CRC32,
+SHA-256 and remote byte-count/CRC parameters must match. Seeded primary and
+adjacent guards are compared after the cut and recovery. Boot-budget and
+filesystem regions are excluded because startup and uploads legitimately write
+them. These guards establish containment, not bootability.
+
+Robot retains evidence beneath `${OUTPUT DIR}/fwu-interrupted`, including node,
+bridge and build logs, resolved configs, executable/DTS/candidate hashes,
+`interruption.json`, `result.json` with elapsed time, and baseline/interrupted/
+recovered flash snapshots. The interruption bridge statistics and recovery
+statistics are separate. A failed assertion keeps the evidence and fails the
+case; no missing checkpoint is accepted as a skip. Measured case durations must
+come from runtime evidence; build-only and dry-run checks provide no such result.
+
+The requirement links are partial: KFSW-BOOT-003 and KFSW-FWU-001 cover offset
+placement and containment, KFSW-FWU-002 stored integrity, KFSW-FWU-009 discarded
+RAM session state with partial flash retained, and KFSW-FWU-015 flight-status
+readback. FTP additionally links KFSW-FWU-006 reserved-name routing. Existing
+flash-error, ownership, digest-failure and Golden-update gaps remain unchanged.
+
+All eight complete physical outcomes remain bench-only: actual boot selection,
+trial, unconfirmed revert, confirmed persistence, boot-attempt consumption and
+electrical cuts during erase/program pulses. Hosted staging does not close
+KFSW-BOOT-004, KFSW-BOOT-006 or KFSW-BOOT-012. The native 4 KiB erase geometry
+does not model STM32 flash timing. Physical CAN and required UART/KISS
+acceptance, Golden preservation and the human-operated power-cut campaign
+remain separate. **HIL: NOT RUN** for this hosted suite.
