@@ -621,7 +621,7 @@ class RequiredEvidence(unittest.TestCase):
             self.write_report([(tuple(case['suite']) + (case['test'],), 'PASS')
                                for case in manifest['required']])
             self.assertEqual(self.check().returncode, 0)
-        self.assertEqual(len(identifiers), 4)
+        self.assertEqual(len(identifiers), 6)
         mapping = REPO / 'tests/requirements/README.md'
         for target in re.findall(r'\]\(([^)]+)\)', mapping.read_text()):
             self.assertTrue((mapping.parent / target).is_file(), target)

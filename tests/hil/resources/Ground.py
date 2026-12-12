@@ -20,12 +20,13 @@ from firmware_fixture import NativeNode
 class Ground:
     ROBOT_LIBRARY_SCOPE = 'TEST'
 
-    def open_ground_pair(self, output, procedure='', baud='', drop_param_reply=False):
+    def open_ground_pair(self, output, procedure='', baud='', drop_param_reply=False,
+                         flight_executable=None, flight_flash=None, expected_services='ok'):
         self.stack = ExitStack()
         self.output = Path(output)
         self.output.mkdir(parents=True, exist_ok=False)
         root = Path(os.environ.get('KFSW_OUTPUT_ROOT', REPO.parent / 'build'))
-        self.flight_image = root / 'linux/zephyr/zephyr.exe'
+        self.flight_image = Path(flight_executable) if flight_executable else root / 'linux/zephyr/zephyr.exe'
         ground_root = Path(os.environ.get('KGROUND_BUILD_ROOT', root / 'k-ground'))
         self.ground_image = ground_root / 'kfsw-ops-node-19/zephyr/zephyr.exe'
         subprocess.run([str(REPO / 'tools/k-ground'), 'build', 'kfsw-ops'], check=True,
@@ -37,56 +38,74 @@ class Ground:
                             str(REPO / 'tests/procedures' / procedure),
                             '/ftp/procedures/' + Path(procedure).name], check=True, timeout=60)
         try:
-            self.flight = self.stack.enter_context(NativeNode(self.flight_image, self.output / 'flight'))
+            self.flight = self.stack.enter_context(NativeNode(
+                self.flight_image, self.output / 'flight', flight_flash, expected_services))
             self.ground = self.stack.enter_context(NativeNode(self.ground_image, self.output / 'ground', flash))
             self.bridge_log = self.stack.enter_context((self.output / 'bridge.log').open('w'))
-            baud = baud or os.environ.get('KFSW_GROUND_LINK_BAUD', '')
-            if drop_param_reply:
-                assert not baud, 'PARAM loss and baud pacing are separate fixtures'
-                for device in (self.flight.device, self.ground.device):
-                    with open(device, 'rb', buffering=0) as port:
-                        tty.setraw(port)
-                bridge = [sys.executable, str(REPO / 'tests/support/fwu-link.py'),
-                          '--left', self.flight.device, '--right', self.ground.device,
-                          '--stats', str(self.output / 'link.json'),
-                          '--ready-file', str(self.output / 'link.ready'), '--drop-param-reply']
-            elif baud:
-                # A pseudo terminal ignores its termios speed, so the rate has
-                # to be paced by the relay for the pair to feel a slow link.
-                bridge = [sys.executable, str(Path(__file__).with_name('4800baud_link.py')),
-                          self.flight.device, self.ground.device, '--baud', baud,
-                          '--ready-file', str(self.output / 'link.ready')]
-            else:
-                bridge = ['socat', '-d', '-d', self.flight.device + ',raw,echo=0',
-                          self.ground.device + ',raw,echo=0']
-            self.bridge = subprocess.Popen(bridge, stdout=self.bridge_log,
-                                           stderr=subprocess.STDOUT)
+            self.baud = baud or os.environ.get('KFSW_GROUND_LINK_BAUD', '')
+            self.drop_param_reply = drop_param_reply
+            self.bridge = None
             self.stack.callback(self.stop_bridge)
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                assert self.bridge.poll() is None, 'KISS bridge exited'
-                if drop_param_reply or baud:
-                    ready = (self.output / 'link.ready').exists()
-                else:
-                    ready = 'starting data transfer loop' in (self.output / 'bridge.log').read_text()
-                if ready:
-                    break
-                time.sleep(.02)
-            else:
-                raise AssertionError('KISS bridge did not report readiness')
+            self.start_bridge()
             self.ground_command('csp routes', '0/0 -> KISS direct')
             self.ground_command('csp ping 1', 'CSP ping 1: success')
         except BaseException:
             self.close_ground_pair()
             raise
 
+    def start_bridge(self):
+        offset = (self.output / 'bridge.log').stat().st_size
+        ready_file = self.output / 'link.ready'
+        ready_file.unlink(missing_ok=True)
+        if self.drop_param_reply:
+            assert not self.baud, 'PARAM loss and baud pacing are separate fixtures'
+            for device in (self.flight.device, self.ground.device):
+                with open(device, 'rb', buffering=0) as port:
+                    tty.setraw(port)
+            bridge = [sys.executable, str(REPO / 'tests/support/fwu-link.py'),
+                      '--left', self.flight.device, '--right', self.ground.device,
+                      '--stats', str(self.output / 'link.json'),
+                      '--ready-file', str(ready_file), '--drop-param-reply']
+        elif self.baud:
+            # A pseudo terminal ignores its termios speed, so the rate has
+            # to be paced by the relay for the pair to feel a slow link.
+            bridge = [sys.executable, str(Path(__file__).with_name('4800baud_link.py')),
+                      self.flight.device, self.ground.device, '--baud', self.baud,
+                      '--ready-file', str(ready_file)]
+        else:
+            bridge = ['socat', '-d', '-d', self.flight.device + ',raw,echo=0',
+                      self.ground.device + ',raw,echo=0']
+        self.bridge = subprocess.Popen(bridge, stdout=self.bridge_log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            assert self.bridge.poll() is None, 'KISS bridge exited'
+            if self.drop_param_reply or self.baud:
+                ready = ready_file.exists()
+            else:
+                ready = 'starting data transfer loop' in (self.output / 'bridge.log').read_text()[offset:]
+            if ready:
+                return
+            time.sleep(.02)
+        raise AssertionError('KISS bridge did not report readiness')
+
+    def reconnect_ground_pair(self, flight_offset, timeout=15):
+        self.stop_bridge()
+        self.flight.device = self.flight.wait(r'uart_1 connected to pseudotty: (\S+)',
+                                              flight_offset, timeout)[1]
+        self.flight.wait(r'@READY ', flight_offset, timeout)
+        self.flight.wait(self.flight.services_pattern, flight_offset, timeout)
+        self.start_bridge()
+
     def stop_bridge(self):
+        if self.bridge is None:
+            return
         self.bridge.terminate()
         try:
             self.bridge.wait(timeout=3)
         except subprocess.TimeoutExpired:
             self.bridge.kill()
             self.bridge.wait()
+        self.bridge = None
 
     def close_ground_pair(self):
         if hasattr(self, 'stack'):

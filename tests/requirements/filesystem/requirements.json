@@ -150,8 +150,10 @@
       "verification": [
         {
           "kind": "software",
-          "test": "none",
-          "reason": "No hosted case boots a node whose flash file is corrupt (planned: H1)"
+          "test": "tests/hil/filesystem.robot",
+          "suite": "Filesystem",
+          "case": "Corrupt LittleFS Leaves The Node Commandable",
+          "configuration": "Hosted corrupt LittleFS boots twice with degraded services, fresh CSP commands and storage refusal; corrupt media remains unchanged without formatting."
         }
       ]
     },

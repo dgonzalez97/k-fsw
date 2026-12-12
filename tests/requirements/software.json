@@ -13,6 +13,18 @@
       "suite": ["Hil", "Terminal"],
       "test": "KFSW Linux Persists Parameters Across Restart",
       "source": "tests/hil/terminal.robot"
+    },
+    {
+      "id": "watchdog.recovery.hosted",
+      "suite": ["Hil", "Watchdog"],
+      "test": "A Stalled Application Resets And Returns Over CSP",
+      "source": "tests/hil/watchdog.robot"
+    },
+    {
+      "id": "filesystem.recovery.hosted",
+      "suite": ["Hil", "Filesystem"],
+      "test": "Corrupt LittleFS Leaves The Node Commandable",
+      "source": "tests/hil/filesystem.robot"
     }
   ]
 }

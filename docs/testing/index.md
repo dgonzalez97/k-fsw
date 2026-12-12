@@ -206,9 +206,10 @@ verification gaps. Coverage describes available tests; it does not report
 physical execution.
 
 `tests/requirements/` maps a few requirements to named test cases.
-`software.json` selects two hosted Robot cases (boot and ready, parameters
-across a restart); `l496.json` selects two physical ones on the NUCLEO (boot
-and ready, the reset reason and log across a reset).
+`software.json` selects four hosted Robot cases (boot and ready, parameters
+across a restart, watchdog recovery and corrupt LittleFS); `l496.json` selects
+two physical ones on the NUCLEO (boot and ready, the reset reason and log across
+a reset).
 `tools/ci/robot-counts.py` checks a Robot report against a selection: each
 selected case must appear exactly once, with PASS. The Robot CI job checks
 `software.json` after its scenarios run:
@@ -243,6 +244,44 @@ These are source-link checks. Execution results come from the existing
 Twister, Robot and bench campaigns. The page retains missing verification,
 partial evidence and deviations; a listed test supplies no execution PASS or
 physical acceptance by itself.
+
+### Hosted recovery
+
+The software ROBOT job builds a separate `tests/linux-recovery` image using
+`tests/config/linux-rx-stall.conf` and `tests/config/linux-watchdog.overlay`.
+The Watchdog suite suspends the actual watched `main` thread, requires health
+to name `app` and stop feeding, and requires a fresh boot before reconnecting
+the existing ground process to the new flight PTY. Both nodes then ping over
+CSP and ground reads `boot_reset_cause`. native_sim re-executes its process
+and reports `0x00000002` (`software`), so this cannot prove a silicon watchdog
+reset cause or retained diagnostics. A missing reset fails the case.
+
+The Filesystem suite first checks healthy writable storage, then stops the
+node and overwrites only its private LittleFS partition with non-erased
+corruption. It validates the resolved reference layout before touching media.
+Two boots against the same flash must report `@SERVICES degraded`, answer
+fresh CSP parameters and ground-watchdog feeds, and refuse storage operations.
+Recovery means continued commandable degraded operation: neither boot may
+format or change the corrupt partition. No filesystem repair is expected.
+
+From the workspace root, after building the standard Linux image:
+
+```bash
+KFSW_BUILD_DIR="$PWD/build/tests/linux-recovery" \
+  KFSW_EXTRA_CONF_FILE="$PWD/k-fsw/tests/config/linux-rx-stall.conf" \
+  KFSW_EXTRA_DTC_OVERLAY_FILE="$PWD/k-fsw/tests/config/linux-watchdog.overlay" \
+  ./k-fsw/tools/build.sh linux
+KFSW_ROBOT_OUT_DIR="$PWD/build/robot/recovery" \
+  ./k-fsw/tests/hil/run.sh --suite Watchdog --suite Filesystem
+```
+
+Use a fresh output directory for each run. Add `--dryrun` to validate the
+suites without starting nodes. `tests/recovery-smoke.py` also accepts either
+`watchdog` or `filesystem`, `--executable` and `--output` for a single scenario.
+Each Robot case stores stdout, node and bridge logs, resolved configuration,
+devicetree and private flash files under its output tree. CI uploads Robot
+diagnostics on success and failure. These are hosted software scenarios;
+physical watchdog and filesystem acceptance remain separate.
 
 ## Analysis
 

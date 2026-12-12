@@ -167,8 +167,10 @@
         },
         {
           "kind": "software",
-          "test": "none",
-          "reason": "Demonstrate feed withdrawal for an overdue registered runtime application component; deadline unit checks and queue-starvation tests provide partial evidence only (planned: H1)."
+          "test": "tests/hil/watchdog.robot",
+          "suite": "Watchdog",
+          "case": "A Stalled Application Resets And Returns Over CSP",
+          "configuration": "Hosted app-thread suspension, feed withdrawal, watchdog restart and fresh CSP reset-cause read. native_sim reports software reset, not a silicon watchdog cause."
         },
         {
           "kind": "physical",
