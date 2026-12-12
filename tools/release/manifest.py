@@ -47,7 +47,18 @@ def source_state(*, allowed_outputs=()):
         if not manifest.is_active(project):
             continue
         path = Path(project.abspath)
-        declared = release.run("git", "rev-parse", f"{project.revision}^{{commit}}", cwd=path)
+        try:
+            declared = release.run("git", "rev-parse", f"{project.revision}^{{commit}}", cwd=path)
+        except subprocess.CalledProcessError:
+            if re.fullmatch(r"[0-9a-fA-F]{40}", project.revision):
+                raise
+            try:
+                declared = release.run("git", "rev-parse", "refs/heads/manifest-rev^{commit}", cwd=path)
+            except subprocess.CalledProcessError as error:
+                raise ValueError(
+                    f"{project.name}: cannot resolve declared revision {project.revision!r}; "
+                    "refs/heads/manifest-rev is missing or not a commit"
+                ) from error
         commit = release.checked_revision(project.name, path, declared)
         projects[project.name] = {
             "path": project.path, "url": project.url,

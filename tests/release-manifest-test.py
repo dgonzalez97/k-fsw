@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 REPO = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('release_manifest', REPO / 'tools/release/manifest.py')
@@ -352,6 +352,66 @@ class LinuxNormalization(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_revision_resolution(self):
+        missing = subprocess.CalledProcessError(128, ['git', 'rev-parse'])
+        fallback = 'refs/heads/manifest-rev^{commit}'
+        cases = (
+            ('tag present', 'v4.4.0', ['b' * 40, 'b' * 40], None, False),
+            ('tag absent', 'v4.4.0', [missing, 'b' * 40, 'b' * 40], None, True),
+            ('branch absent', 'main', [missing, 'b' * 40, 'b' * 40], None, True),
+            ('fallback absent', 'v4.4.0', [missing, missing], ValueError, True),
+            ('SHA mismatch', 'd' * 40, ['d' * 40, 'b' * 40], ValueError, False),
+            ('SHA absent', 'd' * 40, [missing], subprocess.CalledProcessError, False),
+            ('uppercase SHA absent', 'D' * 40, [missing], subprocess.CalledProcessError, False),
+            ('git unavailable', 'v4.4.0', [FileNotFoundError('git')], FileNotFoundError, False),
+            ('fallback mismatch', 'v4.4.0', [missing, 'c' * 40, 'b' * 40], ValueError, True),
+            ('tag mismatch', 'v4.4.0', ['c' * 40, 'b' * 40], ValueError, False),
+        )
+        for name, revision, responses, error, uses_fallback in cases:
+            with self.subTest(name=name):
+                project = SimpleNamespace(name='zephyr', abspath='/fixture/zephyr', path='zephyr',
+                                          url='https://example.test/zephyr', revision=revision)
+                west = SimpleNamespace(projects=[None, project], is_active=lambda p: True)
+                with patch.object(manifest.Manifest, 'from_file', return_value=west), \
+                        patch.object(manifest.release, 'clean_source') as clean, \
+                        patch.object(manifest.release, 'sha256', return_value='c' * 64), \
+                        patch.object(manifest.release, 'run', side_effect=['a' * 40, *responses]) as run:
+                    if error:
+                        with self.assertRaises(error) as raised:
+                            manifest.source_state()
+                        if name == 'fallback absent':
+                            self.assertEqual(str(raised.exception),
+                                             "zephyr: cannot resolve declared revision 'v4.4.0'; "
+                                             'refs/heads/manifest-rev is missing or not a commit')
+                            self.assertIs(raised.exception.__cause__, missing)
+                        elif error is ValueError:
+                            self.assertIn('zephyr: checkout differs', str(raised.exception))
+                        self.assertEqual(clean.call_count, 1)
+                    else:
+                        source = manifest.source_state()['west']['zephyr']
+                        self.assertEqual(source['revision'], revision)
+                        self.assertEqual(source['commit'], 'b' * 40)
+                        self.assertEqual(clean.call_count, 2)
+                    expected = [call('git', 'rev-parse', 'HEAD', cwd=manifest.REPO),
+                                call('git', 'rev-parse', f'{revision}^{{commit}}',
+                                     cwd=Path(project.abspath))]
+                    if uses_fallback:
+                        expected.append(call('git', 'rev-parse', fallback, cwd=Path(project.abspath)))
+                    if len(responses) > (2 if uses_fallback else 1):
+                        expected.append(call('git', 'rev-parse', 'HEAD', cwd=Path(project.abspath)))
+                    self.assertEqual(run.call_args_list, expected)
+
+    def test_fallback_keeps_dirty_source_failure(self):
+        project = SimpleNamespace(name='zephyr', abspath='/fixture/zephyr', revision='v4.4.0')
+        west = SimpleNamespace(projects=[None, project], is_active=lambda p: True)
+        missing = subprocess.CalledProcessError(128, ['git', 'rev-parse'])
+        with patch.object(manifest.Manifest, 'from_file', return_value=west), \
+                patch.object(manifest.release, 'patched_files', return_value=set()), \
+                patch.object(manifest.release, 'run', side_effect=[
+                    '', '', 'a' * 40, missing, 'b' * 40, 'b' * 40, 'file.c\0', '',
+                ]), self.assertRaisesRegex(ValueError, 'zephyr: source tree is dirty: file.c'):
+            manifest.source_state()
+
     def test_project_pins_and_active_imports(self):
         project = SimpleNamespace(name='zephyr', abspath='/fixture/zephyr', path='zephyr',
                                   url='https://example.test/zephyr', revision='v4.4.0')
@@ -407,6 +467,8 @@ if sys.argv[1] == 'info':
            'source_date_epoch': '1234'}[sys.argv[-1]])
 elif sys.argv[1] == 'prepare':
     import pathlib
+    if os.environ.get('PREPARE_EXIT'):
+        sys.exit(int(os.environ['PREPARE_EXIT']))
     pathlib.Path(sys.argv[sys.argv.index('--builds') + 1]).mkdir(parents=True)
     print('1234')
 else:
@@ -478,7 +540,16 @@ with open(os.environ['TRACE'], 'a') as trace:
         self.assertIn('linux 2.0.0+1 always', trace)
         self.assertIn('nucleo_l496zg 2.0.0+1 always', trace)
         self.assertIn('--board nucleo_f746zg', trace)
+        self.assertIn("manifest ['prepare', '--builds',", trace)
+        self.assertIn("manifest ['finish', '--builds',", trace)
         self.assertEqual(self.run_script('build.sh', output, '2.0.0+1').returncode, 1)
+        self.env['VERIFY_EXIT'] = '7'
+        result = self.run_script('build.sh', self.root / 'failed-builds', '2.0.0+1')
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.env['PREPARE_EXIT'] = '8'
+        result = self.run_script('build.sh', self.root / 'failed-prepare', '2.0.0+1')
+        self.assertEqual(result.returncode, 8, result.stderr)
+        self.assertFalse((self.root / 'failed-prepare').exists())
 
 
 if __name__ == '__main__':
