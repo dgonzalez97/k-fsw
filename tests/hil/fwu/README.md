@@ -348,13 +348,22 @@ bridge and build logs, resolved configs, executable/DTS/candidate hashes,
 `interruption.json`, `result.json` with elapsed time, and baseline/interrupted/
 recovered flash snapshots. The interruption bridge statistics and recovery
 statistics are separate. Lite records block offsets and lengths by transfer ID
-and generation. The completed target session must contain exactly the expected
+and generation. FTP captures the successful PUT's nonzero request ID from
+`ftp status client` immediately after completion, with idle state, exact byte
+counts and zero last error. The bridge records FTP offsets and lengths per
+request, bound to node 19, destination 16, port 9, `firmware.bin`, image size and
+CRC32. The completed request or target session must contain exactly the expected
 block set, including the final short block; queued stale blocks and retries
 remain visible in aggregate statistics. For the deterministic candidate this
 requires 820 lite blocks, while FTP still requires exactly 683. A failed
 assertion keeps the evidence and fails the case; no missing checkpoint is
 accepted as a skip. Measured case durations must come from runtime evidence;
 build-only and dry-run checks provide no such result.
+
+After reconnecting, at most three ping transactions must establish reachability.
+A queued reconnect burst can exhaust KISS admission and drop the first probe;
+the recorded attempt count distinguishes that loss from a successful first
+response. No delay or queue flush is used, and three unanswered probes fail.
 
 The requirement links are partial: KFSW-BOOT-003 and KFSW-FWU-001 cover offset
 placement and containment, KFSW-FWU-002 stored integrity, KFSW-FWU-009 discarded

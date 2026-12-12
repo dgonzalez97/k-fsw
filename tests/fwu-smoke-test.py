@@ -18,6 +18,10 @@ spec = importlib.util.spec_from_file_location('fwu_link', Path(__file__).parent 
 link = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(link)
 
+spec = importlib.util.spec_from_file_location('ftp_link', Path(__file__).parent / 'support/lossy-link.py')
+ftp_link = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ftp_link)
+
 
 class RecoverySession(unittest.TestCase):
     def setUp(self):
@@ -149,6 +153,149 @@ class RecoverySession(unittest.TestCase):
             status[field] = '0'
             with self.subTest(field=field), self.assertRaises(AssertionError):
                 smoke.check_lite_blocks({'sessions': {}}, status, len(self.image))
+
+
+class FtpRequestEvidence(unittest.TestCase):
+    def setUp(self):
+        self.size = 131089
+        self.crc = 0xd6bea7f1
+        self.header = dict(source=19, destination=16, dport=9)
+        self.stats = dict(blocks=0, resent=0, requests={})
+        self.blocks = set()
+
+    def observe(self, request=9, offset=0, length=192, opcode=10, **changes):
+        fields = dict(total=self.size, crc=self.crc, path=b'', flags=0, status=0)
+        fields.update(changes)
+        payload = bytearray(24)
+        payload[:4] = bytes((1, opcode, fields['flags'], fields['status']))
+        for start, value in ((4, request), (8, offset), (12, fields['total']), (16, fields['crc'])):
+            payload[start:start + 4] = value.to_bytes(4, 'big')
+        payload[20:22] = len(fields['path']).to_bytes(2, 'big')
+        payload[22:24] = length.to_bytes(2, 'big')
+        payload += fields['path'] + bytes(length)
+        ftp_link.observe_ftp(self.stats, self.blocks, self.header, payload)
+
+    def coverage(self):
+        self.observe(opcode=8, length=0, flags=1, path=b'firmware.bin')
+        for offset in range(0, self.size, 192):
+            self.observe(offset=offset, length=min(192, self.size - offset))
+
+    def test_exact_completed_request_with_stale_blocks_and_retries(self):
+        self.coverage()
+        for offset in range(0, 4 * 192, 192):
+            self.observe(request=2, offset=offset)
+        self.observe()
+        self.assertEqual(self.stats['blocks'], 687)
+        self.assertEqual(self.stats['resent'], 1)
+        self.assertEqual(smoke.check_ftp_blocks(self.stats, 9, self.size), '9')
+        self.assertEqual(self.stats['requests']['9']['blocks'][-1], [130944, 145])
+
+    def test_selected_request_cannot_be_chosen_by_complete_coverage(self):
+        self.coverage()
+        self.observe(request=10)
+        with self.assertRaises(AssertionError):
+            smoke.check_ftp_blocks(self.stats, 10, self.size)
+
+    def test_missing_extra_duplicate_conflicting_or_malformed_blocks_fail(self):
+        self.coverage()
+        for mutation in ('missing', 'extra', 'duplicate', 'length', 'malformed', 'metadata', 'path'):
+            with self.subTest(mutation=mutation), self.assertRaises(AssertionError):
+                changed = copy.deepcopy(self.stats)
+                request = changed['requests']['9']
+                if mutation == 'missing':
+                    request['blocks'].pop(4)
+                elif mutation == 'extra':
+                    request['blocks'].append([self.size, 1])
+                elif mutation == 'duplicate':
+                    request['blocks'].append(request['blocks'][0])
+                elif mutation == 'length':
+                    request['blocks'][-1][1] += 1
+                elif mutation == 'malformed':
+                    request['malformed'] += 1
+                elif mutation == 'metadata':
+                    request['metadata'][0]['total_size'] += 1
+                else:
+                    request['paths'] = ['other.bin']
+                smoke.check_ftp_blocks(changed, 9, self.size)
+
+    def test_conflicting_retries_and_candidate_metadata_fail(self):
+        for changes in (dict(length=191), dict(total=self.size+1), dict(crc=self.crc+1),
+                        dict(path=b'wrong'), dict(flags=1), dict(status=1)):
+            with self.subTest(changes=changes):
+                self.setUp()
+                self.coverage()
+                self.observe(**changes)
+                with self.assertRaises(AssertionError):
+                    smoke.check_ftp_blocks(self.stats, 9, self.size)
+
+    def test_malformed_block_observations_are_rejected(self):
+        self.coverage()
+        for block in (None, {}, [0], [0, 192, 1], ['0', 192], [False, 192]):
+            with self.subTest(block=block), self.assertRaises(AssertionError):
+                changed = copy.deepcopy(self.stats)
+                changed['requests']['9']['blocks'][0] = block
+                smoke.check_ftp_blocks(changed, 9, self.size)
+
+    def test_extended_put_candidate_is_bound_to_the_same_request(self):
+        self.coverage()
+        self.stats['requests']['9']['paths'].clear()
+        self.observe(opcode=19, flags=1, length=12, path=b'firmware.bin')
+        self.assertEqual(smoke.check_ftp_blocks(self.stats, 9, self.size), '9')
+
+    def test_wrong_endpoints_do_not_provide_coverage(self):
+        for field in ('source', 'destination', 'dport'):
+            with self.subTest(field=field):
+                self.setUp()
+                self.header[field] += 1
+                self.coverage()
+                with self.assertRaises(AssertionError):
+                    smoke.check_ftp_blocks(self.stats, 9, self.size)
+
+    def test_truncated_protocol_block_is_retained_as_malformed(self):
+        self.coverage()
+        payload = b'\x01\x0a\x00\x00' + (9).to_bytes(4, 'big')
+        ftp_link.observe_ftp(self.stats, self.blocks, self.header, payload)
+        with self.assertRaises(AssertionError):
+            smoke.check_ftp_blocks(self.stats, 9, self.size)
+
+    def test_completed_client_status_is_independent_of_bridge_coverage(self):
+        source = Mock()
+        source.command.side_effect = lambda command, pattern: re.search(
+            pattern, 'FTP client request 9: idle bytes 131089/131089 rate 1200 B/s last_error 0\r\n')
+        self.assertEqual(smoke.completed_ftp_request(source, self.size), 9)
+        self.assertEqual(source.command.call_args.args[0], 'ftp status client')
+
+    def test_invalid_or_incomplete_client_status_is_rejected(self):
+        good = 'FTP client request 9: idle bytes 131089/131089 rate 1200 B/s last_error 0\r\n'
+        for text in (good.replace('request 9', 'request 0'), good.replace('idle', 'active'),
+                     good.replace('131089/', '131088/'), good.replace('/131089', '/131090'),
+                     good.replace('last_error 0', 'last_error -5')):
+            with self.subTest(text=text), self.assertRaises(AssertionError):
+                source = Mock()
+                source.command.side_effect = lambda command, pattern, text=text: re.search(pattern, text)
+                smoke.completed_ftp_request(source, self.size)
+
+
+class ReconnectionPing(unittest.TestCase):
+    def test_one_lost_ping_requires_a_subsequent_success(self):
+        source = Mock()
+        source.command.side_effect = [['csp ping: node 16 did not answer'], ['CSP ping 16: success']]
+        self.assertEqual(smoke.reconnection_ping(source), 2)
+        self.assertEqual(source.command.call_count, 2)
+
+    def test_persistent_unreachability_fails_after_three_transactions(self):
+        source = Mock()
+        source.command.return_value = ['csp ping: node 16 did not answer']
+        with self.assertRaises(AssertionError):
+            smoke.reconnection_ping(source)
+        self.assertEqual(source.command.call_count, 3)
+
+    def test_a_missing_shell_response_fails_without_more_commands(self):
+        source = Mock()
+        source.command.side_effect = AssertionError('missing shell response')
+        with self.assertRaisesRegex(AssertionError, 'missing shell response'):
+            smoke.reconnection_ping(source)
+        self.assertEqual(source.command.call_count, 1)
 
 
 class InterruptedEvidence(unittest.TestCase):

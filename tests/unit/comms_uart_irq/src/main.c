@@ -587,6 +587,97 @@ ZTEST(comms_uart_irq, test_deferred_parser_rejects_a_frame_beyond_packet_capacit
 	zassert_equal(interfaces[0].rx_error, 1);
 }
 
+ZTEST(comms_uart_irq, test_deferred_parser_drops_exhausted_frames_and_recovers)
+{
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+	csp_packet_t *held[CSP_BUFFER_COUNT];
+	int free_before = csp_buffer_remaining();
+
+	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(32), 1));
+	memcpy(hardware[0].input, reference, reference_length);
+	parse_received = true;
+	for (int i = 0; i < free_before - CSP_BUFFER_RESERVED_COUNT; i++) {
+		held[i] = csp_buffer_get(0);
+		zassert_not_null(held[i]);
+	}
+	for (int pass = 0; pass < 2; pass++) {
+		if (pass == 1) {
+			for (int i = free_before - CSP_BUFFER_RESERVED_COUNT; i < free_before;
+			     i++) {
+				held[i] = csp_buffer_get_always();
+			}
+		}
+		hardware[0].input_length = reference_length;
+		hardware[0].input_offset = 0;
+		received_length = 0;
+		interrupt(0);
+		for (int i = 0; i < 50 && received_length < reference_length; i++) {
+			k_sleep(K_MSEC(1));
+		}
+		flush_rx(0);
+		zassert_equal(received_length, reference_length);
+		zassert_equal(decoded_packets, 0);
+		zassert_equal(interfaces[0].drop, pass + 1);
+		zassert_is_null(kiss[0].rx_packet);
+		zassert_equal(kiss[0].rx_mode, KISS_MODE_NOT_STARTED);
+		zassert_equal(csp_buffer_remaining(), pass == 0 ? CSP_BUFFER_RESERVED_COUNT : 0);
+	}
+	for (int i = 0; i < free_before; i++) {
+		csp_buffer_free(held[i]);
+	}
+	hardware[0].input_offset = 0;
+	received_length = 0;
+	interrupt(0);
+	for (int i = 0; i < 50 && decoded_packets == 0; i++) {
+		k_sleep(K_MSEC(1));
+	}
+	flush_rx(0);
+	zassert_equal(decoded_packets, 1);
+	zassert_equal(decoded_length, 32);
+	zassert_equal(csp_buffer_remaining(), free_before);
+	zassert_equal(interfaces[0].drop, 2);
+	zassert_equal(interfaces[0].frame, 0);
+	zassert_equal(interfaces[0].rx_error, 0);
+}
+
+static void parse_reference_from_interrupt(const void *argument)
+{
+	int woken = 0;
+
+	ARG_UNUSED(argument);
+	__real_csp_kiss_rx(&interfaces[0], reference, reference_length, &woken);
+}
+
+ZTEST(comms_uart_irq, test_interrupt_parser_drops_at_reserve_and_empty_pool)
+{
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+	csp_packet_t *held[CSP_BUFFER_COUNT];
+	int free_before = csp_buffer_remaining();
+
+	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(32), 1));
+	for (int i = 0; i < free_before - CSP_BUFFER_RESERVED_COUNT; i++) {
+		held[i] = csp_buffer_get(0);
+		zassert_not_null(held[i]);
+	}
+	irq_offload(parse_reference_from_interrupt, NULL);
+	zassert_equal(interfaces[0].drop, 1);
+	zassert_equal(csp_buffer_remaining(), CSP_BUFFER_RESERVED_COUNT);
+	for (int i = free_before - CSP_BUFFER_RESERVED_COUNT; i < free_before; i++) {
+		held[i] = csp_buffer_get_always();
+	}
+	irq_offload(parse_reference_from_interrupt, NULL);
+	zassert_equal(interfaces[0].drop, 2);
+	zassert_equal(csp_buffer_remaining(), 0);
+	zassert_is_null(kiss[0].rx_packet);
+	zassert_equal(kiss[0].rx_mode, KISS_MODE_NOT_STARTED);
+	for (int i = 0; i < free_before; i++) {
+		csp_buffer_free(held[i]);
+	}
+	zassert_equal(csp_buffer_remaining(), free_before);
+}
+
 ZTEST(comms_uart_irq, test_polling_error_keeps_rx_masked_and_reports_failure)
 {
 	hardware[0].poll_error = -ENOTSUP;

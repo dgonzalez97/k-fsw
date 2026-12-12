@@ -210,6 +210,47 @@ def check_lite_blocks(observed, status, size):
     return handle
 
 
+def completed_ftp_request(source, size):
+    status = source.command('ftp status client',
+                            r'FTP client request (\d+): (\w+) bytes (\d+)/(\d+) '
+                            r'rate \d+ B/s last_error (-?\d+)\r?\n')
+    require(status is not None, 'FTP client completion status missing')
+    request_id, state, done, total, error = status.groups()
+    require(0 < int(request_id) <= 0xffffffff and state == 'idle'
+            and int(done) == int(total) == size and int(error) == 0,
+            f'FTP client did not complete the image: {status[0]}')
+    return int(request_id)
+
+
+def reconnection_ping(source):
+    for attempt in range(1, 4):
+        result = source.command('csp ping 16',
+                                r'CSP ping 16: success|csp ping: node 16 did not answer')[0]
+        if result == 'CSP ping 16: success':
+            return attempt
+    raise AssertionError('Target did not recover after three post-reconnection ping transactions')
+
+
+def check_ftp_blocks(observed, request_id, size):
+    require(type(request_id) is int and 0 < request_id <= 0xffffffff,
+            'Completed FTP request has no valid identity')
+    handle = str(request_id)
+    request = observed['requests'].get(handle)
+    require(request is not None, f'Bridge did not observe completed FTP request {handle}')
+    expected = [[offset, min(192, size - offset)] for offset in range(0, size, 192)]
+    require(isinstance(request['blocks'], list) and all(
+        isinstance(block, list) and len(block) == 2 and all(type(value) is int for value in block)
+        for block in request['blocks']), f'FTP request {handle} has malformed block observations')
+    require(request['malformed'] == 0 and sorted(request['blocks']) == expected,
+            f'Bridge did not observe the exact image blocks for completed FTP request {handle}')
+    require(request['paths'] == ['firmware.bin'] and len(request['metadata']) == 1,
+            f'FTP request {handle} has missing or conflicting candidate metadata')
+    metadata = request['metadata'][0]
+    require((metadata['source'], metadata['destination'], metadata['dport'], metadata['total_size'])
+            == (19, 16, 9, size), f'FTP request {handle} is not the candidate upload')
+    return handle
+
+
 def interrupt_upload(source, target, protocol, path, boundary, geometry, baseline, work, bridge):
     operation, count = boundary.split('-')
     count = int(count)
@@ -375,6 +416,13 @@ def main():
                     for name in ('tests/fwu-smoke.py', 'tests/firmware_fixture.py',
                                  'tests/hil/fwu/probes.c', 'tests/hil/fwu/probes.conf',
                                  'tests/support/fwu-link.py', 'tests/support/lossy-link.py')}
+                artifacts['dependency_sha256'] = {
+                    str(path.relative_to(WORKSPACE)): hashlib.sha256(path.read_bytes()).hexdigest()
+                    for directory in ('kfsw-comms/src', 'kfsw-comms/include',
+                                      'kfsw-comms/third_party/libcsp/src',
+                                      'kfsw-comms/third_party/libcsp/include',
+                                      'kfsw-comms/third_party/libcsp/zephyr')
+                    for path in sorted((WORKSPACE / directory).rglob('*')) if path.is_file()}
             (work / 'artifacts.json').write_text(json.dumps(artifacts, indent=2) + '\n')
             shutil.copy2(path, work / 'candidate.bin')
             if args.build_only:
@@ -422,8 +470,12 @@ def main():
                 stats_option = '--stats' if args.protocol == 'lite' else '--ftp-stats'
                 command[command.index(stats_option) + 1] = str(stats)
                 bridge = start_bridge(stack, work, command, ready, 'recovery-bridge')
-            source.command('csp ping 16', r'CSP ping 16: success')
+            if interruption is not None:
+                interruption['recovery_ping_attempts'] = reconnection_ping(source)
+            else:
+                source.command('csp ping 16', r'CSP ping 16: success')
             completed_lite = None
+            completed_ftp = None
             if args.protocol == 'lite':
                 progress = lite_transfer(source, target, path, len(image), args.contacts, interruption)
                 completed_lite = lite_status(target)
@@ -443,6 +495,7 @@ def main():
                 progress = []
                 source.command('ftp put 16 /build/image.bin firmware.bin',
                                r'FTP put 16 /build/image.bin -> firmware.bin: PASS', timeout=600)
+                completed_ftp = completed_ftp_request(source, len(image))
                 target.command('fwu status', r'state: ready')
                 target.command('ftp stat firmware.bin', r'not found')
             recovery_comparison = None
@@ -462,9 +515,9 @@ def main():
             if args.protocol == 'lite':
                 recovery_session = check_lite_blocks(observed, completed_lite, len(image))
             else:
-                block_size = 192
-                require(observed['blocks'] == (len(image) + block_size - 1) // block_size,
-                        'Bridge did not observe every image block')
+                recovery_session = check_ftp_blocks(observed, completed_ftp, len(image))
+                require(observed['requests'][recovery_session]['metadata'][0]['crc32'] == int(crc, 16),
+                        'Completed FTP request CRC32 differs from the candidate')
             if args.lossy:
                 require(observed['resent'] > 0 and observed['dropped'] > 0, 'Loss did not cause retry')
                 if args.protocol == 'lite':
@@ -476,6 +529,7 @@ def main():
                           bytes=len(image), crc32=crc,
                           sha256=received_sha, progress=progress, interruption=interruption,
                           recovery_comparison=recovery_comparison, recovery_session=recovery_session,
+                          completed_request_id=completed_ftp,
                           elapsed_s=time.monotonic() - started, **observed)
             (work / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
             if args.interrupt:

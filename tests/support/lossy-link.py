@@ -20,6 +20,51 @@ def open_endpoint(path: str) -> int:
     return os.open(path, os.O_RDWR | os.O_NOCTTY)
 
 
+def observe_ftp(stats, blocks, header, payload):
+    if (header['source'], header['destination'], header['dport']) != (19, 16, 9):
+        return
+    if len(payload) < 8 or payload[:2] not in (b'\x01\x08', b'\x01\x13', b'\x01\x0a'):
+        return
+    request_id = int.from_bytes(payload[4:8], 'big')
+    request = stats['requests'].setdefault(str(request_id),
+                                         dict(blocks=[], metadata=[], paths=[], malformed=0))
+    if len(payload) < 24:
+        request['malformed'] += 1
+        return
+    offset = int.from_bytes(payload[8:12], 'big')
+    total = int.from_bytes(payload[12:16], 'big')
+    crc = int.from_bytes(payload[16:20], 'big')
+    path_size = int.from_bytes(payload[20:22], 'big')
+    length = int.from_bytes(payload[22:24], 'big')
+    flags = 0 if payload[1] == 10 else 1  # PUT requests ask to resume; DATA does not.
+    if (len(payload) != 24 + path_size + length or payload[2] != flags or payload[3] != 0
+            or length > 192 or path_size > 96):
+        request['malformed'] += 1
+        return
+    metadata = dict(source=header['source'], destination=header['destination'],
+                    dport=header['dport'], total_size=total, crc32=crc)
+    if metadata not in request['metadata']:
+        request['metadata'].append(metadata)
+    if payload[1] != 10:
+        if offset or length != (12 if payload[1] == 19 else 0):
+            request['malformed'] += 1
+        path = payload[24:24 + path_size].decode('ascii', errors='replace')
+        if path not in request['paths']:
+            request['paths'].append(path)
+        return
+    if path_size or not length:
+        request['malformed'] += 1
+    observation = [offset, length]
+    if observation not in request['blocks']:
+        request['blocks'].append(observation)
+    block = (request_id, offset)
+    if block in blocks:
+        stats['resent'] += 1
+    else:
+        blocks.add(block)
+    stats['blocks'] = len(blocks)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--left", required=True, help="first endpoint, usually a pseudo-terminal")
@@ -52,6 +97,7 @@ def main() -> int:
         readers = {}
         blocks = set()
         resent = 0
+        ftp_stats = dict(blocks=0, resent=0, requests={})
 
     random.seed(arguments.seed)
 
@@ -106,6 +152,11 @@ def main() -> int:
                     if watch_frames and len(frame) >= wire.csp_header_bytes() + 12:
                         header = wire.parse_csp_header(frame)
                         payload = frame[wire.csp_header_bytes():]
+                        if arguments.ftp_stats:
+                            # KISS CRC, CSP CRC and the RDP trailer are outside FTP.
+                            trailer = 4 + (4 if header['flags'] & 1 else 0)
+                            trailer += 5 if header['flags'] & 2 else 0
+                            observe_ftp(ftp_stats, blocks, header, payload[:-trailer])
                         if not deaf_until:
                             if (arguments.cut_after_get_data and not cut_spent
                                     and header['sport'] == 9
@@ -119,13 +170,9 @@ def main() -> int:
                                 if put_chunks_seen == arguments.drop_put_data:
                                     put_drop_spent = True
                                     drop_put = True
-                        if (arguments.ftp_stats or arguments.lite_stats) and header['source'] == 19:
-                            if arguments.ftp_stats:
-                                is_block = header['dport'] == 9 and payload[:2] == b'\x01\x0a'
-                                block = bytes(payload[4:12])  # request ID and offset
-                            else:
-                                is_block = header['dport'] == 13 and payload[:3] == b'\x01\x00\x02'
-                                block = bytes(payload[8:20])  # transfer, generation and byte offset
+                        if arguments.lite_stats and header['source'] == 19:
+                            is_block = header['dport'] == 13 and payload[:3] == b'\x01\x00\x02'
+                            block = bytes(payload[8:20])  # transfer, generation and byte offset
                             if is_block:
                                 if block in blocks:
                                     resent += 1
@@ -164,8 +211,8 @@ def main() -> int:
                     if arguments.ftp_stats or arguments.lite_stats:
                         stats = Path(arguments.ftp_stats or arguments.lite_stats)
                         temporary = stats.with_suffix('.tmp')
-                        temporary.write_text(json.dumps({
-                            'blocks': len(blocks), 'resent': resent, 'dropped': dropped}))
+                        observed = ftp_stats if arguments.ftp_stats else dict(blocks=len(blocks), resent=resent)
+                        temporary.write_text(json.dumps(dict(observed, dropped=dropped)))
                         temporary.replace(stats)
     except KeyboardInterrupt:
         pass
