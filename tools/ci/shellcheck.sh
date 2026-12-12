@@ -17,10 +17,14 @@ import re
 import subprocess
 import sys
 
-tracked = subprocess.run(['git', 'ls-files', '-z', '--', 'tools/', 'tests/'],
+tracked = subprocess.run(['git', 'ls-files', '--stage', '-z', '--', 'tools/', 'tests/'],
                          check=True, stdout=subprocess.PIPE).stdout
-for name in tracked.decode().split('\0'):
-    if not name or 'third_party' in Path(name).parts:
+for entry in tracked.decode().split('\0'):
+    if not entry:
+        continue
+    metadata, name = entry.split('\t', 1)
+    mode = metadata.split()[0]
+    if mode == '160000' or 'third_party' in Path(name).parts:
         continue
     path = Path(name)
     if not path.is_file():

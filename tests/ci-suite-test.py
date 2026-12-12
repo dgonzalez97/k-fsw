@@ -435,6 +435,10 @@ echo '[]' > "$2/compile_commands.json"''')
             path.write_text(body)
         subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
         subprocess.run(['git', '-C', str(self.repo), 'add', '.'], check=True)
+        gitlink = 'tests/platform/submodule with spaces'
+        subprocess.run(['git', '-C', str(self.repo), 'update-index', '--add',
+                        '--cacheinfo', '160000,' + '1' * 40 + ',' + gitlink], check=True)
+        (self.repo / gitlink).mkdir(parents=True)
         (self.repo / 'tools/untracked.sh').write_text('#!/bin/sh\nexit 99\n')
         self.env['CAPTURE'] = str(self.root / 'shellcheck-arguments')
         self.script(self.binary / 'shellcheck',
@@ -451,6 +455,15 @@ echo '[]' > "$2/compile_commands.json"''')
         self.assertNotIn('tools/not-shell', arguments)
         self.assertNotIn('tools/untracked.sh', arguments)
         self.assertNotIn('tools/third_party/ignored.sh', arguments)
+        self.assertNotIn(gitlink, arguments)
+        (self.repo / gitlink).rmdir()
+        self.assertEqual(run().returncode, 0)
+        missing = self.repo / 'tests/sample.sh'
+        missing.unlink()
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Missing tracked file: tests/sample.sh', result.stderr)
+        missing.write_text('#!/bin/sh\necho ok\n')
         self.env['CHECK_STATUS'] = '1'
         self.assertNotEqual(run().returncode, 0)
         (self.binary / 'shellcheck').unlink()
