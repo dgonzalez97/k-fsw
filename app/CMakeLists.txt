@@ -136,15 +136,16 @@ if(CONFIG_KFSW_PARAM_TEST_DEFINITIONS)
     )
 endif()
 
+if(CONFIG_KFSW_RADIO_UHF_SHELL OR (CONFIG_KFSW_DEBUG_SHELL AND CONFIG_KFSW_CSP))
+    target_sources(app PRIVATE src/shell/shell_comms.c)
+endif()
+
 if(CONFIG_KFSW_DEBUG_SHELL)
     target_sources(app PRIVATE
         src/shell/shell_system.c
     )
 
-    target_sources_ifdef(CONFIG_KFSW_CSP app PRIVATE
-        src/shell/shell_comms.c
-        src/shell/shell_csp.c
-    )
+    target_sources_ifdef(CONFIG_KFSW_CSP app PRIVATE src/shell/shell_csp.c)
     if(CONFIG_KFSW_CSP OR CONFIG_KFSW_COMMAND)
         target_sources(app PRIVATE src/shell/shell_remote.c)
     endif()

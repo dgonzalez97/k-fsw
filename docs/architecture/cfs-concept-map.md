@@ -146,7 +146,7 @@ items on Zephyr's system workqueue:
 | 2 | Command server, FTP |
 | 3 | The `main()` loop when health is on (0 otherwise), PARAM value server, HK server, remote execution, FWU lite, radio codec |
 | 4 | HK collector, limits (own workqueue) |
-| 5 and below | File based operations, the temperature example, the journal, the remote log server |
+| 5 and below | Shared sensor workqueue (private temperature queue when opted in), file based operations, journal, remote log server |
 
 These are the defaults in each repository's `Kconfig`. A priority follows how
 soon the work must run, not how important it is: the router is first because
@@ -154,9 +154,12 @@ every service waits for it, and the HK collector is low because a late sample
 is still a sample. A work item on the
 system workqueue must not block: health watches the queue as `sys_workq`
 and stops feeding the watchdog when its heartbeat misses the deadline (3 s,
-provisional). A module that waits for hardware uses its own queue, as the
-temperature example does. The health priorities are provisional, pending
-timing characterisation.
+provisional). Sensor modules use one shared platform sensor queue by default,
+separate from the system queue. A blocking sensor delays other consumers on
+that queue; cache age and validity expose stale data. A module can opt into a
+private queue through its own Kconfig option, default off, for measured
+isolation needs. The temperature example supports both modes. The health
+priorities are provisional, pending timing characterisation.
 
 ## Checking commands
 

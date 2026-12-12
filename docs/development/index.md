@@ -148,7 +148,19 @@ rewrite a commit already pinned by another PR.
 | Startup, targets, shell adapters, tools, integration tests, docs | `k-fsw` |
 
 Public APIs go in that repository's `include/kfsw/` headers and private
-helpers in its source tree.
+helpers in its source tree. Put module shell handlers inside the module,
+behind its own `*_SHELL` Kconfig option. The app supplies shared parents for
+all enabled children, including UHF when CSP is off.
+
+Board or SoC-specific platform code belongs in
+`kfsw-platform/boards/<board>/`, with board-local Kconfig and source selection.
+Provide a generic unsupported fallback for other compositions. Zephyr driver
+adapters that do not name a board stay generic.
+
+Sensor modules select the platform's shared sensor workqueue by default.
+Offer a module-specific private queue option with default `n` when measured
+latency requires isolation. Allocate neither queue without a sensor backend,
+and keep hardware I/O outside cache locks.
 
 For a new service, add its Kconfig dependencies, conditional build, public
 API, application startup, and tests for enabled and disabled configurations.

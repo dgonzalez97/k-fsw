@@ -84,6 +84,8 @@ for library in kfsw-platform kfsw-services kfsw-comms; do
 	format_roots+=("$KFSW_WORKSPACE_ROOT/$library/include" "$KFSW_WORKSPACE_ROOT/$library/src")
 done
 
+format_roots+=("$KFSW_WORKSPACE_ROOT/kfsw-platform/boards")
+
 mapfile -d '' format_sources < <(
 	find "${format_roots[@]}" \
 		-type f \( -name '*.c' -o -name '*.h' \) \
@@ -98,6 +100,7 @@ echo "QUALITY: clang-format (${#format_sources[@]} files)"
 analysis_roots=(
 	"$KFSW_REPO_DIR/app/src"
 	"$KFSW_WORKSPACE_ROOT/kfsw-platform/src"
+	"$KFSW_WORKSPACE_ROOT/kfsw-platform/boards"
 	"$KFSW_WORKSPACE_ROOT/kfsw-services/src"
 	"$KFSW_WORKSPACE_ROOT/kfsw-comms/src"
 )
@@ -133,6 +136,7 @@ for library in kfsw-platform kfsw-services kfsw-comms; do
 done
 [[ -d "$KFSW_WORKSPACE_ROOT/kfsw-modules" ]] && \
 	clock_roots+=("$KFSW_WORKSPACE_ROOT/kfsw-modules")
+clock_roots+=("$KFSW_WORKSPACE_ROOT/kfsw-platform/boards")
 if grep -rn --include='*.c' --include='*.h' --exclude-dir=tests --exclude-dir=third_party \
 	'k_uptime_get' "${clock_roots[@]}" |
 	grep -v "^$KFSW_WORKSPACE_ROOT/kfsw-platform/src/time\.c:"; then

@@ -114,7 +114,20 @@ The application selects it and passes its definition set to PARAM.
   antenna when they stop, and reports its state in table 52.
 
 Hardware is selected in devicetree. A module should not select a board
-by name or duplicate a router, transport, or service.
+by name or duplicate a router, transport, or service. Board or SoC-specific
+platform implementations live in `kfsw-platform/boards/<board>/`, with
+board-local configuration and a generic unsupported fallback.
+
+A module owns its shell handlers and its own `*_SHELL` Kconfig option. The
+application provides shared command parents whenever any child is enabled;
+`comms uhf status` remains available without CSP.
+
+Sensor modules share the platform sensor workqueue by default, separate from
+the system workqueue. A module may opt into a private queue through its own
+Kconfig option, default off, when measured latency requires isolation. Sensor
+I/O stays outside cache locks; readers copy state without touching hardware.
+A blocked shared consumer delays other sensors, so sample age and validity
+must expose stale readings. Without a sensor backend, no queue is allocated.
 
 ## Application startup
 
