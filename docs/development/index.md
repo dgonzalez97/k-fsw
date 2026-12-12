@@ -46,21 +46,23 @@ git config user.name
 git config user.email
 ```
 
-The subject is one or two uppercase area tags, then the thing that changed as
-a noun phrase:
+The subject is one or two uppercase subsystem or change-type tags, then the
+thing that changed as a noun phrase:
 
 ```text
-[PARAM] Remote table list descriptor changes
+[MODULES] Button debounce fix
+[PLATFORM] Reset cause support
 [SHELL] Help line width fix
-[DOCS] Golden partition contents
 ```
 
-The first tag is the layer or kind of change (`SERVICES`, `COMMS`, `DOCS`,
-`TEST`, `BOOT`, ...), the optional second one the feature. Keep it under about
-72 characters, with no trailing period.
+The first tag names the subsystem or kind of change, such as `[MODULES]`,
+`[PLATFORM]`, `[SHELL]` or `[DOCS]`. The optional second tag names the feature.
+Never use `[BACKLOG]`. Capitalise the first word of the description. Keep the
+subject under about 72 characters, with no trailing period.
 
-The subject is the whole message. The reason for a change goes in the code, a
-comment or the documentation, where the next reader of that code finds it.
+Use a body when the reason or evidence needs explanation, wrapped at 72
+characters. Put backlog card IDs such as `B204` or `item-57` in the body,
+not in the subject.
 Make one commit per coherent change; related fixes in the same area go in the
 same commit.
 
