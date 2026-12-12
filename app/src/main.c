@@ -93,8 +93,11 @@
 #include <kfsw/testing/parameter_definitions.h>
 #endif
 
-#include "clock_host.h"
 #include "parameters/tables.h"
+#endif
+
+#if CONFIG_KFSW_CSP && CONFIG_BOARD_NATIVE_SIM
+#include "clock_host.h"
 #endif
 
 /* The prompt and echo only need the shell, not the parameter service. */
