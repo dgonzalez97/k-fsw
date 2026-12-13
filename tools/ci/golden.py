@@ -20,9 +20,8 @@ REQUIRED = {
     "KFSW_LOG_REMOTE": "a failed recovery upload must be diagnosable from the ground",
 }
 FORBIDDEN = {
-    "KFSW_STORAGE": "recovery must work without a filesystem",
+    "KFSW_GOLDEN_UPDATE": "Golden must never replace itself",
     "KFSW_PARAM_PERSISTENCE": "persistent state must not prevent recovery",
-    "KFSW_FTP": "recovery updates use FWU rather than filesystem transfer",
     "KFSW_CSP_HMAC_REQUIRE": "authentication must not lock operators out of recovery",
     "KFSW_DEBUG_SHELL": "recovery is commanded over CSP; there is no shell in orbit",
     "SHELL": "recovery is commanded over CSP; there is no shell in orbit",
@@ -30,20 +29,38 @@ FORBIDDEN = {
 }
 
 
-def check(build, partition_label):
-    zephyr = build / "app/zephyr"
+def check_config(path, board=None):
     config = dict(
         line.split("=", 1)
-        for line in (zephyr / ".config").read_text().splitlines()
+        for line in path.read_text().splitlines()
         if line.startswith("CONFIG_") and "=" in line
     )
     failures = []
-    for rules, expected in ((REQUIRED, "y"), (FORBIDDEN, "n")):
+    required = {**REQUIRED, **BOARD_REQUIRED.get(board, {})}
+    forbidden = {**FORBIDDEN, **BOARD_FORBIDDEN.get(board, {})}
+    for rules, expected in ((required, "y"), (forbidden, "n")):
         for symbol, reason in rules.items():
             value = config.get(f"CONFIG_{symbol}", "n")
             if value != expected:
                 failures.append(f"CONFIG_{symbol}={value}, expected {expected}: {reason}")
 
+    if board == "nucleo_f746zg" and config.get("CONFIG_KFSW_FWU_SLOT_OFFSET_SECTORS") != "0":
+        failures.append("CONFIG_KFSW_FWU_SLOT_OFFSET_SECTORS must be 0 in recovery")
+    if board == "nucleo_l496zg":
+        value = config.get("CONFIG_KFSW_FWU_SLOT_OFFSET_SECTORS")
+        if value != "1":
+            failures.append(f"CONFIG_KFSW_FWU_SLOT_OFFSET_SECTORS={value}, expected 1")
+        for symbol, expected in (("KFSW_HEALTH_SUPERVISOR_PRIORITY", "1"),
+                                 ("SYSTEM_WORKQUEUE_PRIORITY", "2"),
+                                 ("MAIN_THREAD_PRIORITY", "3")):
+            if config.get(f"CONFIG_{symbol}") != expected:
+                failures.append(f"CONFIG_{symbol} must be {expected} for startup supervision")
+    return failures
+
+
+def check(build, partition_label, board=None):
+    zephyr = build / "app/zephyr"
+    failures = check_config(zephyr / ".config", board)
     sys.path.insert(0, str(WORKSPACE / "zephyr/scripts/dts/python-devicetree/src"))
     with (zephyr / "edt.pickle").open("rb") as stream:
         edt = pickle.load(stream)
@@ -58,6 +75,20 @@ def check(build, partition_label):
             f"image exceeds golden partition by {size - limit} bytes: "
             "the complete recovery image must fit where it is stored"
         )
+    if board == "nucleo_l496zg":
+        import struct
+        image = (zephyr / "zephyr.signed.bin").read_bytes()
+        header_size = struct.unpack_from("<H", image, 8)[0]
+        body_size = struct.unpack_from("<I", image, 12)[0]
+        reset = struct.unpack_from("<I", image, header_size + 4)[0]
+        start = 0x08000000 + partition.regs[0].addr
+        # The bound the MCUboot hook applies: a thumb address inside the image
+        # body, not merely inside the partition (header and tail excluded).
+        body_start = start + header_size
+        if not (reset & 1 and body_start <= (reset & ~1) < body_start + body_size):
+            failures.append(f"reset vector {reset:#x} is outside the Golden image body")
+        if edt.chosen_node("zephyr,code-partition") != partition:
+            failures.append("Golden must link to its own code partition")
     if failures:
         print("rejected")
         for failure in failures:
@@ -67,40 +98,90 @@ def check(build, partition_label):
     return 0
 
 
+# Per-board additions: NUCLEO Golden runs startup supervision (B013); the F746
+# recovery prototype stays health-disabled as regression coverage.
+BOARD_REQUIRED = {
+    "nucleo_f746zg": {
+        "KFSW_STORAGE_ZMS_DISK": "FTP uses the shared ZMS disk",
+        "KFSW_STORAGE_ZMS": "boot records share the mounted ZMS owner",
+        "KFSW_BOOT_STORE": "ground can refill the durable budget",
+        "KFSW_STORAGE": "FTP requires mounted storage",
+        "KFSW_FTP": "F746 recovery provides standard FTP",
+        "KFSW_FWU_STANDARD": "FTP uploads target A",
+        "KFSW_FWU_FILES": "operators can read back physical slots",
+        "KFSW_FWU_RECOVERY": "Golden writes A only",
+        "KFSW_COMMAND": "operators can reboot after an upload",
+        "KFSW_COMMAND_CSP": "reboot commands remain reachable over CSP",
+        "KFSW_FWU_LITE_CSP": "lite remains available",
+        "KFSW_CSP_CAN": "recovery retains CAN",
+        "KFSW_CSP_KISS_UART": "recovery retains KISS",
+    },
+    "nucleo_l496zg": {
+        "KFSW_FWU_MCUBOOT": "recovery must stage MCUboot images",
+        "KFSW_FWU_LITE_CSP": "recovery must include the lite CSP consumer",
+        "KFSW_HEALTH": "a recovery image that hangs while starting must reset",
+        "KFSW_CSP_CAN": "recovery must retain the CAN link",
+        "KFSW_CSP_KISS_UART": "recovery must retain the KISS link",
+        "KFSW_BOOT_STORE": "ground must be able to refill the retained flight budget",
+        "KFSW_APP_STARTUP_SUPERVISION": "startup stages must be timed in recovery too",
+        "KFSW_HEALTH_QUEUE_HEARTBEAT": "a stalled system workqueue must be diagnosed",
+        "KFSW_GNDWDT": "the ground watchdog stays separate from health",
+    },
+}
+BOARD_FORBIDDEN = {
+    "nucleo_f746zg": {
+        "KFSW_FWU_MCUBOOT": "firmware loader does not swap",
+        "KFSW_GOLDEN": "Golden cannot install itself",
+        "KFSW_SCRUB": "swap geometry does not apply",
+        "KFSW_BOOT_BUDGET": "Golden never schedules stable refill",
+        "KFSW_BOOT_CONFIRM_AT_START": "Golden never confirms A",
+    },
+    "nucleo_l496zg": {
+        "KFSW_STORAGE": "L496 recovery must work without a filesystem",
+        "KFSW_FTP": "L496 recovery uses lite",
+        "KFSW_CSP_LIVENESS": "the CSP probe stays off in recovery",
+        "KFSW_BOOT_BUDGET": "Golden must never schedule its own stable refill",
+        "KFSW_HEALTH_TIMING": "timing capture is a bench tool, not flight code",
+        "KFSW_BOOT_CONFIRM_AT_START": "Golden must never confirm slot0",
+    },
+}
+
+
 RECOVERY = {
     "nucleo_l496zg": {
         "confs": ("nucleo-mcuboot.conf", "nucleo-golden.conf"),
         "overlays": ("nucleo-mcuboot-flash.overlay", "nucleo-mcuboot.overlay",
-                     "nucleo-mcuboot-fwu.overlay", "nucleo-can.overlay"),
+                     "nucleo-mcuboot-fwu.overlay", "nucleo-can.overlay",
+                     "nucleo-golden.overlay"),
         "mcuboot_overlays": ("nucleo-mcuboot-flash.overlay",),
         "partition": "kfsw_golden_partition",
         "cmake_args": "",
     },
-    # Permanent executable recovery: the image lives in slot 1 and MCUboot runs
-    # it instead of the application. The updater mode and its boot mode
-    # entrance are sysbuild settings; an application fragment cannot set them,
-    # which is why this composition went years without building.
+    # Firmware-loader mode and its retained entrance are sysbuild settings.
     "nucleo_f746zg": {
         "confs": ("f746-uart.conf", "f746-can.conf", "f746-minimal.conf",
-                  "f746-golden.conf", "f746-golden-upload.conf"),
+                  "f746-golden.conf", "f746-zms-storage.conf",
+                  "f746-boot-budget.conf", "f746-golden-upload.conf"),
         "overlays": ("f746-uart.overlay", "f746-can.overlay",
                      "f746-recovery-flash.overlay", "f746-golden-upload.overlay",
                      "f746-boot-mode.overlay"),
         "mcuboot_overlays": ("f746-recovery-flash.overlay", "f746-boot-mode.overlay"),
         "partition": "slot1_partition",
         "cmake_args": ("-DSB_CONFIG_MCUBOOT_MODE_FIRMWARE_UPDATER=y "
-                       "-DSB_CONFIG_MCUBOOT_MODE_FIRMWARE_UPDATER_BOOT_MODE_ENTRANCE=y"),
+                       "-DSB_CONFIG_MCUBOOT_MODE_FIRMWARE_UPDATER_BOOT_MODE_ENTRANCE=y "
+                       f"-Dmcuboot_EXTRA_CONF_FILE={PROFILES}/f746-mcuboot.conf;{PROFILES}/f746-boot-budget.conf"),
     },
 }
 
 
-def build_and_check(board, recipe, key, build):
+def build_and_check(board, recipe, key, build, extra_conf=()):
     env = os.environ.copy()
     env.update(
         KFSW_SYSBUILD="1", KFSW_PRISTINE="always", KFSW_BUILD_DIR=str(build),
         KFSW_MCUBOOT_KEY=str(key.resolve()),
         KFSW_EXTRA_CONF_FILE=";".join(
-            str(PROFILES / name) for name in recipe["confs"]),
+            [str(PROFILES / name) for name in recipe["confs"]] +
+            [str(path.resolve()) for path in extra_conf]),
         KFSW_EXTRA_DTC_OVERLAY_FILE=";".join(
             str(PROFILES / name) for name in recipe["overlays"]),
         KFSW_MCUBOOT_DTC_OVERLAY_FILE=";".join(
@@ -117,7 +198,7 @@ def build_and_check(board, recipe, key, build):
         print(f"GOLDEN {board}: FAIL - build exited {result.returncode}; see {log}")
         return 1
     print(f"GOLDEN {board}:", end=" ")
-    return check(build, recipe["partition"])
+    return check(build, recipe["partition"], board)
 
 
 def main():
@@ -127,7 +208,11 @@ def main():
     parser.add_argument("--build-dir", type=pathlib.Path,
                         default=pathlib.Path(os.environ.get("KFSW_OUTPUT_ROOT",
                                                             WORKSPACE / "build")))
+    parser.add_argument("--extra-conf", type=pathlib.Path, action="append", default=[])
     args = parser.parse_args()
+    for path in args.extra_conf:
+        if not path.is_file():
+            raise ValueError(f"Missing additional configuration fragment: {path}")
     # Recovery is the last resort, so this gate may not pass without verifying.
     # MCUboot's own development key is in the tree and is enough to prove the
     # composition signs and fits; a release key only changes who signed it.
@@ -145,7 +230,7 @@ def main():
     failures = 0
     for board in (args.board or sorted(RECOVERY)):
         build = (args.build_dir / f"ci-golden-{board}").resolve()
-        failures += build_and_check(board, RECOVERY[board], key, build)
+        failures += build_and_check(board, RECOVERY[board], key, build, args.extra_conf)
     if failures:
         print(f"GOLDEN RESULT: FAIL - {failures} recovery composition(s) rejected")
         return 1

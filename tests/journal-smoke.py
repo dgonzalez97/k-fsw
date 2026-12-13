@@ -22,7 +22,7 @@ def fields(node, command, last):
 def settled(node, minimum=1):
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
-        values = {key: int(value) for key, value in fields(node, 'journal stats', 'last').items()}
+        values = {key: int(value) for key, value in fields(node, 'journal stats', 'protected_overwritten').items()}
         if values['ready'] == 1 and values['queued'] == 0 and values['held'] >= minimum:
             return values
         time.sleep(.1)
@@ -68,6 +68,7 @@ def main():
     parser.add_argument('--node', type=int, default=1)
     parser.add_argument('--baud', type=int, default=115200)
     parser.add_argument('--expected-previous-boot', type=int)
+    parser.add_argument('--flood-count', type=int, default=160)
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
     if args.serial and not args.kiss_device:
@@ -79,6 +80,26 @@ def main():
     fixture = NativeNode(args.executable, args.output / 'first', flash) if args.executable else BenchNode(args.serial, args.kiss_device, args.output / 'first')
     with fixture as node:
         settled(node)
+        reset = read_record(node)
+        assert (reset['src'], reset['id']) == ('boot', '1'), reset
+        before = settled(node)
+        for start in range(0, args.flood_count, 8):
+            for _ in range(min(8, args.flood_count - start)):
+                unknown_command(node.device, args.node, args.baud)
+            settled(node)
+        after = settled(node)
+        if args.flood_count >= 160:
+            assert after['overwritten'] > before['overwritten'], after
+            assert read_record(node, after['held'] - 1) == reset
+            assert remote_record(node.device, args.node, after['held'] - 1, args.baud) == reset
+            offset = node.send('event list')
+            node.wait(r'Events listed: \d+', offset)
+            listed = node.log.read_text()[offset:]
+            assert re.search(r'boot\s+(?:info|warning)\s+1\s+' + reset['data'], listed), listed
+            event_stats = fields(node, 'event stats', 'protected_overwritten')
+            assert int(event_stats['overwritten']) > 0, event_stats
+            offset = node.send('log history')
+            node.wait(r'@BOOT [^\r\n]+reset=0x', offset)
         unknown_command(node.device, args.node, args.baud)
         settled(node, 2)
         first = read_record(node)
@@ -89,10 +110,11 @@ def main():
             count = settled(node)['held']
             assert any(read_record(node, age)['boot'] == str(args.expected_previous_boot)
                        for age in range(count)), 'previous boot absent'
-    result = {'first': first, 'time': timing, 'remote_read': 'passed'}
+    result = {'first': first, 'reset': reset, 'time': timing,
+              'remote_read': 'passed', 'rotation': after}
     if args.executable:
         with NativeNode(args.executable, args.output / 'second', flash) as node:
-            settled(node, 3)
+            settled(node, 2)
             boot = read_record(node)
             assert (boot['boot'], boot['src'], boot['id']) == ('2', 'boot', '1'), boot
             assert read_record(node, 1) == first

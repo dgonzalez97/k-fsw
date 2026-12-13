@@ -25,8 +25,8 @@ KFSW Linux Rejects Invalid Remote Parameter Operations
     ...    param get 2 missing
     ...    get: parameter 'missing' not found
     Execute KFSW Command
-    ...    param set 2 node_id 7
-    ...    set: parameter 'node_id' is read-only
+    ...    param set 2 board_node_id 7
+    ...    set: parameter 'board_node_id' is read-only
 
 KFSW Linux Storage Is Ready And Writable
     [Tags]    terminal    shell    storage

@@ -46,21 +46,24 @@ git config user.name
 git config user.email
 ```
 
-The subject is one or two uppercase area tags, then the thing that changed as
-a noun phrase:
+The subject is one or two uppercase subsystem or change-type tags, then the
+thing that changed as a noun phrase:
 
 ```text
-[PARAM] Remote table list descriptor changes
+[MODULES] Button debounce fix
+[PLATFORM] Reset cause support
 [SHELL] Help line width fix
-[DOCS] Golden partition contents
 ```
 
-The first tag is the layer or kind of change (`SERVICES`, `COMMS`, `DOCS`,
-`TEST`, `BOOT`, ...), the optional second one the feature. Keep it under about
-72 characters, with no trailing period.
+The first tag names the subsystem or kind of change, such as `[MODULES]`,
+`[PLATFORM]`, `[SHELL]` or `[DOCS]`. The optional second tag names the feature.
+Never use `[BACKLOG]`. Capitalise the first word of the description. Keep the
+subject under about 72 characters, with no trailing period.
 
-The subject is the whole message. The reason for a change goes in the code, a
-comment or the documentation, where the next reader of that code finds it.
+Use a body when the reason or evidence needs explanation, wrapped at 72
+characters. Put backlog card IDs such as `B204` or `item-57` in the body,
+not in the subject.
+
 Make one commit per coherent change; related fixes in the same area go in the
 same commit.
 
@@ -70,7 +73,8 @@ Use the same title format as commits. Keep the body to the change, relevant
 checks, and issue number if there is one:
 
 ```text
-Group the docs by task and use the demo colours.
+[DOCS] Task grouping and demo colours
+
 Checked: Doxygen, PDF, links, desktop and mobile layout.
 ```
 
@@ -144,7 +148,19 @@ rewrite a commit already pinned by another PR.
 | Startup, targets, shell adapters, tools, integration tests, docs | `k-fsw` |
 
 Public APIs go in that repository's `include/kfsw/` headers and private
-helpers in its source tree.
+helpers in its source tree. Put module shell handlers inside the module,
+behind its own `*_SHELL` Kconfig option. The app supplies shared parents for
+all enabled children, including UHF when CSP is off.
+
+Board or SoC-specific platform code belongs in
+`kfsw-platform/boards/<board>/`, with board-local Kconfig and source selection.
+Provide a generic unsupported fallback for other compositions. Zephyr driver
+adapters that do not name a board stay generic.
+
+Sensor modules select the platform's shared sensor workqueue by default.
+Offer a module-specific private queue option with default `n` when measured
+latency requires isolation. Allocate neither queue without a sensor backend,
+and keep hardware I/O outside cache locks.
 
 For a new service, add its Kconfig dependencies, conditional build, public
 API, application startup, and tests for enabled and disabled configurations.
@@ -321,7 +337,38 @@ python tools/release.py build --output ../build/release-1.0.0
 ```
 
 The output directory must be new. Keep `artifacts/release.json` with the images;
-it records sources, tool versions, public-key fingerprint, and artifact hashes.
+it records sources, compiler and build tool versions, public-key fingerprint,
+and artifact hashes. Install `tools/ci/requirements.txt` in the workspace virtual
+environment before running the release tool.
+
+The bundle has `schema_version: 1`, a `target`, and an overall `status` of
+`PASS` or `FAIL`. `results` records the requirements check, input checks, each
+application build (including signature and trust-key verification), payload
+comparison, and recovery build. Checks that were not reached say `NOT RUN`;
+a target without recovery says `NOT APPLICABLE`. A failure leaves
+`artifacts/release.json` with the failed check and error, then exits nonzero.
+A failed bundle is diagnostic evidence and must not be used for deployment.
+`configuration_sha256` records the app and MCUboot `.config` hashes for both
+builds and, when present, the recovery build. `hil` is always `NOT RUN` because
+this command does not perform physical acceptance.
+
+`tests/requirements/release/requirements.json` maps release-tooling requirements to test
+files and labels each verification as `software` or `hil`. It is an initial
+release-tooling inventory, not a complete flight-system requirements baseline.
+`tools/requirement_trace.py` checks it against `tests/requirements/release/schema.json`,
+rejects duplicate IDs, and requires every test path to name an existing file
+inside the repository's `tests` directory. The quality CI stage runs this
+check and its regression tests. Run it locally with:
+
+```bash
+python tools/requirement_trace.py
+```
+
+The release bundle includes hashed copies named `requirements.json` and
+`requirements.schema.json`. These references describe planned verification;
+they do not assert that the referenced tests ran or passed for the release.
+The release command's `results` covers only the checks it actually runs.
+Keep separate CI and human-observed HIL evidence for release acceptance.
 
 The image to upload is `artifacts/kfsw-<target>-<version>.signed.bin`, for
 example `kfsw-nucleo_l496zg-v1.1.0.signed.bin`, where the version is
@@ -348,29 +395,37 @@ changes.
 
 #### How recovery works
 
-The bootloader only boots the slots, so the image in the golden partition is
-never run from there. Installing it means copying it into the secondary slot
-and asking for a swap, which is what the update service already does for an
-uploaded image, so recovery reuses it rather than writing to flash itself.
+MCUboot validates and runs Golden directly from its partition after completing
+swaps and reverts. Provision the newly linked Golden before the bootloader;
+older slot0-linked recovery images fail the reset-vector check.
 
-Two things can ask for that:
+`golden_enter <pin>` requests recovery by setting the budget to zero and
+rebooting. MCUboot also selects Golden at zero budget or with an invalid
+primary, including failures before application initialization. Every primary
+start spends an attempt, including commanded reboots. A valid trial has
+precedence at zero so MCUboot can revert it.
 
-- `golden_install <pin>`, a command like `reboot`, over CSP or from the shell.
-  An operator who already knows the image is bad does not have to wait.
-- The early boot service, when `boot_attempts_left` reaches zero. The count
-  and `boot_attempts_max` live in a dedicated flash record, independent of the
-  parameter snapshot. The boot budget section of @ref firmware_update has the
-  details.
+Golden remains latched until ground refills the budget or activates a new
+flight image. It runs startup supervision, never confirms slot0 and never
+refills itself. The early budget survives confirmation and revert; stable
+flight runs can refill it. @ref firmware_update describes the counters,
+persistent entry evidence, error paths and the HIL contract.
 
-The swap is a trial, so if the recovery image cannot boot either, the
-bootloader reverts. The recovery image confirms itself once it has finished
-starting (`CONFIG_KFSW_BOOT_CONFIRM_AT_START`), because a node in trouble may
-have no operator to confirm it. An image the operator confirms leaves that
-option off.
+`tests/boot-budget-smoke.sh` checks decisions and persistent NVS across process
+restarts, including interrupted entry writes. It does not execute MCUboot.
+`tests/hil/golden-hang-smoke.sh confirmed` covers an early hang and
+`tests/hil/golden-slot0-smoke.sh` covers invalid slot0 and both-invalid behaviour.
+HIL requires a separate authorized bench session and both CAN and KISS evidence.
 
-The early budget survives both confirmation and MCUboot revert. A node with
-no ground contact can exhaust it even when MCUboot restores the previous image.
-`tests/boot-budget-smoke.sh` exercises that budget and installation through a
-hosted bootloader model, and `tests/hil/golden-recovery-smoke.sh` installs the
-image on command and checks the recovery parameter set over CAN. Automatic
-expiry and real power cuts are bench work.
+## Release evidence
+
+M1's unsigned release manifest uses `tools/release/build.sh`,
+`tools/release/manifest.py` and `tools/release/verify.sh`; see @ref testing for
+the commands and comparison limits. It compares raw MCU payloads and an
+explicitly normalized Linux executable across fresh builds.
+
+B085's `tools/release.py` owns the signed-release evidence bundle and signing
+checks. Both paths share source validation, exact Zephyr patch validation,
+configuration hashing and the requirement registry under
+`tests/requirements/release`. M1 adds no second signing policy or physical
+acceptance result.

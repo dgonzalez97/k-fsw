@@ -59,7 +59,7 @@ static int cmd_csp_info(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	shell_print(sh, "CSP node: %u", info.address);
 	shell_print(sh, "hostname: %s", info.hostname);
 	shell_print(sh, "model: %s", info.model);
@@ -130,7 +130,7 @@ static int cmd_csp_ping(const struct shell *sh, size_t argc, char **argv)
 	int result;
 
 	/* No node means this one, at its running address. */
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 
 	if (argc < 2U) {
 		node = info.address;
@@ -209,7 +209,7 @@ static int cmd_csp_counters(const struct shell *sh, size_t argc, char **argv)
 		return 0;
 	}
 
-	kfsw_csp_get_counters(&counters);
+	(void)kfsw_csp_get_counters(&counters);
 	shell_print(sh, "buffer_out=%u conn_out=%u conn_ovf=%u conn_noroute=%u invalid_reply=%u",
 		    counters.buffer_out, counters.conn_out, counters.conn_overflow,
 		    counters.conn_noroute, counters.invalid_reply);
@@ -275,7 +275,7 @@ static int cmd_csp_ident(const struct shell *sh, size_t argc, char **argv)
 
 	/* This node's identity is answered locally, without the network. */
 	if (argc < 2U) {
-		kfsw_csp_get_info(&info);
+		(void)kfsw_csp_get_info(&info);
 		shell_print(sh, "CSP ident %u (this node)", info.address);
 		shell_print(sh, "hostname: %s", info.hostname);
 		shell_print(sh, "model: %s", info.model);

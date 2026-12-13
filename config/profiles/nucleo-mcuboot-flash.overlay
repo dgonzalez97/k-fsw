@@ -13,6 +13,10 @@
  */
 
 / {
+	chosen {
+		kfsw,golden-partition = &kfsw_golden_partition;
+		kfsw,boot-budget-partition = &kfsw_boot_budget_partition;
+	};
 	aliases {
 		watchdog0 = &iwdg;
 	};

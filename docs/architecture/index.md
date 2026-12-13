@@ -114,7 +114,20 @@ The application selects it and passes its definition set to PARAM.
   antenna when they stop, and reports its state in table 52.
 
 Hardware is selected in devicetree. A module should not select a board
-by name or duplicate a router, transport, or service.
+by name or duplicate a router, transport, or service. Board or SoC-specific
+platform implementations live in `kfsw-platform/boards/<board>/`, with
+board-local configuration and a generic unsupported fallback.
+
+A module owns its shell handlers and its own `*_SHELL` Kconfig option. The
+application provides shared command parents whenever any child is enabled;
+`comms uhf status` remains available without CSP.
+
+Sensor modules share the platform sensor workqueue by default, separate from
+the system workqueue. A module may opt into a private queue through its own
+Kconfig option, default off, when measured latency requires isolation. Sensor
+I/O stays outside cache locks; readers copy state without touching hardware.
+A blocked shared consumer delays other sensors, so sample age and validity
+must expose stale readings. Without a sensor backend, no queue is allocated.
 
 ## Application startup
 
@@ -127,25 +140,29 @@ flowchart TD
     MCUBOOT["MCUboot: validate slot0, swap or revert"]
     DRIVERS["Zephyr PRE_KERNEL and POST_KERNEL drivers"]
     CAPTURE["POST_KERNEL 51: reset cause and last words"]
-    BUDGET{"POST_KERNEL 52: boot attempts left?"}
-    GOLDEN["Copy Golden into slot1, request a trial swap"]
+    BUDGET{"MCUboot hook: primary valid and attempts left?"}
+    GOLDEN["Validate and execute Golden in place"]
     WDT["main: arm the watchdog, keep-alive on the system workqueue"]
+    SUPER["health thread takes the watchdog over and times startup stages"]
     STORE["Storage, boot diagnostics, PARAM and saved values"]
     SERVICES["Modules, commands, CSP router and servers, HK, monitors"]
-    HEALTH["Health starts and takes over feeding the watchdog"]
+    READYWORK["Shell, supply watch, host clock, journal"]
+    HEALTH["kfsw_health_start: runtime supervision"]
     READY["@SERVICES, @BOOT, @READY"]
     LOOP["Main loop reports to health"]
 
     RESET --> MCUBOOT
-    MCUBOOT --> DRIVERS
+    MCUBOOT --> BUDGET
+    BUDGET -- "invalid primary or zero budget" --> GOLDEN
+    BUDGET -- "primary or trial" --> DRIVERS
+    GOLDEN --> DRIVERS
     DRIVERS --> CAPTURE
-    CAPTURE --> BUDGET
-    BUDGET -- "none left" --> GOLDEN
-    GOLDEN -- "reboot" --> RESET
-    BUDGET -- "yes, or no budget configured" --> WDT
-    WDT --> STORE
+    CAPTURE --> WDT
+    WDT --> SUPER
+    SUPER --> STORE
     STORE --> SERVICES
-    SERVICES --> HEALTH
+    SERVICES --> READYWORK
+    READYWORK --> HEALTH
     HEALTH --> READY
     READY --> LOOP
 ```
@@ -155,38 +172,62 @@ KFSW-Linux and the plain NUCLEO build the image starts directly. It checks the
 signature of the primary slot on every boot, swaps in a trial image when one
 is requested, and reverts an unconfirmed trial on the reset after it.
 
-Two K-FSW functions run before `main()`, as `SYS_INIT` hooks.
+The NUCLEO MCUboot hook counts each primary start after swaps/reverts. At
+zero budget or with an invalid primary it validates and runs Golden in place.
+A valid trial keeps precedence at zero. Store faults keep a valid primary
+running without counting. Linux and plain non-MCUboot builds do not count.
+
 `capture_reset` (`kfsw-services/src/boot.c`, `POST_KERNEL` 51) reads and clears
-the hardware reset cause and takes the last-words note from retained RAM. With
-`CONFIG_KFSW_BOOT_BUDGET`, `early_budget` (`kfsw-services/src/boot_budget.c`,
-`POST_KERNEL` 52) spends one boot attempt for every reset that was not a
-commanded reboot. When none is left it installs the Golden image through the
-update service and reboots; MCUboot then swaps Golden in as a trial. The
-budget is explained in @ref firmware_update.
+the hardware reset cause and takes the last-words note from retained RAM.
+`load_entry` (`boot_budget.c`, `POST_KERNEL` 52) caches MCUboot entry evidence;
+it does not count or select an image. An APPLICATION init schedules the stable
+flight refill. Golden does not refill itself. @ref firmware_update gives the
+budget and error paths.
 
 `main()` (`app/src/main.c`) then runs these stages, each only when its
-feature is enabled:
+feature is enabled. The diagram is the path with
+`CONFIG_KFSW_APP_STARTUP_SUPERVISION`, which is the default when health is
+on. Stage names and budgets are in @ref health-guide. The budgets are
+provisional.
 
-1. Arm the hardware watchdog and start its keep-alive. This comes first so
-   that a hang in the flash or filesystem work below still ends in a reset.
-2. Mount storage, record the boot in the trial diagnostics, and confirm the
-   image if the build confirms itself at start (Golden does).
-3. Register the parameter tables, restore saved values and count the restart.
-4. Initialize device modules and file based operations.
-5. Register command definitions.
-6. Initialize CSP and its interfaces, start the PARAM server and the router,
+1. Arm the hardware watchdog and start its keep-alive on the system
+   workqueue. This comes first so that a hang in the flash or filesystem
+   work below still ends in a reset.
+2. Call `kfsw_health_startup_begin()` for the `identity` stage immediately
+   after arming. The `health` thread takes the watchdog over.
+   `kfsw_platform_watchdog_release()` does not wait: it revokes keep-alive
+   ownership under the feed spinlock, so no keep-alive feed happens after
+   it returns. Each later stage has a budget. A stage past its budget, a
+   failed or unacknowledged takeover, or a missing watchdog latches a
+   startup failure and starves the watchdog. Later progress cannot feed it
+   again. Without startup supervision this step is skipped, and health
+   takes the watchdog over when it starts in step 10.
+3. Mount storage and record the boot in the trial diagnostics. A flight
+   build that confirms itself at start does so here. Golden never confirms:
+   it runs in place while slot0 keeps its unconfirmed trial, and the flight
+   image is confirmed only by the ground (`boot_confirmed`).
+4. Register the parameter tables, restore saved values and count the restart.
+5. Initialize device modules and file based operations.
+6. Register command definitions.
+7. Initialize CSP and its interfaces, start the PARAM server and the router,
    then the remote log, FTP, FWU lite, remote execution and command servers.
-7. Initialize housekeeping and start its collector and server.
-8. Start the resource monitor, image scrub, limits and the ground watchdog.
-9. Register the main loop and the CSP router probe with health and start
-   health. From here health, not the keep-alive, feeds the watchdog.
-10. Apply shell settings, watch the supply, set the native host clock and
-    start the journal.
-11. Print `@SERVICES` with the number of failed stages, then `@BOOT`,
+8. Initialize housekeeping and start its collector and server.
+9. Start the resource monitor, image scrub, limits and the ground watchdog.
+10. Register the main loop and the CSP router probe with health. Without
+    startup supervision, `kfsw_health_start()` runs here and takes over
+    feeding.
+11. Apply shell settings, watch the supply, set the native host clock and
+    start the journal. With startup supervision this is the `ready` stage.
+    `kfsw_health_start()` then checks that stage and begins runtime
+    supervision of the registered components. The keep-alive has already
+    handed feeding to the health thread at step 2.
+12. Print `@SERVICES` with the number of failed stages, then `@BOOT`,
     `@SOURCE` and `@READY`, and enter the loop that reports to health.
 
 A failed stage is logged and counted, and startup carries on with the stages
-that do not depend on it. `@READY` means startup has finished, not that every
+that do not depend on it. A latched startup failure is counted the same way.
+Later stages still run, and they cannot clear the latch. The starved
+watchdog resets the board. `@READY` means startup has finished, not that every
 service started: `@SERVICES degraded failures=N` says how many did not. Check
 `storage info`, `csp info` or the service status. The shell prompt can appear
 before `@READY`.

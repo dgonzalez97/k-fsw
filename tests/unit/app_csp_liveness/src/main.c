@@ -21,7 +21,7 @@ static int ping_result;
 static uint16_t ping_node;
 static uint32_t ping_timeout_ms;
 
-void kfsw_csp_get_info(struct kfsw_csp_info *info)
+int kfsw_csp_get_info(struct kfsw_csp_info *info)
 {
 	*info = (struct kfsw_csp_info){
 		.address = NODE_ADDRESS,
@@ -29,6 +29,7 @@ void kfsw_csp_get_info(struct kfsw_csp_info *info)
 		.initialized = true,
 		.router_running = true,
 	};
+	return 0;
 }
 
 int kfsw_csp_ping(uint16_t node, uint32_t timeout_ms, size_t payload_size, uint32_t *round_trip_us)
@@ -79,6 +80,7 @@ ZTEST(app_csp_liveness, test_the_probe_reports_only_while_the_router_answers)
 	 * first probe cannot be read as a missed deadline.
 	 */
 	read_probe_component(&component);
+	// NOLINTNEXTLINE(clang-analyzer-core.UndefinedBinaryOperatorResult) ztest aborts.
 	zassert_equal(component.deadline_ms, CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS);
 	zassert_true(component.reports > 0U, "the probe did not report at start");
 	zassert_false(component.overdue);

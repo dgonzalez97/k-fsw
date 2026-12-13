@@ -15,6 +15,7 @@ if [[ $# -ne 0 ]]; then
     exit 1
 fi
 
+# shellcheck source=tests/csp-version.sh
 source "$KFSW_ROOT/k-fsw/tests/csp-version.sh"
 # A CSP 1 run uses its own builds of both nodes.
 [[ -n "$csp_suffix" ]] && KFSW_BUILD_DIR="${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/linux$csp_suffix"
@@ -83,13 +84,13 @@ if ! command -v socat >/dev/null 2>&1; then
     fail "socat is required to bridge the two native_sim CSP UARTs"
 fi
 
-if [[ ! -x "$node1_executable" ]]; then
+if [[ ! -x "$node1_executable" ]] || ! grep -qx 'CONFIG_KFSW_CSP_UART_LINK_TEST=y' "$KFSW_BUILD_DIR/zephyr/.config"; then
     echo "CSP SMOKE: building node 1"
-    KFSW_EXTRA_CONF_FILE="$(csp_conf_list "$KFSW_ROOT/k-fsw/tests/config/param-fixtures.conf")" \
+    KFSW_EXTRA_CONF_FILE="$(csp_conf_list "$KFSW_ROOT/k-fsw/tests/config/param-fixtures.conf;$KFSW_ROOT/k-fsw/tests/config/uart-link-test.conf;$KFSW_ROOT/k-fsw/config/profiles/linux-temperature.conf")" \
         "$KFSW_ROOT/k-fsw/tools/build.sh" linux
 fi
 
-if [[ ! -x "$node2_executable" ]]; then
+if [[ ! -x "$node2_executable" ]] || ! grep -qx 'CONFIG_KFSW_CSP_UART_LINK_TEST=y' "$node2_build_dir/zephyr/.config"; then
     echo "CSP SMOKE: building node 2"
 	KFSW_BUILD_DIR="$node2_build_dir" "$KFSW_ROOT/k-fsw/tests/build-linux-node2.sh"
 fi
@@ -171,14 +172,14 @@ printf '%s\n' \
 	'param whichtables 2' \
 	'param table 2 32' \
 	'param table 2 1' \
-	'param get 2 uid' \
-	'param get 2 csp_buf_free' \
+	'param get 2 board_uid' \
+	'param get 2 tm_csp_buf_free' \
 	'param get 2 log_level' \
-	'param get 2 node_id' \
+	'param get 2 board_node_id' \
 	'param set 2 log_level 5' \
 	'param get 2 log_level' \
 	'param get 2 missing' \
-	'param set 2 node_id 7' \
+	'param set 2 board_node_id 7' \
 	'ftp generate /build/empty.bin 0' \
 	'ftp generate /build/single.bin 128' \
 	'ftp generate /build/multi.bin 1024' \
@@ -223,22 +224,26 @@ printf '%s\n' \
 	'csp ping 2' \
 	'param get 2 test_u32' \
 	'csp info' \
-	'comms uart info' \
-	'comms uart test 2' >&3
+	'comms uart info' >&3
 
 printf '%s\n' \
 	'csp ping 1' \
-	'comms uart info' \
-	'comms uart test 1' >&4
+	'comms uart info' >&4
 
 wait_for_output "$work_dir/node1.log" "CSP ping 2: success" \
     "$node1_pid" || fail "node 1 could not ping CSP node 2"
 wait_for_output "$work_dir/node2.log" "CSP ping 1: success" \
     "$node2_pid" || fail "node 2 could not ping CSP node 1"
-wait_for_output "$work_dir/node1.log" "UART CSP test: PASS" \
-    "$node1_pid" || fail "node 1 UART transport test did not pass"
-wait_for_output "$work_dir/node2.log" "UART CSP test: PASS" \
-    "$node2_pid" || fail "node 2 UART transport test did not pass"
+wait_for_output "$work_dir/node1.log" "baudrate: 115200" \
+    "$node1_pid" || fail "node 1 did not finish UART info"
+wait_for_output "$work_dir/node2.log" "baudrate: 115200" \
+    "$node2_pid" || fail "node 2 did not finish UART info"
+printf '%s\n' 'comms uart test' >&3
+wait_for_output "$work_dir/node1.log" "UART link test: PASS interface=KISS" \
+    "$node1_pid" || fail "node 1 UART link test did not pass"
+printf '%s\n' 'comms uart test' >&4
+wait_for_output "$work_dir/node2.log" "UART link test: PASS interface=KISS" \
+    "$node2_pid" || fail "node 2 UART link test did not pass"
 wait_for_output "$work_dir/node1.log" "2:test_u32 = 1234" \
     "$node1_pid" || fail "remote parameter set/readback did not pass"
 # Remote write to a sampled parameter: sampling must not overwrite the new value
@@ -254,24 +259,24 @@ wait_for_output "$work_dir/node1.log" "32          0x00  boot_image" \
 
 # A table listing reads values in windows and a get reads one; both must agree.
 # uid is a string, which a wrongly packed request breaks first.
-wait_for_output "$work_dir/node1.log" "1           0x10  uid" \
+wait_for_output "$work_dir/node1.log" "1           0x10  board_uid" \
     "$node1_pid" || fail "the batched table read did not list the board identity"
-if ! grep -Eq '^1 +0x10 +uid +string +r +"kfsw-2"' "$work_dir/node1.log"; then
+if ! grep -Eq '^1 +0x10 +board_uid +string +r +"kfsw-2"' "$work_dir/node1.log"; then
     fail "the batched table read disagreed with the single read of uid"
 fi
 # A scalar in the same listing too.
-if ! grep -Eq '^1 +0x00 +node_id +u16 +r +2' "$work_dir/node1.log"; then
+if ! grep -Eq '^1 +0x00 +board_node_id +u16 +r +2' "$work_dir/node1.log"; then
     fail "the batched table read did not return the node identifier"
 fi
 
 # A string over the link, and a sampled value that is current when read.
-wait_for_output "$work_dir/node1.log" '2:uid = "kfsw-2"' \
+wait_for_output "$work_dir/node1.log" '2:board_uid = "kfsw-2"' \
     "$node1_pid" || fail "the remote identity did not arrive as text"
 # Free buffers can't be zero on a node that just answered, unlike uptime this
 # early.
-wait_for_output "$work_dir/node1.log" "2:csp_buf_free = " \
+wait_for_output "$work_dir/node1.log" "2:tm_csp_buf_free = " \
     "$node1_pid" || fail "the remote buffer count was not readable"
-if grep -Fq "2:csp_buf_free = 0" "$work_dir/node1.log"; then
+if grep -Fq "2:tm_csp_buf_free = 0" "$work_dir/node1.log"; then
     fail "the remote buffer count read back as zero, so nothing sampled it"
 fi
 
@@ -282,7 +287,7 @@ wait_for_output "$work_dir/node1.log" \
     fail "invalid remote parameter was not rejected"
 # Readback must follow the rejection, rather than match an earlier valid value.
 if ! awk '
-    index($0, "2:node_id = 2") { checking = 1; next }
+    index($0, "2:board_node_id = 2") { checking = 1; next }
     checking && index($0, "param set: node 2 did not answer") { rejected = 1 }
     checking && rejected && index($0, "2:log_level = 3") { preserved = 1 }
     END { exit !(checking && rejected && preserved) }
@@ -290,7 +295,7 @@ if ! awk '
     fail "rejected remote write did not preserve the previous value"
 fi
 wait_for_output "$work_dir/node1.log" \
-    "set: parameter 'node_id' is read-only" "$node1_pid" || \
+    "set: parameter 'board_node_id' is read-only" "$node1_pid" || \
     fail "remote read-only parameter write was not rejected"
 wait_for_output "$work_dir/node1.log" \
 	"FTP verify /build/large.bin /build/large-returned.bin: PASS" \
@@ -308,7 +313,7 @@ node1_expected=(
     # Remote commands answer one field per line, after the node they came from.
     "node: 2"
     "free_bytes: "
-    "recorded: "
+    "rec: "
     "data: "
     "event_tail: failed, no record at age 999"
     "ready: 1"
@@ -325,16 +330,18 @@ node1_expected=(
     "configuration: 8N1, flow control none"
     "ready: yes"
     "CSP interface: KISS"
-    "UART CSP test: PASS"
+    "UART link test: PASS interface=KISS"
+    "evidence=software"
+    "baud_verification=configured-only"
     # Remote listings show the table number instead of the name.
-    "1           0x00  node_id"
+    "1           0x00  board_node_id"
     "2:test_u32 = 42"
     "2:test_u32 = 1234"
 	"param set: node 2 did not answer"
 	"2:log_level = 3"
-    '2:uid = "kfsw-2"'
+    '2:board_uid = "kfsw-2"'
     "get: parameter 'missing' not found"
-    "set: parameter 'node_id' is read-only"
+    "set: parameter 'board_node_id' is read-only"
 	"FTP generate /build/empty.bin: PASS"
 	"crc32: 00000000"
 	"FTP mkdir 2 /flash: PASS"

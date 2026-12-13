@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Build and place the recovery image for kfsw_golden_partition.
 #
-# It is an ordinary signed MCUboot image, linked for the primary slot, kept in
-# the golden partition until the recovery service copies it into a slot.
+# It is a signed MCUboot image linked for execution in the Golden partition.
 #
 #   tools/golden.sh build
 #   tools/golden.sh flash
@@ -32,7 +31,7 @@ build()
 		KFSW_BUILD_DIR="$build_dir" \
 		KFSW_PRISTINE=always \
 		KFSW_EXTRA_CONF_FILE="$profiles/nucleo-mcuboot.conf;$profiles/nucleo-golden.conf${KFSW_GOLDEN_EXTRA_CONF:+;$KFSW_GOLDEN_EXTRA_CONF}" \
-		KFSW_EXTRA_DTC_OVERLAY_FILE="$profiles/nucleo-mcuboot-flash.overlay;$profiles/nucleo-mcuboot.overlay;$profiles/nucleo-mcuboot-fwu.overlay;$profiles/nucleo-can.overlay" \
+		KFSW_EXTRA_DTC_OVERLAY_FILE="$profiles/nucleo-mcuboot-flash.overlay;$profiles/nucleo-mcuboot.overlay;$profiles/nucleo-mcuboot-fwu.overlay;$profiles/nucleo-can.overlay;$profiles/nucleo-golden.overlay" \
 		KFSW_MCUBOOT_DTC_OVERLAY_FILE="$profiles/nucleo-mcuboot-flash.overlay" \
 		"$KFSW_TOOLS_DIR/build.sh" nucleo_l496zg
 }
@@ -45,6 +44,19 @@ size()
 	if (( bytes > golden_size )); then
 		fail "the image is $bytes bytes and the golden partition holds $golden_size"
 	fi
+ python3 - "$image" "$golden_offset" <<'PYVECTOR'
+from pathlib import Path
+import struct
+import sys
+
+image = Path(sys.argv[1]).read_bytes()
+start = int(sys.argv[2], 0)
+header = struct.unpack_from("<H", image, 8)[0]
+body = struct.unpack_from("<I", image, 12)[0]
+reset = struct.unpack_from("<I", image, header + 4)[0]
+if not (reset & 1 and start + header <= (reset & ~1) < start + header + body):
+    raise SystemExit(f"GOLDEN: FAIL reset vector {reset:#x} is outside Golden body")
+PYVECTOR
 	printf 'GOLDEN: %s bytes of %s, %s bytes spare (%s%%)\n' \
 		"$bytes" "$golden_size" "$((golden_size - bytes))" \
 		"$(( 100 * (golden_size - bytes) / golden_size ))"
@@ -62,7 +74,7 @@ flash)
 	size
 	command -v openocd >/dev/null || fail "openocd is not on PATH"
 	[[ -n "${KFSW_STLINK_SERIAL:-}" ]] || fail "the target profile names no ST-Link serial"
-	# Written as data: MCUboot boots the slots, not this partition.
+	# Written directly to the executable Golden partition.
 	# The board's own configuration, the same one west flashes with.
 	support="$ZEPHYR_BASE/boards/st/nucleo_l496zg/support"
 

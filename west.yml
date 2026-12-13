@@ -36,28 +36,28 @@ manifest:
 
     - name: kfsw-platform
       remote: kfsw
-      revision: 2f325925a476794878676ea69b118d778887d16f
+      revision: f9bee7ed36741babce3bb9db2fe5e32b8158ff18
       path: kfsw-platform
 
     - name: kfsw-services
       remote: kfsw
-      revision: 1b1f7f347de5337fcfea95594a3829e926d57fbb
+      revision: 97f841d1d377205ac9c4675fa3728ef54389ced4
       path: kfsw-services
 
     - name: kfsw-comms
       remote: kfsw
-      revision: 014906138af85edbc2b77e73c18bdbc3ba61f617
+      revision: ee770266f532c1f1b4e12c0ab6ffb4232c405b33
       path: kfsw-comms
 
     - name: kfsw-modules
       remote: kfsw
-      revision: c91fd955cedfebda33339a59152d617205b4d897
+      revision: eb704066a4d9da7e2e4e672b26b91e1c11d17d8b
       path: kfsw-modules
 
     - name: libcsp
       remote: kfsw
       repo-path: kfsw-libcsp
-      revision: 651acbfdd98188ebff373e8007bd3ddddfa34607
+      revision: c92f2736c83095032a1679d3502ccd770412f4b6
       path: kfsw-comms/third_party/libcsp
 
     - name: libparam

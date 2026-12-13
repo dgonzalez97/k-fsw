@@ -297,16 +297,28 @@ Each link a composition carries is a subcommand of `comms`.
 
 | Command | Arguments | Meaning |
 | --- | --- | --- |
-| `comms uart info` | none | Each CSP UART with baud, state, KISS name, address and counters |
-| `comms uart test` | `<node>` | Check that the route uses a UART/KISS link, then ping with a 128-byte payload |
+| `comms uart info` | none | Each CSP UART with baud, state, KISS name, address, CSP/KISS counters and link-test counters |
+| `comms uart test` | `[interface]` | Exchange one private KISS link-test frame. An omitted name selects the only UART |
 | `comms can info` | none | The CSP CAN interface: bitrate, address and counters |
 | `comms can test` | `<node>` | Check that the route uses CAN, then ping with a 64-byte payload |
 | `comms uhf status` | none | See UHF radio, above |
 
-A test refuses this node's own address, whose packets never reach the link.
-The node is required; its route selects the link, for example `comms uart test 10`.
-On the NUCLEO the commands run on the ST-LINK console and the packets leave on
-USART3.
+The link test defaults to disabled. Enable `CONFIG_KFSW_CSP_UART_LINK_TEST=y`
+explicitly on both endpoints with `CONFIG_UART_INTERRUPT_DRIVEN=y`, using polling
+RX or the whole-frame IRQ transport.
+The legacy interrupt RX transport does not support the test (`-ENOTSUP`).
+`rx_bytes` counts raw bytes during the attempt;
+the result also prints malformed-frame and drop deltas.
+
+`comms uart test` names the interface, for example `comms uart test KISS_1`.
+It does not look up a CSP route. PASS is one exchange in both directions at
+the reported nominal baud. `BAUD_MISMATCH` means the two configurations
+disagree. Silence is `NO_RESPONSE` with cause `undetermined`, and a corrupt
+receive is `RX_CORRUPT` with baud mismatch only `suspected`. A looped-back
+request is `SELF_ECHO`. On a hosted PTY the same line includes
+`evidence=software` and `baud_verification=configured-only`. `csp ping` is
+still the CSP reachability check. On the NUCLEO the commands run on the
+ST-LINK console and the frames leave on USART3.
 
 ## Parameters
 
@@ -509,6 +521,26 @@ access policy.
 Four kinds of number are part of the wire contract. Two nodes must agree on
 each, and none is reused once it has been given out.
 
+Each repository gives out parameter tables, commands and event sources from
+its own band, so two repositories cannot pick the same number. The bands are
+in `kfsw-services/include/kfsw/services/ids.h`, and `tools/ci/ids.py`, part
+of `tools/ci/quality.sh`, fails on a duplicate or on a number outside its
+owner's band. Core means `k-fsw`, `kfsw-platform` and `kfsw-comms`.
+
+| Kind | Core | Services | Modules |
+| --- | --- | --- | --- |
+| Parameter table | 1 to 24 | 25 to 49 | 50 to 99 |
+| Command | 1 to 15 | 16 to 39 | 40 to 99 |
+| Event source | 50 to 99 | 1 to 49 | 100 to 199 |
+
+The command and event source bands are provisional: they were drawn around
+the numbers already in use, without moving any. Every event source in use
+belongs to the event service, including `app`, which the composition and
+modules share. Health faults have their own source, `health` (12); before
+ICD version 2 they used `app` (4) with the same event ID. Log modules have no bands: they index the level array and the
+stored levels, so new ones are appended to `enum kfsw_log_module` in
+`log.h`, up to 32, whichever repository adds them.
+
 **Command IDs.** Composition commands are defined in
 `app/src/commands/command_definitions.c`; a service command carries its ID in
 the service's header.
@@ -518,12 +550,12 @@ the service's header.
 | 1 to 3 | `noop`, `info`, `reboot` | `k-fsw` composition |
 | 4, 5 | `event_stats`, `event_tail` | `k-fsw` composition |
 | 6 to 8 | `hk_define`, `hk_period`, `hk_clear` | `k-fsw` composition |
-| 9 to 11 | `journal_stats`, `journal_tail`, `journal_time` | `k-fsw` composition |
-| 12 to 15 | free | |
+| 9 to 13 | `journal_stats`, `journal_tail`, `journal_time`, `journal_admission`, `journal_retention` | `k-fsw` composition |
+| 14, 15 | free | |
 | 16 | `ground_wtd` | `kfsw-services`, `gndwdt.h` |
 | 17 to 19 | free | |
 | 20 to 23 | `fbo_run`, `fbo_sched_add`, `fbo_sched_cancel`, `fbo_sched_clear` | `kfsw-services`, `fbo.h` |
-| 24 | `golden_install` | `k-fsw` composition |
+| 24 | `golden_enter` | `kfsw-services`, `golden.h`; registered by the composition |
 | 40 to 43 | `gpredict_select`, `gpredict_enable`, `gpredict_park`, `gpredict_clear` | `kfsw-modules`, `gpredict.h` |
 | 64 | `temp_clear` | `kfsw-modules`, `temperature_sensor_example.h` |
 
@@ -534,9 +566,10 @@ housekeeping beacons on the receiving node, and 16 log history. Each has a
 Kconfig option; see @ref communications.
 
 **Parameter tables.** 1 to 24 are core (1 `board`, 2 `system`, 3
-`telemetry`, 4 `csp`, 5 `storage`), 25 to 49 services (25 `log` through 40
-`limits`) and 50 to 99 modules (50 `radio-uhf`, 51 `temp_example`, 67
-`hw_test`). `param whichtables` lists what a node carries.
+`telemetry`, 4 `csp`, 5 `storage`, 6 `watchdog`), 25 to 49 services (25
+`log` through 40 `limits`) and 50 to 99 modules (50 `radio-uhf`, 51
+`temp_example`, 52 `gpredict`, 67 `button`). `param whichtables` lists
+what a node carries.
 
 **Node addresses.** Under CSP 2, the default, nodes are 1 to 16382 and 16383
 is broadcast; under CSP 1 nodes are 1 to 30 and 31 is broadcast. A command
@@ -686,7 +719,7 @@ the ground bridge.
 | `fwu_lite flash` | `<node>` | Activate a validated image |
 | `fwu_lite abort` | `<node>` | Erase this sender's transfer |
 | `golden status` | none | Whether the golden partition holds an image |
-| `golden install` | `[node] <pin>` | Install the recovery image and restart |
+| `golden enter` | `[node] <pin>` | Enter recovery in place and restart |
 | `golden attempts` | `[count]` | Read or set the startups left before recovery |
 
 `fwu_lite` needs `CONFIG_KFSW_FWU_LITE_CSP`. `fwu_lite send` reports how many
@@ -702,12 +735,12 @@ the procedures.
 
 ```text
 golden status              whether the golden partition holds an image
-golden install [node] <pin>  install it and restart
+golden enter [node] <pin>  enter it in place and restart
 golden attempts [count]    startups left before recovery, or set the budget
 ```
 
-`install` takes a confirmation pin, so a mistyped command cannot replace the
-running image. `attempts` without a count reads the budget; with one it writes
+`enter` takes a confirmation pin and sets the budget to zero before reboot.
+MCUboot enters Golden in place; slot0 remains the flight image. `attempts` without a count reads the budget; with one it writes
 it, and the value is persisted. @ref fault_recovery has what spends an attempt.
 
 ## Watchdog and health

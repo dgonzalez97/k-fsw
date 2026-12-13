@@ -8,3 +8,10 @@ tests:
       - native_sim/native/64
     integration_platforms:
       - native_sim/native/64
+
+  kfsw.services.journal_queue.evidence1:
+    platform_allow: [native_sim/native/64]
+    extra_configs: [CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH=1]
+  kfsw.services.journal_queue.evidence16:
+    platform_allow: [native_sim/native/64]
+    extra_configs: [CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH=16]

@@ -61,7 +61,7 @@ static void sample_uid(void *value)
 #if CONFIG_KFSW_CSP
 	struct kfsw_csp_info info;
 
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	sample_identity(value, KFSW_BOARD_UID_SIZE, info.hostname);
 #else
 	ARG_UNUSED(value);
@@ -79,7 +79,7 @@ static void sample_model(void *value)
 #if CONFIG_KFSW_CSP
 	struct kfsw_csp_info info;
 
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	sample_identity(value, KFSW_BOARD_MODEL_SIZE, info.model);
 #else
 	ARG_UNUSED(value);
@@ -91,7 +91,7 @@ static void sample_revision(void *value)
 #if CONFIG_KFSW_CSP
 	struct kfsw_csp_info info;
 
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	sample_identity(value, KFSW_BOARD_REVISION_SIZE, info.revision);
 #else
 	ARG_UNUSED(value);
@@ -104,7 +104,7 @@ static void sample_node_id(void *value)
 	struct kfsw_csp_info info;
 
 	/* From the running configuration, not the build option. */
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	*(uint16_t *)value = info.address;
 #else
 	ARG_UNUSED(value);
@@ -122,7 +122,7 @@ static void sample_can_speed(void *value)
 {
 	struct kfsw_can_info info;
 
-	kfsw_can_get_info(&info);
+	(void)kfsw_can_get_info(&info);
 	*(uint32_t *)value = info.bitrate;
 }
 
@@ -136,7 +136,7 @@ static int validate_can_speed(const union kfsw_param_scalar *value)
 	if (!kfsw_can_bitrate_supported(value->u32)) {
 		return -EINVAL;
 	}
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	return info.router_running ? -EBUSY : 0;
 }
 
@@ -151,7 +151,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.offset = 0x00U,
 		.type = KFSW_PARAM_U16,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY | KFSW_PARAM_FLAG_SYSTEM_INFO,
-		.name = "node_id",
+		.name = "board_node_id",
+		.former_name = "node_id",
 		.description = "CSP address this node is running as",
 		.value = &board_node_id,
 		.default_value = {.u16 = KFSW_BOARD_NODE_ID_DEFAULT},
@@ -162,7 +163,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.type = KFSW_PARAM_STRING,
 		.capacity = KFSW_BOARD_UID_SIZE,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY | KFSW_PARAM_FLAG_SYSTEM_INFO,
-		.name = "uid",
+		.name = "board_uid",
+		.former_name = "uid",
 		.description = "Unit identity, as reported by csp ident",
 		.value = board_uid,
 		.sample = sample_uid,
@@ -172,7 +174,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.type = KFSW_PARAM_STRING,
 		.capacity = KFSW_HARDWARE_ID_TEXT_SIZE,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY | KFSW_PARAM_FLAG_SYSTEM_INFO,
-		.name = "hw_id",
+		.name = "board_hw_id",
+		.former_name = "hw_id",
 		.description = "Identifier this unit's silicon was manufactured with",
 		.value = board_hardware_id,
 		.sample = sample_hardware_id,
@@ -182,7 +185,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.type = KFSW_PARAM_STRING,
 		.capacity = KFSW_BOARD_MODEL_SIZE,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY | KFSW_PARAM_FLAG_SYSTEM_INFO,
-		.name = "model",
+		.name = "board_model",
+		.former_name = "model",
 		.description = "Composition this build identifies as",
 		.value = board_model,
 		.sample = sample_model,
@@ -192,7 +196,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.type = KFSW_PARAM_STRING,
 		.capacity = KFSW_BOARD_REVISION_SIZE,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY | KFSW_PARAM_FLAG_SYSTEM_INFO,
-		.name = "revision",
+		.name = "board_revision",
+		.former_name = "revision",
 		.description = "Build revision, as reported by csp ident",
 		.value = board_revision,
 		.sample = sample_revision,
@@ -201,7 +206,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.offset = 0x02U,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY | KFSW_PARAM_FLAG_SYSTEM_INFO,
-		.name = "csp_enabled",
+		.name = "board_csp_enabled",
+		.former_name = "csp_enabled",
 		.description = "Whether CSP is composed into this build",
 		.value = &board_csp_enabled,
 		.default_value = {.u8 = IS_ENABLED(CONFIG_KFSW_CSP)},
@@ -210,7 +216,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.offset = 0x05U,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY | KFSW_PARAM_FLAG_SYSTEM_INFO,
-		.name = "can_enabled",
+		.name = "board_can_enabled",
+		.former_name = "can_enabled",
 		.description = "Whether the CAN interface is composed",
 		.value = &board_can_enabled,
 		.default_value = {.u8 = IS_ENABLED(CONFIG_KFSW_CSP_CAN)},
@@ -219,7 +226,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 	{
 		.offset = 0x0cU,
 		.type = KFSW_PARAM_U32,
-		.name = "can_speed",
+		.name = "board_can_speed",
+		.former_name = "can_speed",
 		.description = "CAN bps before routing: 125000, 250000, 500000, 800000, 1000000",
 		.value = &board_can_speed,
 		.default_value = {.u32 = CONFIG_KFSW_CSP_CAN_BITRATE},
@@ -232,7 +240,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.offset = 0x03U,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY | KFSW_PARAM_FLAG_SYSTEM_INFO,
-		.name = "kiss_enabled",
+		.name = "board_kiss_enabled",
+		.former_name = "kiss_enabled",
 		.description = "Whether the KISS interface is composed",
 		.value = &board_kiss_enabled,
 		.default_value = {.u8 = IS_ENABLED(CONFIG_KFSW_CSP_KISS_UART)},
@@ -241,7 +250,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.offset = 0x04U,
 		.type = KFSW_PARAM_X32,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY | KFSW_PARAM_FLAG_SYSTEM_INFO,
-		.name = "reset_cause",
+		.name = "board_reset_cause",
+		.former_name = "reset_cause",
 		.description = "Reset cause latched at boot",
 		.value = &board_reset_cause,
 		.default_value = {.u32 = 0U},
@@ -251,7 +261,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.offset = 0x08U,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY | KFSW_PARAM_FLAG_SYSTEM_INFO,
-		.name = "shell_enabled",
+		.name = "board_shell_enabled",
+		.former_name = "shell_enabled",
 		.description = "Whether the debug shell is composed",
 		.value = &board_shell_enabled,
 		.default_value = {.u8 = IS_ENABLED(CONFIG_SHELL)},
@@ -260,7 +271,8 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.offset = 0x09U,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY | KFSW_PARAM_FLAG_SYSTEM_INFO,
-		.name = "storage_enabled",
+		.name = "board_storage_enabled",
+		.former_name = "storage_enabled",
 		.description = "Whether persistent storage is composed",
 		.value = &board_storage_enabled,
 		.default_value = {.u8 = IS_ENABLED(CONFIG_KFSW_STORAGE)},

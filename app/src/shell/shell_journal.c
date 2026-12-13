@@ -34,7 +34,14 @@ static int run(const struct shell *sh, const char *command, size_t argc, char **
 
 static int cmd_journal_stats(const struct shell *sh, size_t argc, char **argv)
 {
-	return run(sh, "journal_stats", argc, argv, 0U);
+	int result = run(sh, "journal_stats", argc, argv, 0U);
+	if (result == 0) {
+		result = run(sh, "journal_admission", argc, argv, 0U);
+	}
+	if (result == 0) {
+		result = run(sh, "journal_retention", argc, argv, 0U);
+	}
+	return result;
 }
 
 static int cmd_journal_tail(const struct shell *sh, size_t argc, char **argv)

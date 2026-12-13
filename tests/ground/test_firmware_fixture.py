@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -8,6 +9,39 @@ spec = importlib.util.spec_from_file_location(
     'firmware_fixture', Path(__file__).resolve().parents[1] / 'firmware_fixture.py')
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
+
+
+class NativeBootTests(unittest.TestCase):
+    def boot(self, expected, services):
+        with tempfile.TemporaryDirectory() as directory:
+            node = fixture.NativeNode('/unused', Path(directory) / 'node',
+                                      expected_services=expected)
+            process = Mock()
+            process.poll.return_value = 0
+
+            def launch(*args, **kwargs):
+                kwargs['stdout'].write('uart_1 connected to pseudotty: /test/pty\n'
+                                       '@READY uptime_ms=1\n' + services + '\n')
+                kwargs['stdout'].flush()
+                return process
+
+            with patch.object(fixture.subprocess, 'Popen', side_effect=launch), node:
+                self.assertEqual(node.device, '/test/pty')
+
+    def test_normal_boot_still_requires_healthy_services(self):
+        self.boot('ok', '@SERVICES ok failures=0')
+        with self.assertRaises(AssertionError):
+            self.boot('ok', '@SERVICES degraded failures=1')
+
+    def test_explicit_degradation_requires_a_failure(self):
+        self.boot('degraded', '@SERVICES degraded failures=2')
+        for marker in ('@SERVICES ok failures=0', '@SERVICES degraded failures=0'):
+            with self.subTest(marker=marker), self.assertRaises(AssertionError):
+                self.boot('degraded', marker)
+
+    def test_unknown_service_expectations_are_rejected(self):
+        with self.assertRaises(ValueError):
+            fixture.NativeNode('/unused', '/unused', expected_services='anything')
 
 
 class PacketTests(unittest.TestCase):

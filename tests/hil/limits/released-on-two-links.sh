@@ -11,6 +11,7 @@ while [[ $# -gt 0 ]]; do
 	*) echo "unknown argument: $1" >&2; exit 2 ;;
 	esac
 done
+# shellcheck source=tests/hil/resources/board.sh
 source "$here/../resources/board.sh"
 if ! hil_board "$board_name" limits-links; then
 	echo "LIMITS LINKS RESULT: NOT RUN - $hil_board_reason"
@@ -187,6 +188,9 @@ echo "commands already executed: node 16 $kiss_base, node 17 $can_base"
 # release delay, and nine shell commands do not fit in a second on a 115200
 # console: sending them as one burst overflows the shell input and the rest are
 # dropped. The software smoke proves it where commands are instant.
+# The queue survives a reset, so entries an earlier run left would fill slots
+# and the completed count.
+board_check 'fbo sched clear' 'fbo_sched_clear: ok' || fail 'the queue would not clear'
 for cycle in 1 2; do
 	fired=$((cycle * 2))
 	board_check 'param set boot_delay_ms 4000' 'boot_delay_ms = 4000' || fail 'crossing failed'

@@ -3,10 +3,7 @@
 # and the refusal is visible on the console.
 #
 # One byte of Golden's body is flipped on the way into the golden partition.
-# With one attempt left and two plain resets the flight image must report the
-# exhausted budget, refuse the copy, keep running and leave slot 1 as it was.
-#
-#   tests/hil/golden-corrupt-smoke.sh [evidence-dir]
+# Invalid Golden falls back to a valid primary without staging or erasing slot1.
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,7 +15,8 @@ trap 'echo "GOLDEN CORRUPT: evidence in $work"' EXIT
 fail() { echo "GOLDEN CORRUPT RESULT: FAIL - $*"; exit 1; }
 skip() { echo "GOLDEN CORRUPT RESULT: NOT RUN - $*"; exit 0; }
 
-probe="${KFSW_L496_STLINK:-0670FF3732504E3043093407}"
+probe="${KFSW_STLINK_SERIAL:-${KFSW_L496_STLINK:-}}"
+[[ -n "$probe" ]] || skip "set KFSW_STLINK_SERIAL from the bench environment"
 console="$(ls "/dev/serial/by-id/"*"$probe"*-if02 2>/dev/null | head -1 || true)"
 [[ -n "$console" ]] || skip "no L496 console; is it plugged in?"
 key="${KFSW_MCUBOOT_KEY:-$HOME/.config/kfsw/mcuboot-signing-key.pem}"
@@ -118,17 +116,13 @@ capture 60 >"$work/spend.log" || true
 grep -q "left=0" "$work/spend.log" || fail "the last attempt was not spent"
 openocd_run -c "reset run"
 capture 90 >"$work/refuse.log" || true
-grep -q "Boot attempts exhausted; recovering" "$work/refuse.log" ||
-	fail "the exhausted budget was not reported; see $work/refuse.log"
-grep -q "Recovery image failed its own SHA-256" "$work/refuse.log" ||
-	fail "the damaged image was not refused; see $work/refuse.log"
-! grep -q "Recovery image installed" "$work/refuse.log" ||
-	fail "the damaged image was installed; see $work/refuse.log"
+grep -q "Golden unavailable" "$work/refuse.log" ||
+ fail "the damaged image was not refused; see $work/refuse.log"
 grep -q "image=application" "$work/refuse.log" ||
 	fail "the flight image did not keep running; see $work/refuse.log"
 slot1_head "$work/slot1-after.bin"
 cmp -s "$work/slot1-before.bin" "$work/slot1-after.bin" ||
-	fail "slot 1 changed although the copy was refused"
+	fail "slot 1 changed although Golden was refused"
 
 "$root/tools/golden.sh" flash >"$work/golden-restore.log" 2>&1 ||
 	fail "the good recovery image was not written back; see $work/golden-restore.log"

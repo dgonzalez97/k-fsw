@@ -1,4 +1,6 @@
 #include <errno.h>
+#include "shell_source.h"
+#include <kfsw/services/authority.h>
 #include <inttypes.h>
 #include <stdint.h>
 #include <zephyr/shell/shell_string_conv.h>
@@ -49,6 +51,7 @@ static int cmd_fwu_status(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "started: %" PRIu32, status.started);
 	shell_print(sh, "completed: %" PRIu32, status.completed);
 	shell_print(sh, "failed: %" PRIu32, status.failed);
+	shell_print(sh, "budget_refill_failed: %" PRIu32, status.budget_refill_failed);
 	return 0;
 }
 
@@ -87,6 +90,12 @@ static int cmd_fwu_finish(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 
+	const struct kfsw_command_source source = kfsw_shell_source(sh);
+	result = kfsw_authority_check(KFSW_AUTHORITY_ACTIVATION, 0U, &source);
+	if (result != 0) {
+		shell_error(sh, "ingress authority refused");
+		return result;
+	}
 	result = kfsw_fwu_finish();
 	if (result != 0) {
 		shell_error(sh, "firmware update finish failed (%d)", result);

@@ -83,6 +83,8 @@ ZTEST(services_health_fault, test_fault_details_survive_a_concurrent_report_and_
 	zassert_equal(note.uptime_ms, 49U);
 	zassert_ok(kfsw_event_get(0U, &event));
 	zassert_equal(event.id, KFSW_EVENT_HEALTH_FAULT);
+	zassert_equal(event.source, KFSW_EVENT_SOURCE_HEALTH,
+		      "health faults have their own source");
 	zassert_equal(event.payload_size, strlen("original"));
 	zassert_mem_equal(event.payload, "original", event.payload_size);
 

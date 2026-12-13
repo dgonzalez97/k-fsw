@@ -66,7 +66,7 @@ Run Physical UART CSP Smoke
 
 Run Holybro Raw Smoke
     ${result}=    Run Process
-    ...    ${KFSW_REPO_DIR}/tests/hil/radio-uhf/holybro/raw-nucleo-smoke.sh
+    ...    ${KFSW_REPO_DIR}/testbench/radio-uhf/holybro/raw-nucleo-smoke.sh
     ...    --radio
     ...    ${HOLYBRO_RADIO}
     ...    --serial
@@ -77,7 +77,7 @@ Run Holybro Raw Smoke
 
 Run Holybro Beacon Smoke
     ${result}=    Run Process
-    ...    ${KFSW_REPO_DIR}/tests/hil/radio-uhf/holybro/beacon-smoke.sh
+    ...    ${KFSW_REPO_DIR}/testbench/radio-uhf/holybro/beacon-smoke.sh
     ...    --radio
     ...    ${HOLYBRO_RADIO}
     ...    --serial
@@ -106,7 +106,7 @@ Run Diagnostics Reset Smoke
 
 Run Holybro CSP KISS Smoke
     ${result}=    Run Process
-    ...    ${KFSW_REPO_DIR}/tests/hil/radio-uhf/holybro/csp-kiss-smoke.sh
+    ...    ${KFSW_REPO_DIR}/testbench/radio-uhf/holybro/csp-kiss-smoke.sh
     ...    --radio
     ...    ${HOLYBRO_RADIO}
     ...    --serial

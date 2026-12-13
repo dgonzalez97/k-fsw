@@ -35,7 +35,7 @@ static void sample_csp_buf_free(void *value)
 	struct kfsw_csp_info info;
 
 	/* Current number of free CSP packet buffers. */
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	*(uint16_t *)value = (uint16_t)info.free_buffers;
 #else
 	*(uint16_t *)value = 0U;
@@ -88,7 +88,8 @@ static const struct kfsw_param_definition telemetry_param_definitions[] = {
 		.offset = 0x00U,
 		.type = KFSW_PARAM_U32,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "uptime_s",
+		.name = "tm_uptime_s",
+		.former_name = "uptime_s",
 		.unit = "s",
 		.description = "Seconds since boot",
 		.value = &telemetry_uptime_s,
@@ -99,7 +100,8 @@ static const struct kfsw_param_definition telemetry_param_definitions[] = {
 		.offset = 0x04U,
 		.type = KFSW_PARAM_U32,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "fs_total_kb",
+		.name = "tm_fs_total_kb",
+		.former_name = "fs_total_kb",
 		.unit = "kB",
 		.description = "Filesystem capacity, or zero while unmounted",
 		.value = &telemetry_fs_total_kb,
@@ -110,7 +112,8 @@ static const struct kfsw_param_definition telemetry_param_definitions[] = {
 		.offset = 0x08U,
 		.type = KFSW_PARAM_U32,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "fs_free_kb",
+		.name = "tm_fs_free_kb",
+		.former_name = "fs_free_kb",
 		.unit = "kB",
 		.description = "Filesystem space available, or zero while unmounted",
 		.value = &telemetry_fs_free_kb,
@@ -121,7 +124,8 @@ static const struct kfsw_param_definition telemetry_param_definitions[] = {
 		.offset = 0x0cU,
 		.type = KFSW_PARAM_U16,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "csp_buf_free",
+		.name = "tm_csp_buf_free",
+		.former_name = "csp_buf_free",
 		.description = "CSP buffers available to the router",
 		.value = &telemetry_csp_buf_free,
 		.default_value = {.u16 = 0U},
@@ -131,7 +135,8 @@ static const struct kfsw_param_definition telemetry_param_definitions[] = {
 		.offset = 0x0eU,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "fs_mounted",
+		.name = "tm_fs_mounted",
+		.former_name = "fs_mounted",
 		.description = "Whether the filesystem is mounted and usable",
 		.value = &telemetry_fs_mounted,
 		.default_value = {.u8 = 0U},

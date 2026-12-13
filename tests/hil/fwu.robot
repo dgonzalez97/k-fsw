@@ -125,3 +125,48 @@ CSP 1 File Transfer Update Recovers From Lost Bytes
     ${crc}=    Evaluate    __import__('re').search(r'RESULT: PASS crc32=([0-9a-f]{8})', $result.stdout)[1]
     Should Contain    ${result.stdout}    16:fwu_actual_crc = 0x${crc}
     Should Contain    ${result.stdout}    16:fwu_expected_crc = 0x${crc}
+
+Hosted FTP Update Recovers After Erased Page 1
+    [Tags]    software    fwu    interrupted    ftp
+    Hosted Update Should Recover    ftp    erase-1
+
+Hosted FTP Update Recovers After Erased Page 80
+    [Tags]    software    fwu    interrupted    ftp
+    Hosted Update Should Recover    ftp    erase-80
+
+Hosted FTP Update Recovers After Written Byte 512
+    [Tags]    software    fwu    interrupted    ftp
+    Hosted Update Should Recover    ftp    write-512
+
+Hosted FTP Update Recovers After Written Byte 65536
+    [Tags]    software    fwu    interrupted    ftp
+    Hosted Update Should Recover    ftp    write-65536
+
+Hosted Lite Update Recovers After Erased Page 1
+    [Tags]    software    fwu    interrupted    fwu-lite
+    Hosted Update Should Recover    lite    erase-1
+
+Hosted Lite Update Recovers After Erased Page 80
+    [Tags]    software    fwu    interrupted    fwu-lite
+    Hosted Update Should Recover    lite    erase-80
+
+Hosted Lite Update Recovers After Written Byte 512
+    [Tags]    software    fwu    interrupted    fwu-lite
+    Hosted Update Should Recover    lite    write-512
+
+Hosted Lite Update Recovers After Written Byte 65536
+    [Tags]    software    fwu    interrupted    fwu-lite
+    Hosted Update Should Recover    lite    write-65536
+
+*** Keywords ***
+Hosted Update Should Recover
+    [Arguments]    ${protocol}    ${checkpoint}
+    Require Hosted Ground Dependencies
+    ${result}=    Run Process    ${KFSW_PYTHON}    ${KFSW_REPO_DIR}/tests/fwu-smoke.py
+    ...    --protocol    ${protocol}    --interrupt    ${checkpoint}
+    ...    env:KFSW_CSP_VERSION=2
+    ...    env:KGROUND_BUILD_ROOT=${OUTPUT DIR}/fwu-interrupted
+    ...    stdout=${OUTPUT DIR}/${TEST NAME}.out    stderr=STDOUT    timeout=1800
+    Log    ${result.stdout}
+    Should Be Equal As Integers    ${result.rc}    0    msg=${result.stdout}
+    Should Contain    ${result.stdout}    HOSTED INTERRUPTION: PASS protocol=${protocol} checkpoint=${checkpoint} bytes=131089 swap_scheduled=no

@@ -333,6 +333,7 @@ ZTEST(services_fwu, test_finish_rejects_a_crc_mismatch_and_erases_the_slot)
 	/* A rejected image must not be left where a bootloader could find it. */
 	zassert_ok(read_slot(0U, readback, sizeof(readback)));
 	for (size_t index = 0U; index < sizeof(readback); index++) {
+		// NOLINTNEXTLINE(clang-analyzer-core.UndefinedBinaryOperatorResult) ztest aborts.
 		zassert_equal(readback[index], 0xFF,
 			      "byte %u of a rejected image was left in the slot", index);
 	}
@@ -451,6 +452,7 @@ ZTEST(services_fwu, test_abort_returns_to_idle_and_erases)
 
 	zassert_ok(read_slot(0U, readback, sizeof(readback)));
 	for (size_t index = 0U; index < sizeof(readback); index++) {
+		// NOLINTNEXTLINE(clang-analyzer-core.UndefinedBinaryOperatorResult) ztest aborts.
 		zassert_equal(readback[index], 0xFF,
 			      "byte %u of an aborted image was left in the slot", index);
 	}
@@ -502,6 +504,7 @@ ZTEST(services_fwu, test_a_single_byte_image_is_accepted)
 	zassert_ok(kfsw_fwu_finish());
 
 	zassert_ok(read_slot(0U, readback, sizeof(readback)));
+	// NOLINTNEXTLINE(clang-analyzer-core.UndefinedBinaryOperatorResult) ztest aborts.
 	zassert_equal(readback[0], test_image[0], "the single byte never reached flash");
 }
 

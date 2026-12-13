@@ -55,11 +55,15 @@ def main():
             assert executed[2] == 0, executed.hex()
             assert node.parameter('cmd_invoked') == before + 1
             assert call(message(5, token, command=2))[2] == 2
-            assert call(message(5, token), source=31)[2] == 6
+            assert call(message(5, token), source=31)[2] == 8
             assert node.parameter('cmd_invoked') == before + 1
             legacy = call(message(1, version=1))
             assert legacy[0] == 1 and legacy[2] == 0
             assert node.parameter('cmd_invoked') == before + 2
+
+            refused = node.parameter('cmd_auth_refused')
+            assert call(message(3, 4321, command=REBOOT))[2] == 3
+            assert node.parameter('cmd_auth_refused') == refused + 1
 
             if not args.executable:
                 (node.output / 'result.json').write_text(json.dumps({'server_handler_delta': 1, 'legacy_call': 'passed'}) + '\n')
@@ -86,16 +90,13 @@ def main():
                 else:
                     assert opcode == 5 and int.from_bytes(data[12:20], 'big') == 9876
                     executed_requests.append(data)
-                    if len(executed_requests) == 1:
-                        peer_invocations += 1
-                        continue
-                    reply = message(2, 9876, command=REBOOT, request=int.from_bytes(data[6:8], 'big'))
+                    peer_invocations += 1
+                    # Lose the result. Irreversible execution must not be resent.
+                    continue
                 send_packet(port, 2, header['source'], 11, header['sport'], reply)
-                if len(executed_requests) == 2:
-                    break
-            node.wait(r'node: 2', offset)
+            node.wait(r'reboot: outcome-unknown, request=', offset)
             assert len(prepared_requests) == 2 and prepared_requests[0] == prepared_requests[1]
-            assert len(executed_requests) == 2 and executed_requests[0] == executed_requests[1]
+            assert len(executed_requests) == 1
             assert peer_invocations == 1
 
             offset = node.send('csp reboot 2 0000 --retry')
@@ -108,7 +109,7 @@ def main():
             node.wait(r'reboot: node 2 (did not answer|failed)', offset)
             assert len(requests) == 1 and requests[0][0:2] == bytes([2, 3])
         result = {'server_handler_delta': 1, 'client_prepare_attempts': 2,
-                  'client_execute_attempts': 2, 'client_peer_invocations': peer_invocations,
+                  'client_execute_attempts': 1, 'client_peer_invocations': peer_invocations,
                   'legacy_call': 'passed', 'old_peer_fallback': False}
         (node.output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
         print('COMMAND RETRY SMOKE RESULT: PASS')

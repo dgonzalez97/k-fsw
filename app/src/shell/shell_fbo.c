@@ -24,6 +24,8 @@ static const char *entry_status(uint8_t status)
 		return "overdue";
 	case KFSW_FBO_ENTRY_CANCELLED:
 		return "cancelled";
+	case KFSW_FBO_ENTRY_DROPPED:
+		return "dropped";
 	default:
 		return "unknown";
 	}
@@ -117,14 +119,16 @@ static int cmd_fbo_sched_list(const struct shell *sh, size_t argc, char **argv)
 		if (kfsw_fbo_schedule_get_entry(index, &entry) != 0) {
 			continue;
 		}
+		/* cmd= (last, so existing matches on "node=N status line" hold) is the
+		 * command's own status: an accepted release reads apart from a refused one. */
 		if (entry.kind == KFSW_FBO_TIME_ABSOLUTE) {
-			shell_print(sh, "%u @%lld node=%u %s %s", entry.index,
+			shell_print(sh, "%u @%lld node=%u %s %s cmd=%u", entry.index,
 				    (long long)entry.due_utc, entry.node,
-				    entry_status(entry.status), entry.line);
+				    entry_status(entry.status), entry.line, entry.command_status);
 		} else {
-			shell_print(sh, "%u +%us in=%us node=%u %s %s", entry.index, entry.delay_s,
-				    entry.remaining_s, entry.node, entry_status(entry.status),
-				    entry.line);
+			shell_print(sh, "%u +%us in=%us node=%u %s %s cmd=%u", entry.index,
+				    entry.delay_s, entry.remaining_s, entry.node,
+				    entry_status(entry.status), entry.line, entry.command_status);
 		}
 		shown++;
 	}
@@ -154,6 +158,7 @@ static int cmd_fbo_sched_status(const struct shell *sh, size_t argc, char **argv
 	shell_print(sh, "failed: %u", status.failed);
 	shell_print(sh, "overdue: %u", status.overdue);
 	shell_print(sh, "cancelled: %u", status.cancelled);
+	shell_print(sh, "dropped: %u", status.dropped);
 	shell_print(sh, "clock set: %s", status.clock_set ? "yes" : "no");
 	shell_print(sh, "latency: %u s", status.latency_s);
 	shell_print(sh, "next relative: %u s", status.next_due_s);
@@ -162,6 +167,7 @@ static int cmd_fbo_sched_status(const struct shell *sh, size_t argc, char **argv
 	shell_print(sh, "refusals: %u", status.refusals);
 	shell_print(sh, "overdues: %u", status.overdues);
 	shell_print(sh, "clock steps: %u", status.clock_steps);
+	shell_print(sh, "save failures: %u", status.save_failures);
 	shell_print(sh, "queue: 0x%08x", status.hash);
 	shell_print(sh, "last error: %d", status.last_error);
 	return 0;

@@ -1,93 +1,124 @@
 #include <errno.h>
-#include <cmdline.h>
-#include <posix_native_task.h>
-#include <posix_board_if.h>
-#include <zephyr/sys/reboot.h>
-#include <kfsw/platform/boot_store.h>
-#include <kfsw/platform/storage.h>
 #include <string.h>
-#include <bootutil/image.h>
-#include <zephyr/dfu/mcuboot.h>
-#include <zephyr/drivers/hwinfo.h>
-#include <zephyr/kvss/nvs.h>
-#include <zephyr/storage/flash_map.h>
-#include <zephyr/sys/byteorder.h>
-#include <zephyr/sys/crc.h>
 #include <zephyr/ztest.h>
-#include <kfsw/platform/lastwords.h>
+#include <zephyr/dfu/mcuboot.h>
+#include <zephyr/kvss/nvs.h>
+#include <zephyr/sys/crc.h>
+#include <kfsw/platform/storage.h>
 #include <kfsw/services/boot.h>
 #include <kfsw/services/boot_budget.h>
 #include <kfsw/services/fwu.h>
-#include <kfsw/services/golden.h>
+#if CONFIG_KFSW_HEALTH
+#include <kfsw/services/health.h>
+#endif
 #include <kfsw/services/parameter.h>
 
-#include "../../services_golden/src/golden_image.h"
+#include <cmdline.h>
+#include <posix_native_task.h>
+#include <posix_board_if.h>
+#include <zephyr/drivers/flash/flash_simulator.h>
+#include <kfsw/platform/boot_store.h>
 
 static bool hosted;
-static bool bad_note_crc;
+static uint32_t entry_cut;
+static uint32_t written_bytes;
 
-static void add_hosted_option(void)
+static void add_model_options(void)
 {
 	static struct args_struct_t options[] = {
 		{.option = "boot_budget_hosted",
 		 .type = 'b',
 		 .is_switch = true,
 		 .dest = &hosted,
-		 .descript = "Inspect the budget across process restarts"},
+		 .descript = "Run the persistent MCUboot decision model"},
+		{.option = "entry_cut",
+		 .type = 'u',
+		 .dest = &entry_cut,
+		 .descript = "Cut an entry append before this byte"},
 		ARG_TABLE_ENDMARKER,
 	};
 	native_add_command_line_opts(options);
 }
-NATIVE_TASK(add_hosted_option, PRE_BOOT_1, 10);
+NATIVE_TASK(add_model_options, PRE_BOOT_1, 10);
 
-FUNC_NORETURN void __wrap_sys_reboot(int type)
+static int cut_write(const struct device *device, off_t offset, uint8_t value)
 {
-	ARG_UNUSED(type);
-	printk("BOOT BUDGET: reset into installed Golden\n");
-	posix_exit(0);
-	CODE_UNREACHABLE;
+	ARG_UNUSED(device);
+	ARG_UNUSED(offset);
+	if (++written_bytes == entry_cut) {
+		printk("ENTRY CUT: %u\n", written_bytes);
+		posix_exit(0);
+	}
+	return value;
 }
+static const struct flash_simulator_cb cut_callbacks = {.write_byte = cut_write};
 
-uint32_t __real_crc32_ieee(const uint8_t *data, size_t size);
-uint32_t __wrap_crc32_ieee(const uint8_t *data, size_t size)
+static atomic_t fail_write;
+#if CONFIG_KFSW_BOOT_BUDGET_STABLE_S > 0
+static struct k_work_delayable *scheduled_refill;
+static atomic_t refill_enabled;
+static K_SEM_DEFINE(refill_checked, 0, 1);
+
+int __real_k_work_schedule(struct k_work_delayable *work, k_timeout_t delay);
+int __wrap_k_work_schedule(struct k_work_delayable *work, k_timeout_t delay)
 {
-	return __real_crc32_ieee(data, size) ^ (bad_note_crc ? 1U : 0U);
+	/* Hold the startup timer until the test has installed its faults. */
+	if (!atomic_get(&refill_enabled)) {
+		scheduled_refill = work;
+		return 0;
+	}
+	return __real_k_work_schedule(work, delay);
 }
-
-static int swap_type;
-
+#endif
+static uint8_t image[1024];
+static const struct kfsw_param_definition_set *const param_sets[] = {
+	&kfsw_boot_param_definitions,
+	&kfsw_fwu_param_definitions,
+};
 int mcuboot_swap_type(void)
 {
-	return swap_type;
+	return BOOT_SWAP_TYPE_NONE;
 }
-
 int boot_request_upgrade(int permanent)
 {
-	zassert_equal(permanent, BOOT_UPGRADE_TEST);
-	swap_type = BOOT_SWAP_TYPE_TEST;
+	ARG_UNUSED(permanent);
 	return 0;
 }
-
-static bool fail_write;
-static bool fail_read;
-static uint8_t image[DT_REG_SIZE(DT_CHOSEN(kfsw_golden_partition))];
 
 ssize_t __real_nvs_write(struct nvs_fs *fs, uint16_t id, const void *data, size_t size);
 ssize_t __wrap_nvs_write(struct nvs_fs *fs, uint16_t id, const void *data, size_t size)
 {
-	return fail_write ? -EIO : __real_nvs_write(fs, id, data, size);
+	ssize_t result = atomic_get(&fail_write) ? -EIO : __real_nvs_write(fs, id, data, size);
+
+#if CONFIG_KFSW_BOOT_BUDGET_STABLE_S > 0 && !CONFIG_KFSW_HEALTH
+	if (k_current_get() == k_work_queue_thread_get(&k_sys_work_q)) {
+		k_sem_give(&refill_checked);
+	}
+#endif
+	return result;
 }
 
-ssize_t __real_nvs_read(struct nvs_fs *fs, uint16_t id, void *data, size_t size);
-ssize_t __wrap_nvs_read(struct nvs_fs *fs, uint16_t id, void *data, size_t size)
+#if CONFIG_KFSW_HEALTH
+static int health_result = -EAGAIN;
+static struct kfsw_health_status health;
+static K_MUTEX_DEFINE(health_lock);
+
+int __wrap_kfsw_health_get_status(struct kfsw_health_status *status)
 {
-	return fail_read ? -EIO : __real_nvs_read(fs, id, data, size);
+	int result;
+
+	k_mutex_lock(&health_lock, K_FOREVER);
+	*status = health;
+	result = health_result;
+	k_mutex_unlock(&health_lock);
+	k_sem_give(&refill_checked);
+	return result;
 }
+#endif
 
 static uint8_t remaining(void)
 {
-	uint8_t left;
-	uint8_t maximum;
+	uint8_t left, maximum;
 	kfsw_boot_budget_get(&left, &maximum);
 	return left;
 }
@@ -98,43 +129,16 @@ static void before(void *fixture)
 	if (hosted) {
 		return;
 	}
-	fail_write = false;
-	fail_read = false;
-	swap_type = BOOT_SWAP_TYPE_NONE;
+	atomic_set(&fail_write, 0);
 	zassert_ok(kfsw_boot_budget_set_max(3U));
 	zassert_ok(kfsw_boot_budget_refill());
 }
 
-ZTEST(boot_budget, test_restart_sequence_and_healthy_boot_never_refills)
-{
-	zassert_equal(remaining(), 3U);
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 2U);
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 1U);
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 0U);
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 0U);
-}
-
-ZTEST(boot_budget, test_last_attempt_still_runs_the_application)
-{
-	zassert_ok(kfsw_boot_budget_set_left(1U));
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 0U);
-	zassert_false(kfsw_boot_budget_spent());
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 0U);
-	zassert_true(kfsw_boot_budget_spent());
-}
-
 ZTEST(boot_budget, test_ground_parameter_refills_and_limits)
 {
-	const struct kfsw_param_definition_set *sets[] = {&kfsw_boot_param_definitions};
 	struct kfsw_param_value value = {.type = KFSW_PARAM_U8, .size = 1U, .scalar.u8 = 3U};
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
+	zassert_ok(kfsw_boot_budget_set_left(remaining() - 1U));
+	zassert_ok(kfsw_param_init(param_sets, ARRAY_SIZE(param_sets)));
 	zassert_equal(remaining(), 2U);
 	zassert_ok(kfsw_param_set("boot_attempts_left", &value));
 	zassert_equal(remaining(), 3U);
@@ -145,12 +149,12 @@ ZTEST(boot_budget, test_ground_parameter_refills_and_limits)
 	zassert_equal(kfsw_param_set("boot_attempts_max", &value), -EINVAL);
 	value.scalar.u8 = 6U;
 	zassert_equal(kfsw_param_set("boot_attempts_left", &value), -ERANGE);
-	zassert_ok(kfsw_boot_budget_start(false));
+	zassert_ok(kfsw_boot_budget_set_left(remaining() - 1U));
 	zassert_equal(remaining(), 2U);
 	zassert_ok(kfsw_storage_init());
 	zassert_ok(kfsw_storage_mount());
 	zassert_ok(kfsw_param_persist_save());
-	zassert_ok(kfsw_boot_budget_start(false));
+	zassert_ok(kfsw_boot_budget_set_left(remaining() - 1U));
 	zassert_equal(remaining(), 1U);
 	zassert_ok(kfsw_param_persist_load());
 	zassert_equal(remaining(), 1U, "snapshot must not refill early consumption");
@@ -158,215 +162,60 @@ ZTEST(boot_budget, test_ground_parameter_refills_and_limits)
 	zassert_equal(remaining(), 1U, "RAM defaults must not refill the flash record");
 }
 
-ZTEST(boot_budget, test_nucleo_commanded_evidence_and_watchdog)
-{
-	struct kfsw_lastwords note;
-	kfsw_lastwords_write(KFSW_LASTWORDS_COMMANDED, 0U, 1U, 1U);
-	zassert_true(kfsw_lastwords_take(&note));
-	/* STM32's software reset can also latch PIN; neither alone is evidence. */
-	zassert_true(kfsw_boot_budget_commanded(RESET_SOFTWARE | RESET_PIN,
-						note.reason == KFSW_LASTWORDS_COMMANDED));
-	zassert_ok(kfsw_boot_budget_start(true));
-	zassert_equal(remaining(), 3U);
-	zassert_false(kfsw_lastwords_take(&note));
-	zassert_false(kfsw_boot_budget_commanded(RESET_SOFTWARE, false));
-	zassert_false(kfsw_boot_budget_commanded(RESET_WATCHDOG | RESET_SOFTWARE, true));
-	zassert_false(kfsw_boot_budget_commanded(RESET_BROWNOUT | RESET_SOFTWARE, true));
-	zassert_false(kfsw_boot_budget_commanded(RESET_POR, true));
-	zassert_false(kfsw_boot_budget_commanded(0U, true));
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 2U);
-}
-
-ZTEST(boot_budget, test_write_failure_does_not_cancel_consumption)
-{
-	fail_write = true;
-	zassert_equal(kfsw_boot_budget_start(false), -EIO);
-	zassert_equal(remaining(), 2U);
-	zassert_equal(kfsw_boot_budget_set_left(3U), -EIO);
-	zassert_equal(remaining(), 2U);
-}
-
 ZTEST(boot_budget, test_fwu_install_refills)
 {
 	struct kfsw_fwu_status status;
+	uint32_t refills_failed;
 	memset(image, 0x55, sizeof(image));
 	zassert_ok(kfsw_boot_budget_set_left(1U));
 	zassert_ok(kfsw_fwu_begin(sizeof(image), crc32_ieee(image, sizeof(image))));
 	zassert_ok(kfsw_fwu_write(0U, image, sizeof(image)));
 	zassert_ok(kfsw_fwu_get_status(&status));
+	refills_failed = status.budget_refill_failed;
 	zassert_equal(remaining(), 1U);
 	zassert_ok(kfsw_fwu_session_verify(&status.handle, &status));
 	zassert_ok(kfsw_fwu_session_activate(&status.handle, &status));
+	zassert_equal(status.state, KFSW_FWU_READY);
+	zassert_equal(status.budget_refill_failed, refills_failed);
 	zassert_equal(remaining(), 3U);
 	zassert_ok(kfsw_fwu_session_abort(&status.handle, &status));
 }
 
-ZTEST(boot_budget, test_mcuboot_revert_precedes_golden_and_does_not_refill)
+ZTEST(boot_budget, test_fwu_install_keeps_ready_when_the_refill_fails)
 {
-	const struct flash_area *area;
-	enum kfsw_golden_outcome outcome;
+	struct kfsw_fwu_status before;
 	struct kfsw_fwu_status status;
-	uint8_t actual[32];
+	struct kfsw_param_value value;
+	struct kfsw_param_info info;
 
-	golden_image_build(image, sizeof(image), 0x77U);
-	zassert_ok(flash_area_open(DT_FIXED_PARTITION_ID(DT_CHOSEN(kfsw_golden_partition)), &area));
-	zassert_ok(flash_area_flatten(area, 0U, area->fa_size));
-	zassert_ok(flash_area_write(area, 0U, image, sizeof(image)));
-	flash_area_close(area);
+	memset(image, 0x55, sizeof(image));
 	zassert_ok(kfsw_boot_budget_set_left(1U));
-	zassert_ok(kfsw_boot_budget_start(false));
-	swap_type = BOOT_SWAP_TYPE_REVERT;
-	zassert_equal(kfsw_golden_check(&outcome), -EBUSY);
-	zassert_equal(outcome, KFSW_GOLDEN_NOT_NEEDED);
-	zassert_equal(remaining(), 0U);
-	/* MCUboot has reverted before the old application next executes. */
-	swap_type = BOOT_SWAP_TYPE_NONE;
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 0U);
-	zassert_ok(kfsw_golden_check(&outcome));
-	zassert_equal(outcome, KFSW_GOLDEN_INSTALLED);
-	zassert_ok(flash_area_open(DT_FIXED_PARTITION_ID(DT_CHOSEN(kfsw_fwu_partition)), &area));
-	zassert_ok(flash_area_read(area, kfsw_fwu_slot_write_offset(), actual, sizeof(actual)));
-	zassert_mem_equal(actual, image, sizeof(actual));
-	flash_area_close(area);
-	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_ok(kfsw_fwu_begin(sizeof(image), crc32_ieee(image, sizeof(image))));
+	zassert_ok(kfsw_fwu_write(0U, image, sizeof(image)));
+	zassert_ok(kfsw_fwu_get_status(&before));
+	zassert_ok(kfsw_fwu_session_verify(&before.handle, &status));
+	atomic_set(&fail_write, 1);
+	zassert_ok(kfsw_fwu_session_activate(&status.handle, &status));
+	atomic_set(&fail_write, 0);
+	zassert_equal(status.state, KFSW_FWU_READY);
+	zassert_equal(status.completed, before.completed + 1U);
+	zassert_equal(status.failed, before.failed);
+	zassert_equal(status.budget_refill_failed, before.budget_refill_failed + 1U);
+	zassert_equal(remaining(), 1U);
+	atomic_set(&fail_write, 1);
+	zassert_ok(kfsw_fwu_session_activate(&status.handle, &status));
+	atomic_set(&fail_write, 0);
+	zassert_equal(status.state, KFSW_FWU_READY);
+	zassert_equal(status.completed, before.completed + 1U);
+	zassert_equal(status.budget_refill_failed, before.budget_refill_failed + 1U);
+	zassert_ok(kfsw_param_init(param_sets, ARRAY_SIZE(param_sets)));
+	zassert_ok(kfsw_param_get("fwu_budget_refill_failed", &value));
+	zassert_equal(value.scalar.u32, status.budget_refill_failed);
+	zassert_equal(kfsw_param_set("fwu_budget_refill_failed", &value), -EACCES);
+	zassert_ok(kfsw_param_get_info("fwu_budget_refill_failed", &info));
+	zassert_true(info.read_only);
+	zassert_equal(info.offset, 0x3cU);
 	zassert_ok(kfsw_fwu_session_abort(&status.handle, &status));
-}
-
-ZTEST(boot_budget, test_invalid_note_spends_attempt)
-{
-	struct kfsw_lastwords note;
-	kfsw_lastwords_write(KFSW_LASTWORDS_COMMANDED, 0U, 1U, 1U);
-	bad_note_crc = true;
-	zassert_false(kfsw_lastwords_take(&note));
-	bad_note_crc = false;
-	zassert_false(kfsw_boot_budget_commanded(RESET_SOFTWARE,
-						 note.reason == KFSW_LASTWORDS_COMMANDED));
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 2U);
-}
-
-ZTEST(boot_budget, test_hosted_prepare)
-{
-	const struct flash_area *area;
-	if (!hosted) {
-		ztest_test_skip();
-	}
-	golden_image_build(image, sizeof(image), 0x77U);
-	zassert_ok(flash_area_open(DT_FIXED_PARTITION_ID(DT_CHOSEN(kfsw_golden_partition)), &area));
-	zassert_ok(flash_area_flatten(area, 0U, area->fa_size));
-	zassert_ok(flash_area_write(area, 0U, image, sizeof(image)));
-	flash_area_close(area);
-	zassert_ok(kfsw_boot_budget_refill());
-	printk("BOOT BUDGET: prepared left=%u\n", remaining());
-}
-
-ZTEST(boot_budget, test_hosted_inspect)
-{
-	if (!hosted) {
-		ztest_test_skip();
-	}
-	printk("BOOT BUDGET: application left=%u\n", remaining());
-}
-
-ZTEST(boot_budget, test_hosted_golden)
-{
-	uint8_t left;
-	uint8_t maximum;
-	if (!hosted) {
-		ztest_test_skip();
-	}
-	zassert_true(IS_ENABLED(CONFIG_KFSW_GOLDEN_IMAGE));
-	zassert_false(IS_ENABLED(CONFIG_KFSW_BOOT_BUDGET));
-	zassert_equal(kfsw_golden_install(), -ENODEV);
-	zassert_ok(kfsw_boot_store_open());
-	zassert_ok(kfsw_boot_store_read(&left, &maximum));
-	zassert_equal(left, maximum);
-	/* Recovery runs the lite front end and no shell, so the only way to see
-	   the budget of the image it is about to replace is over CSP. */
-	const struct kfsw_param_definition_set *sets[] = {&kfsw_boot_param_definitions};
-	struct kfsw_param_value value = {.type = KFSW_PARAM_U8, .size = 1U};
-	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
-	zassert_ok(kfsw_param_get("boot_attempts_left", &value));
-	zassert_equal(value.scalar.u8, left);
-	value.scalar.u8 = 1U;
-	zassert_ok(kfsw_param_set("boot_attempts_left", &value));
-	zassert_ok(kfsw_boot_store_read(&left, &maximum));
-	zassert_equal(left, 1U);
-	zassert_ok(kfsw_boot_budget_refill());
-	printk("BOOT BUDGET: Golden up; no budget consumed; self-install refused\n");
-}
-
-/* Leave the record empty for the next run of this image. The install that
- * brings recovery in refills it, but that write is allowed to fail, and this
- * is the state recovery would then start from.
- */
-ZTEST(boot_budget, test_hosted_drain)
-{
-	uint8_t left;
-	uint8_t maximum;
-	if (!hosted) {
-		ztest_test_skip();
-	}
-	zassert_ok(kfsw_boot_store_open());
-	zassert_ok(kfsw_boot_store_read(&left, &maximum));
-	zassert_ok(kfsw_boot_store_write(0U, maximum));
-	zassert_ok(kfsw_boot_store_read(&left, &maximum));
-	zassert_equal(left, 0U);
-	printk("BOOT BUDGET: drained left=%u\n", left);
-}
-
-ZTEST(boot_budget, test_hosted_golden_refills_at_startup)
-{
-	uint8_t left;
-	uint8_t maximum;
-	if (!hosted) {
-		ztest_test_skip();
-	}
-	zassert_true(IS_ENABLED(CONFIG_KFSW_GOLDEN_IMAGE));
-	zassert_ok(kfsw_boot_store_open());
-	zassert_ok(kfsw_boot_store_read(&left, &maximum));
-	zassert_equal(left, maximum, "recovery must start the count again");
-	printk("BOOT BUDGET: Golden refilled at startup left=%u\n", left);
-}
-
-ZTEST(boot_budget, test_read_failure_leaves_budget_unavailable)
-{
-	fail_read = true;
-	zassert_equal(kfsw_boot_budget_start(false), -EIO);
-	zassert_equal(remaining(), UINT8_MAX);
-	fail_read = false;
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 2U);
-}
-
-ZTEST(boot_budget, test_empty_golden_keeps_application_behavior)
-{
-	const struct flash_area *area;
-	enum kfsw_golden_outcome outcome;
-	zassert_ok(flash_area_open(DT_FIXED_PARTITION_ID(DT_CHOSEN(kfsw_golden_partition)), &area));
-	zassert_ok(flash_area_flatten(area, 0U, area->fa_size));
-	flash_area_close(area);
-	zassert_ok(kfsw_boot_budget_set_left(0U));
-	zassert_equal(kfsw_golden_check(&outcome), -ENOENT);
-	zassert_equal(outcome, KFSW_GOLDEN_NOT_NEEDED);
-}
-
-ZTEST(boot_budget, test_invalid_record_restarts_from_the_compiled_maximum)
-{
-	zassert_ok(kfsw_boot_store_write(7U, 3U));
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), CONFIG_KFSW_BOOT_ATTEMPTS_MAX - 1U);
-	zassert_ok(kfsw_boot_store_write(1U, 4U));
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), CONFIG_KFSW_BOOT_ATTEMPTS_MAX - 1U);
-	zassert_ok(kfsw_boot_store_write(9U, 3U));
-	zassert_ok(kfsw_boot_budget_start(true));
-	zassert_equal(remaining(), CONFIG_KFSW_BOOT_ATTEMPTS_MAX);
-	zassert_ok(kfsw_boot_budget_set_left(1U), "the ground must be able to repair it");
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_equal(remaining(), 0U);
 }
 
 ZTEST(boot_budget, test_maximum_changes_never_refill)
@@ -384,21 +233,168 @@ ZTEST(boot_budget, test_maximum_changes_never_refill)
 
 ZTEST(boot_budget, test_stable_run_refills_a_spent_budget)
 {
-	zassert_ok(kfsw_boot_budget_start(false));
-	zassert_ok(kfsw_boot_budget_start(false));
+	zassert_ok(kfsw_boot_budget_set_left(remaining() - 1U));
+	zassert_ok(kfsw_boot_budget_set_left(remaining() - 1U));
 	zassert_equal(remaining(), 1U);
 	zassert_ok(kfsw_boot_budget_mark_stable());
 	zassert_equal(remaining(), 3U);
-	fail_write = true;
+	atomic_set(&fail_write, 1);
 	zassert_ok(kfsw_boot_budget_mark_stable(), "a full budget is not written again");
-	fail_write = false;
+	atomic_set(&fail_write, 0);
 	zassert_ok(kfsw_boot_budget_set_max(10U));
-	fail_write = true;
+	atomic_set(&fail_write, 1);
 	zassert_equal(kfsw_boot_budget_mark_stable(), -EIO);
 	zassert_equal(remaining(), 3U);
-	fail_write = false;
+	atomic_set(&fail_write, 0);
 	zassert_ok(kfsw_boot_budget_mark_stable());
 	zassert_equal(remaining(), 10U);
+}
+
+ZTEST(boot_budget, test_failed_write_preserves_cached_budget)
+{
+	zassert_ok(kfsw_boot_budget_set_left(1U));
+	atomic_set(&fail_write, 1);
+	zassert_equal(kfsw_boot_budget_set_left(3U), -EIO);
+	zassert_equal(kfsw_boot_budget_refill(), -EIO);
+	zassert_equal(remaining(), 1U);
+}
+
+ZTEST(boot_budget, test_evidence_parameters_and_reserved_offset)
+{
+	struct kfsw_param_value value;
+	zassert_ok(kfsw_param_init(param_sets, ARRAY_SIZE(param_sets)));
+	zassert_equal(kfsw_param_get("boot_golden_blocked", &value), -ENOENT);
+	zassert_ok(kfsw_param_get("boot_golden_reason", &value));
+	zassert_equal(value.scalar.u8, UINT8_MAX);
+	zassert_equal(kfsw_param_set("boot_golden_reason", &value), -EACCES);
+	zassert_ok(kfsw_param_get("boot_golden_entries", &value));
+	zassert_equal(value.scalar.u16, UINT16_MAX);
+	zassert_equal(kfsw_param_set("boot_golden_entries", &value), -EACCES);
+	for (size_t i = 0; i < kfsw_boot_param_definitions.count; i++) {
+		zassert_not_equal(kfsw_boot_param_definitions.definitions[i].offset, 0x3eU);
+	}
+}
+
+#if CONFIG_KFSW_BOOT_BUDGET_STABLE_S > 0
+static void next_window(void)
+{
+	zassert_ok(k_sem_take(&refill_checked, K_SECONDS(3)));
+	/* The stub runs inside the handler; wait for its persistence and reschedule. */
+	zassert_true(k_work_queue_drain(&k_sys_work_q, false) >= 0);
+}
+
+static void start_windows(void)
+{
+	zassert_not_null(scheduled_refill);
+	k_sem_reset(&refill_checked);
+	atomic_set(&refill_enabled, 1);
+	zassert_equal(
+		k_work_schedule(scheduled_refill, K_SECONDS(CONFIG_KFSW_BOOT_BUDGET_STABLE_S)), 1);
+}
+#endif
+
+/* One test: the work stops for good once a refill succeeds. */
+ZTEST(boot_budget, test_scheduled_stable_refill)
+{
+#if CONFIG_KFSW_HEALTH
+	zassert_ok(kfsw_boot_budget_set_left(0U));
+	k_mutex_lock(&health_lock, K_FOREVER);
+	health_result = -EAGAIN;
+	health = (struct kfsw_health_status){.state = KFSW_HEALTH_OK};
+	k_mutex_unlock(&health_lock);
+	start_windows();
+	next_window();
+	zassert_equal(remaining(), 0U);
+	k_mutex_lock(&health_lock, K_FOREVER);
+	health_result = 0;
+	health.state = KFSW_HEALTH_FAULTED;
+	k_mutex_unlock(&health_lock);
+	next_window();
+	zassert_equal(remaining(), 0U);
+	k_mutex_lock(&health_lock, K_FOREVER);
+	health.state = KFSW_HEALTH_OK;
+	health.faults = 1U;
+	k_mutex_unlock(&health_lock);
+	next_window();
+	zassert_equal(remaining(), 0U);
+	atomic_set(&fail_write, 1);
+	next_window();
+	zassert_equal(remaining(), 0U);
+	atomic_set(&fail_write, 0);
+	next_window();
+	zassert_equal(remaining(), 3U);
+	zassert_equal(k_work_delayable_busy_get(scheduled_refill), 0);
+#elif CONFIG_KFSW_BOOT_BUDGET_STABLE_S > 0
+	zassert_ok(kfsw_boot_budget_set_left(0U));
+	atomic_set(&fail_write, 1);
+	start_windows();
+	next_window();
+	zassert_equal(remaining(), 0U, "a failed refill changes nothing");
+	atomic_set(&fail_write, 0);
+	next_window();
+	zassert_equal(remaining(), 3U, "a failed refill is tried again");
+	zassert_equal(k_work_delayable_busy_get(scheduled_refill), 0);
+#else
+	ztest_test_skip();
+#endif
+}
+
+ZTEST(boot_budget, test_hosted_prepare)
+{
+	if (!hosted) {
+		ztest_test_skip();
+	}
+	struct kfsw_boot_entry entry = {.last_image = KFSW_BOOT_PRIMARY};
+	zassert_ok(kfsw_boot_store_open());
+	zassert_ok(kfsw_boot_store_write(3U, 3U));
+	zassert_ok(kfsw_boot_store_write_entry(&entry));
+	printk("MODEL: prepared\n");
+}
+
+ZTEST(boot_budget, test_hosted_boot)
+{
+	if (!hosted) {
+		ztest_test_skip();
+	}
+	uint8_t left, maximum, next;
+	struct kfsw_boot_entry entry;
+	enum kfsw_boot_reason reason;
+	zassert_ok(kfsw_boot_store_open());
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_ok(kfsw_boot_store_read_entry(&entry));
+	enum kfsw_boot_image image = kfsw_boot_choose(true, false, left, &next, &reason);
+	if (image == KFSW_BOOT_PRIMARY) {
+		zassert_ok(kfsw_boot_store_write(next, maximum));
+	}
+	kfsw_boot_entry_update(&entry, image, reason);
+	zassert_ok(kfsw_boot_store_write_entry(&entry));
+	printk("MODEL: image=%u left=%u reason=%u entries=%u\n", image, next, reason,
+	       entry.entries);
+}
+
+ZTEST(boot_budget, test_hosted_refill)
+{
+	if (!hosted) {
+		ztest_test_skip();
+	}
+	zassert_ok(kfsw_boot_budget_refill());
+	printk("MODEL: refilled\n");
+}
+
+ZTEST(boot_budget, test_hosted_entry_cut)
+{
+	if (!hosted) {
+		ztest_test_skip();
+	}
+	struct kfsw_boot_entry entry;
+	zassert_ok(kfsw_boot_store_open());
+	zassert_ok(kfsw_boot_store_read_entry(&entry));
+	kfsw_boot_entry_update(&entry, KFSW_BOOT_GOLDEN, KFSW_BOOT_REASON_BUDGET);
+	flash_simulator_set_callbacks(
+		DEVICE_DT_GET(DT_MTD_FROM_FIXED_PARTITION(DT_CHOSEN(kfsw_boot_budget_partition))),
+		&cut_callbacks);
+	zassert_ok(kfsw_boot_store_write_entry(&entry));
+	printk("MODEL: entry committed\n");
 }
 
 ZTEST_SUITE(boot_budget, NULL, NULL, before, NULL, NULL);

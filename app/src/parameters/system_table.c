@@ -63,9 +63,14 @@ bool kfsw_system_reboot_pin_matches(const char *pin)
 
 static int validate_app_report_ms(const union kfsw_param_scalar *value)
 {
-	if ((value->u16 == 0U) || (value->u16 > KFSW_APP_REPORT_MS_MAX)) {
+	if (value->u16 == 0U) {
 		return -ERANGE;
 	}
+#if KFSW_APP_REPORT_MS_MAX < UINT16_MAX
+	if (value->u16 > KFSW_APP_REPORT_MS_MAX) {
+		return -ERANGE;
+	}
+#endif
 	return 0;
 }
 

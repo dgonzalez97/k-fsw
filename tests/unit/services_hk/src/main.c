@@ -194,7 +194,8 @@ ZTEST(kfsw_hk, test_the_ring_wraps_and_says_so)
 	uint16_t depth = 0U;
 
 	zassert_ok(kfsw_hk_define(0U, entries, ARRAY_SIZE(entries)), "the report was refused");
-	kfsw_hk_get_stats(&before);
+	zassert_equal(kfsw_hk_get_stats(NULL), -EINVAL);
+	zassert_ok(kfsw_hk_get_stats(&before));
 
 	for (size_t index = 0U; index < (CONFIG_KFSW_HK_HISTORY + 2U); index++) {
 		zassert_ok(kfsw_hk_collect(0U), "a collection failed");

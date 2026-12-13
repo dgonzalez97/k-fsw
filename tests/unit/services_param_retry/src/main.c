@@ -59,12 +59,13 @@ K_SEM_DEFINE(release_lock, 0, 1);
 K_THREAD_STACK_DEFINE(lock_stack, 1024);
 static struct k_thread lock_thread;
 
-void __wrap_kfsw_csp_get_info(struct kfsw_csp_info *info)
+int __wrap_kfsw_csp_get_info(struct kfsw_csp_info *info)
 {
 	memset(info, 0, sizeof(*info));
 	info->initialized = true;
 	info->router_running = mode != DENIED;
 	info->address = 7;
+	return 0;
 }
 
 csp_conn_t *__wrap_csp_connect(uint8_t priority, uint16_t node, uint8_t destination,

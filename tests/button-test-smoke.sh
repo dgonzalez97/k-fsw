@@ -48,35 +48,35 @@ run_image()
 	printf '%s\n' \
 		'param whichtables' \
 		'param listall' \
-		'param get press_count' \
-		'param get last_press_s' \
-		'param get led_green' \
-		'param get led_blue' \
-		'param get led_red' \
-		'param set press_count 100' \
-		'param set last_press_s 100' \
+		'param get button_press_count' \
+		'param get button_last_press_s' \
+		'param get button_led_green' \
+		'param get button_led_blue' \
+		'param get button_led_red' \
+		'param set button_press_count 100' \
+		'param set button_last_press_s 100' \
 		'test led green on' \
-		'param get led_green' \
+		'param get button_led_green' \
 		'test led green off' \
-		'param get led_green' \
+		'param get button_led_green' \
 		'test led blue on' \
-		'param get led_blue' \
+		'param get button_led_blue' \
 		'test led blue off' \
-		'param get led_blue' \
+		'param get button_led_blue' \
 		'test led red on' \
-		'param get led_red' \
+		'param get button_led_red' \
 		'test led red off' \
-		'param get led_red' \
+		'param get button_led_red' \
 		'test led purple on' \
 		'test led red blink' \
-		'param set led_green 1' \
-		'param get led_green' \
-		'param set led_green 2' \
-		'param get led_green' \
-		'param set led_green 0' \
-		'param get press_count' \
-		'param get last_press_s' \
-		'param get led_green' |
+		'param set button_led_green 1' \
+		'param get button_led_green' \
+		'param set button_led_green 2' \
+		'param get button_led_green' \
+		'param set button_led_green 0' \
+		'param get button_press_count' \
+		'param get button_last_press_s' \
+		'param get button_led_green' |
 		"$executable" --uart_stdinout --stop_at=2.0 --no-color \
 			-flash="$flash_image" -flash_erase -flash_rm \
 			>"$output_log" 2>&1
@@ -96,18 +96,18 @@ run_image "$disabled_build_dir/zephyr/zephyr.exe" \
 	"$work_dir/disabled-flash.bin" "$disabled_log"
 
 expect "$disabled_log" \
-	"get: parameter 'press_count' not found" \
+	"get: parameter 'button_press_count' not found" \
 	"the disabled composition unexpectedly exposed press_count"
 expect "$disabled_log" \
-	"get: parameter 'last_press_s' not found" \
+	"get: parameter 'button_last_press_s' not found" \
 	"the disabled composition unexpectedly exposed last_press_s"
 # One row per parameter: table, offset, name. Without the module there is no
 # table.
-if grep -Eq '^hw_test +0x[0-9a-f]{2} ' "$disabled_log"; then
-	fail "the disabled parameter list contains the hw_test table"
+if grep -Eq '^button +0x[0-9a-f]{2} ' "$disabled_log"; then
+	fail "the disabled parameter list contains the button table"
 fi
-# Match the row in the module's table; the names have no prefix.
-if grep -Eq '^hw_test +0x[0-9a-f]{2} +(press_count|last_press_s|led_)' "$disabled_log"; then
+# Match the row in the module's table, whose names carry the button_ prefix.
+if grep -Eq '^button +0x[0-9a-f]{2} +(button_press_count|button_last_press_s|button_led_)' "$disabled_log"; then
 	fail "the disabled parameter list contains module definitions"
 fi
 if grep -Eq '^ *67 +module' "$disabled_log"; then
@@ -134,36 +134,36 @@ run_image "$enabled_build_dir/zephyr/zephyr.exe" \
 expect "$enabled_log" 'button_test initialized' \
 	"the enabled module did not initialize"
 # Table, offset, name, type and mode, so a wrong write mode shows up here.
-if ! grep -Eq '^hw_test +0x00 +press_count +u32 +r ' "$enabled_log"; then
+if ! grep -Eq '^button +0x00 +button_press_count +u32 +r ' "$enabled_log"; then
 	fail "the enabled parameter list omitted read-only press_count at table 67 offset 0"
 fi
-if ! grep -Eq '^hw_test +0x04 +last_press_s +u32 +r ' "$enabled_log"; then
+if ! grep -Eq '^button +0x04 +button_last_press_s +u32 +r ' "$enabled_log"; then
 	fail "the enabled parameter list omitted read-only last_press_s at table 67 offset 4"
 fi
 for led in green blue red; do
-	if ! grep -Eq "^hw_test +0x0[89a] +led_${led} +u8 +w " "$enabled_log"; then
+	if ! grep -Eq "^button +0x0[89a] +button_led_${led} +u8 +w " "$enabled_log"; then
 		fail "the enabled parameter list omitted writable ${led} LED state"
 	fi
 done
 # The module table is in the module band.
-if ! grep -Eq '^ *67 +module +hw_test +' "$enabled_log"; then
-	fail "hw_test was not registered as table 67 in the module band"
+if ! grep -Eq '^ *67 +module +button +' "$enabled_log"; then
+	fail "the button table was not registered as table 67 in the module band"
 fi
-expect "$enabled_log" 'press_count = 0' \
+expect "$enabled_log" 'button_press_count = 0' \
 	"the live press_count did not start at zero"
-expect "$enabled_log" 'last_press_s = 0' \
+expect "$enabled_log" 'button_last_press_s = 0' \
 	"the live last_press_s did not start at zero"
-expect "$enabled_log" 'led_green = 0' \
+expect "$enabled_log" 'button_led_green = 0' \
 	"the green LED state did not start off"
-expect "$enabled_log" 'led_blue = 0' \
+expect "$enabled_log" 'button_led_blue = 0' \
 	"the blue LED state did not start off"
-expect "$enabled_log" 'led_red = 0' \
+expect "$enabled_log" 'button_led_red = 0' \
 	"the red LED state did not start off"
 expect "$enabled_log" \
-	"set: parameter 'press_count' is read-only or service is not ready" \
+	"set: parameter 'button_press_count' is read-only or service is not ready" \
 	"press_count was not read-only"
 expect "$enabled_log" \
-	"set: parameter 'last_press_s' is read-only or service is not ready" \
+	"set: parameter 'button_last_press_s' is read-only or service is not ready" \
 	"last_press_s was not read-only"
 for led in green blue red; do
 	expect "$enabled_log" "${led}: on" "the ${led} shell command did not turn on"
@@ -175,16 +175,16 @@ expect "$enabled_log" 'unknown LED colour: purple' \
 	"an invalid LED colour was not rejected"
 expect "$enabled_log" 'LED state must be on or off' \
 	"an invalid LED operation was not rejected"
-expect "$enabled_log" "set: parameter 'led_green' failed (-34)" \
+expect "$enabled_log" "set: parameter 'button_led_green' failed (-34)" \
 	"an invalid LED boolean was not rejected"
 
-if [[ "$(grep -Fc 'press_count = 0' "$enabled_log")" -lt 2 ]]; then
+if [[ "$(grep -Fc 'button_press_count = 0' "$enabled_log")" -lt 2 ]]; then
 	fail "the rejected press_count write changed the module state"
 fi
-if [[ "$(grep -Fc 'last_press_s = 0' "$enabled_log")" -lt 2 ]]; then
+if [[ "$(grep -Fc 'button_last_press_s = 0' "$enabled_log")" -lt 2 ]]; then
 	fail "the rejected last_press_s write changed the module state"
 fi
-if [[ "$(grep -Fc 'led_green = 1' "$enabled_log")" -lt 3 ]]; then
+if [[ "$(grep -Fc 'button_led_green = 1' "$enabled_log")" -lt 3 ]]; then
 	fail "the invalid green LED write changed the module state"
 fi
 

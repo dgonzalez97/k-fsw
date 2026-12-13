@@ -16,6 +16,8 @@ import tempfile
 import yaml
 from west.manifest import Manifest
 
+from requirement_trace import REQUIREMENTS, SCHEMA, load_requirements
+
 REPO = Path(__file__).resolve().parents[1]
 WORKSPACE = REPO.parent
 # The image travels as an FTP path, at most 95 characters; 64 leaves room for a
@@ -24,7 +26,8 @@ IMAGE_NAME_LIMIT = 64
 
 
 def run(*args, cwd=WORKSPACE):
-    return subprocess.check_output(args, cwd=cwd, text=True).strip()
+    output = subprocess.check_output(args, cwd=cwd, text=True)
+    return output if "-z" in args else output.strip()
 
 
 def sha256(path):
@@ -58,18 +61,25 @@ def source_state(frozen):
     ]:
         if not re.fullmatch(r"[0-9a-f]{40}", wanted):
             raise ValueError(f"{name}: a full commit SHA is required")
-        head = run("git", "rev-parse", "HEAD", cwd=path)
-        if head != wanted:
-            raise ValueError(f"{name}: checkout differs from frozen revision")
-        changed = run("git", "diff", "--name-only", "HEAD", cwd=path).split()
-        changed += run("git", "ls-files", "--others", "--exclude-standard", cwd=path).split()
-        patched = patched_files(name)
-        if changed:
-            unexplained = sorted(set(changed) - patched)
-            if unexplained:
-                raise ValueError(f"{name}: source tree is dirty: {', '.join(unexplained)}")
-        revisions[name] = head
+        revisions[name] = checked_revision(name, path, wanted)
     return revisions
+
+
+def clean_source(name, path, *, allowed_outputs=()):
+    changed = run("git", "diff", "--name-only", "-z", "HEAD", cwd=path).split("\0")
+    untracked = run("git", "ls-files", "--others", "--exclude-standard", "-z", cwd=path).split("\0")
+    # Generated outputs may be untracked, but never hide edits to tracked sources.
+    unexplained = (set(changed) | (set(untracked) - set(allowed_outputs))) - patched_files(name) - {""}
+    if unexplained:
+        raise ValueError(f"{name}: source tree is dirty: {', '.join(sorted(unexplained))}")
+
+
+def checked_revision(name, path, wanted, *, allowed_outputs=()):
+    head = run("git", "rev-parse", "HEAD", cwd=path)
+    if head != wanted:
+        raise ValueError(f"{name}: checkout differs from required revision {wanted}")
+    clean_source(name, path, allowed_outputs=allowed_outputs)
+    return head
 
 
 def patched_files(name):
@@ -158,6 +168,8 @@ def check_inputs():
         "compiler_sha256": compiler_hash,
         "compiler": run(str(compiler), "--version").splitlines()[0],
         "sdk_version": (sdk / "sdk_version").read_text().strip(),
+        "python": sys.version,
+        "ninja": run("ninja", "--version"),
         "cmake": run("cmake", "--version").splitlines()[0],
         "west": run(str(WORKSPACE / ".venv/bin/west"), "--version"),
         "signing_public_key_sha256": fingerprint,
@@ -220,27 +232,77 @@ def build_recovery(output, target, env):
     return build / "app/zephyr/zephyr.signed.bin"
 
 
+def configuration_hashes(build, parts=("app", "mcuboot")):
+    hashes = {}
+    for part in parts:
+        config = build / part / "zephyr/.config"
+        hashes[str(config.relative_to(build))] = sha256(config)
+    return hashes
+
+
 def build_release(output, target):
-    inputs = check_inputs()
-    name = image_name(target, run("git", "describe", "--tags", "--always", cwd=REPO))
     output.mkdir(parents=True, exist_ok=False)
+    artifacts = output / "artifacts"
+    artifacts.mkdir()
+    bundle = {
+        "schema_version": 1,
+        "target": target,
+        "status": "FAIL",
+        "results": {name: "NOT RUN" for name in (
+            "requirements", "inputs", "build-a", "build-b", "reproducibility", "recovery", "final_inputs",
+        )},
+        "hil": "NOT RUN",
+        "configuration_sha256": {},
+    }
+    try:
+        assemble_release(output, target, bundle)
+        bundle["status"] = "PASS"
+    except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+        bundle["results"][bundle["current_check"]] = "FAIL"
+        bundle["error"] = str(error)
+        raise
+    finally:
+        bundle.pop("current_check", None)
+        bundle["artifacts"] = {
+            str(p.relative_to(artifacts)): sha256(p)
+            for p in sorted(artifacts.rglob("*")) if p.is_file()
+        }
+        (artifacts / "release.json").write_text(json.dumps(bundle, indent=2) + "\n")
+    print(f"PASS: matching unsigned payloads; signatures and bootloader key verified: {artifacts}")
+
+
+def assemble_release(output, target, bundle):
+    artifacts = output / "artifacts"
+    bundle["current_check"] = "requirements"
+    load_requirements()
+    shutil.copy2(REQUIREMENTS, artifacts / "requirements.json")
+    shutil.copy2(SCHEMA, artifacts / "requirements.schema.json")
+    bundle["results"]["requirements"] = "PASS"
+    bundle["current_check"] = "inputs"
+    inputs = check_inputs()
+    bundle.update(inputs)
+    bundle["results"]["inputs"] = "PASS"
+    name = image_name(target, run("git", "describe", "--tags", "--always", cwd=REPO))
     hashes = []
     env = os.environ.copy()
     env.update(KFSW_RELEASE_BUILD="1", KFSW_SYSBUILD="1", KFSW_PRISTINE="always",
                ZEPHYR_TOOLCHAIN_VARIANT="zephyr")
     for suffix in ("a", "b"):
+        bundle["current_check"] = f"build-{suffix}"
         build = output / f"build-{suffix}"
         env["KFSW_BUILD_DIR"] = str(build)
         with (output / f"build-{suffix}.log").open("w") as log:
             subprocess.run(["bash", str(REPO / "tools/build.sh"), target],
                            cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
         hashes.append(verify_build(build, inputs))
+        bundle["configuration_sha256"][build.name] = configuration_hashes(build)
         if check_inputs() != inputs:
             raise ValueError("Release inputs changed during the build")
+        bundle["results"][build.name] = "PASS"
+    bundle["current_check"] = "reproducibility"
     if hashes[0] != hashes[1]:
         raise ValueError("Unsigned application payloads differ between builds")
-    artifacts = output / "artifacts"
-    artifacts.mkdir()
+    bundle["results"]["reproducibility"] = "PASS"
     for part in ("app", "mcuboot"):
         source = output / "build-a" / part / "zephyr"
         destination = artifacts / part
@@ -251,22 +313,25 @@ def build_release(output, target):
                 shutil.copy2(source / artifact, destination / artifact)
     shutil.copy2(required("KFSW_RELEASE_MANIFEST"), artifacts / "west-frozen.yml")
     shutil.copy2(artifacts / "app" / "zephyr.signed.bin", artifacts / name)
-    inputs["image"] = name
+    bundle["image"] = name
 
+    bundle["current_check"] = "recovery"
     recovery = build_recovery(output, target, env)
     if recovery is not None:
         recovery_name = f"kfsw-{target}-recovery.signed.bin"
         shutil.copy2(recovery, artifacts / recovery_name)
-        inputs["recovery_image"] = recovery_name
-        inputs["recovery_image_bytes"] = (artifacts / recovery_name).stat().st_size
+        bundle["configuration_sha256"]["build-golden"] = configuration_hashes(output / "build-golden")
+        bundle["results"]["recovery"] = "PASS"
+        bundle["recovery_image"] = recovery_name
+        bundle["recovery_image_bytes"] = (artifacts / recovery_name).stat().st_size
     else:
-        inputs["recovery_image"] = None
-    inputs["unsigned_payload_sha256"] = hashes[0]
-    inputs["artifacts"] = {
-        str(p.relative_to(artifacts)): sha256(p) for p in sorted(artifacts.rglob("*")) if p.is_file()
-    }
-    (artifacts / "release.json").write_text(json.dumps(inputs, indent=2) + "\n")
-    print(f"PASS: matching unsigned payloads; signatures and bootloader key verified: {artifacts}")
+        bundle["recovery_image"] = None
+        bundle["results"]["recovery"] = "NOT APPLICABLE"
+    bundle["unsigned_payload_sha256"] = hashes[0]
+    bundle["current_check"] = "final_inputs"
+    if check_inputs() != inputs:
+        raise ValueError("Release inputs changed during the build")
+    bundle["results"]["final_inputs"] = "PASS"
 
 
 def main():

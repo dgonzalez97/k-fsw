@@ -20,8 +20,8 @@ One Offset Repeats Across Tables
     [Tags]    software    param    tables
     ${result}=    Run Param Tables Smoke
     HIL Command Should Pass    ${result}    PARAM TABLES RESULT: PASS
-    Response Should Contain    ${result.stdout}    board${SPACE * 7}0x00${SPACE * 2}node_id
-    Response Should Contain    ${result.stdout}    telemetry${SPACE * 3}0x00${SPACE * 2}uptime_s
+    Response Should Contain    ${result.stdout}    board${SPACE * 7}0x00${SPACE * 2}board_node_id
+    Response Should Contain    ${result.stdout}    telemetry${SPACE * 3}0x00${SPACE * 2}tm_uptime_s
     Response Should Contain    ${result.stdout}    log${SPACE * 9}0x00${SPACE * 2}log_level
 
 The Listing Reports Write Behaviour
@@ -29,7 +29,7 @@ The Listing Reports Write Behaviour
     [Tags]    software    param    tables
     ${result}=    Run Param Tables Smoke
     HIL Command Should Pass    ${result}    PARAM TABLES RESULT: PASS
-    Response Should Contain    ${result.stdout}    uptime_s${SPACE * 26}u32${SPACE * 5}r
+    Response Should Contain    ${result.stdout}    tm_uptime_s${SPACE * 23}u32${SPACE * 5}r
     # Kept across a reset and read at the next start: wpb.
     Response Should Contain    ${result.stdout}    boot_delay_ms${SPACE * 21}u16${SPACE * 5}wpb
     Response Should Contain    ${result.stdout}    app_report_ms${SPACE * 21}u16${SPACE * 5}wp
@@ -61,9 +61,9 @@ One Remote Table Fits The Slowest Link
     Require Hosted Ground Dependencies
     Open Ground Pair    ${OUTPUT DIR}/ground-slow-table    baud=4800
     TRY
-        ${out}=    Ground Command    param table 1 4    route_table    timeout=60
-        Should Match Regexp    ${out}    4 +0x00 +tx_packets
-        Should Match Regexp    ${out}    4 +0x14 +interfaces
+        ${out}=    Ground Command    param table 1 4    csp_route_table    timeout=60
+        Should Match Regexp    ${out}    4 +0x00 +csp_tx_packets
+        Should Match Regexp    ${out}    4 +0x14 +csp_interfaces
     FINALLY
         Close Ground Pair
     END
@@ -92,7 +92,7 @@ Remote Parameter Read Recovers After A Lost Reply
     TRY
         ${out}=    Ground Command    param get param_read_resends    param_read_resends =
         ${before}=    Evaluate    int(__import__('re').search(r'param_read_resends = ([0-9]+)', $out)[1])
-        Ground Command    param get 1 node_id    1:node_id = 1
+        Ground Command    param get 1 board_node_id    1:board_node_id = 1
         ${out}=    Ground Command    param get param_read_resends    param_read_resends =
         ${after}=    Evaluate    int(__import__('re').search(r'param_read_resends = ([0-9]+)', $out)[1])
         Should Be True    ${after} > ${before}

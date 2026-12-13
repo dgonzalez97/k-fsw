@@ -1,0 +1,64 @@
+---
+name: Release manifest
+
+"on":
+  push:
+    branches:
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  manifest:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out K-FSW
+        uses: actions/checkout@v7
+        with:
+          path: k-fsw
+          fetch-depth: 0
+
+      - name: Set up the workspace
+        uses: ./k-fsw/.github/actions/workspace
+        with:
+          requirements: k-fsw/tools/ci/requirements.txt
+
+      - name: Build unsigned application payloads and Golden compositions
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build
+          ./k-fsw/tools/release/build.sh build/release-images "develop-${GITHUB_SHA:0:12}" \
+            |& tee build/release-build.log
+
+      - name: Write the manifest
+        shell: bash
+        run: >-
+          python3 ./k-fsw/tools/release/manifest.py write
+          --version "develop-${GITHUB_SHA:0:12}" --builds build/release-images
+
+      - name: Verify with a fresh build at a different path
+        shell: bash
+        env:
+          KFSW_VERIFY_OUTPUT: build/release-verify
+        run: |
+          set -o pipefail
+          ./k-fsw/tools/release/verify.sh \
+            "k-fsw/release/manifest-develop-${GITHUB_SHA:0:12}.json" |& tee build/release-verify.log
+
+      - name: Upload the manifest and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-manifest
+          path: |
+            k-fsw/release/manifest-*.json
+            build/release-images/build-inputs.json
+            build/release-images/*.log
+            build/release-verify/build-inputs.json
+            build/release-verify/*.log
+            build/release-verify.log
+            build/release-build.log
+          if-no-files-found: error

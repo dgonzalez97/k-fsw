@@ -1,6 +1,8 @@
 #include <errno.h>
 #include <string.h>
 #include <zephyr/fs/fs.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/ztest.h>
 #include <kfsw/platform/storage.h>
@@ -231,6 +233,93 @@ ZTEST(journal_store, test_initial_full_storage_can_recover_without_bad_header)
 	zassert_equal(fs_stat(KFSW_JOURNAL_PATH, &info), -ENOENT);
 	zassert_ok(kfsw_journal_store_open(&store));
 	zassert_equal(store.held, 0);
+}
+
+ZTEST(journal_store, test_protected_rotation_and_reopen)
+{
+	struct kfsw_journal_record evidence = {.boot = 1,
+					       .event = {.source = KFSW_EVENT_SOURCE_BOOT,
+							 .id = 1,
+							 .severity = KFSW_EVENT_INFO,
+							 .payload_size = 5,
+							 .payload = {1, 2, 3, 4, 5}}};
+	struct kfsw_journal_record record;
+	zassert_ok(kfsw_journal_store_append(&store, &evidence));
+	evidence.sequence = 0;
+	evidence.event.id = 2;
+	zassert_ok(kfsw_journal_store_append(&store, &evidence));
+	for (unsigned int i = 0; i < 40; i++) {
+		(void)append(i, 2);
+		evidence.sequence = 0;
+		evidence.event.source = KFSW_EVENT_SOURCE_SCRUB;
+		evidence.event.id = 1;
+		zassert_ok(kfsw_journal_store_append(&store, &evidence));
+	}
+	zassert_equal(store.overwritten, 40U - CONFIG_KFSW_JOURNAL_CAPACITY);
+	zassert_equal(store.protected_overwritten, 40U - CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH);
+	zassert_ok(kfsw_journal_store_open(&store));
+	zassert_equal(store.held, KFSW_JOURNAL_TOTAL_CAPACITY);
+	zassert_equal(store.corrupt, 0);
+	zassert_ok(kfsw_journal_store_get(&store, store.held - 1U, &record));
+	zassert_equal(record.event.source, KFSW_EVENT_SOURCE_BOOT);
+	zassert_equal(record.event.id, 1);
+	zassert_mem_equal(record.event.payload, "\x01\x02\x03\x04\x05", 5);
+	zassert_ok(kfsw_journal_store_get(&store, store.held - 2U, &record));
+	zassert_equal(record.event.id, 2);
+}
+
+ZTEST(journal_store, test_legacy_journal_surplus_boot_records_yield_only_old_evidence)
+{
+	struct fs_file_t file;
+	uint8_t bytes[KFSW_JOURNAL_RECORD_SIZE];
+	uint8_t header[KFSW_JOURNAL_HEADER_SIZE];
+	struct kfsw_journal_record record;
+	for (uint16_t i = 0; i < CONFIG_KFSW_JOURNAL_CAPACITY; i++) {
+		(void)append(i, 1);
+	}
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, KFSW_JOURNAL_PATH, FS_O_READ | FS_O_WRITE));
+	zassert_equal(fs_read(&file, header, sizeof(header)), sizeof(header));
+	header[4] = 1U;
+	sys_put_be32(CONFIG_KFSW_JOURNAL_CAPACITY, header + 8);
+	sys_put_be32(crc32_ieee(header, 12), header + 12);
+	zassert_ok(fs_seek(&file, 0, FS_SEEK_SET));
+	zassert_equal(fs_write(&file, header, sizeof(header)), sizeof(header));
+	for (size_t i = 0; i < CONFIG_KFSW_JOURNAL_CAPACITY; i++) {
+		off_t offset = KFSW_JOURNAL_HEADER_SIZE + i * sizeof(bytes);
+		zassert_ok(fs_seek(&file, offset, FS_SEEK_SET));
+		zassert_equal(fs_read(&file, bytes, sizeof(bytes)), sizeof(bytes));
+		sys_put_be16(KFSW_EVENT_SOURCE_BOOT, bytes + 44);
+		sys_put_be16(1U, bytes + 46);
+		sys_put_be32(crc32_ieee(bytes, 68), bytes + 68);
+		zassert_ok(fs_seek(&file, offset, FS_SEEK_SET));
+		zassert_equal(fs_write(&file, bytes, sizeof(bytes)), sizeof(bytes));
+	}
+	zassert_ok(fs_sync(&file));
+	zassert_ok(fs_close(&file));
+	zassert_ok(kfsw_journal_store_open(&store));
+	zassert_equal(store.corrupt, 0);
+	for (unsigned int i = 0; i < 40; i++) {
+		(void)append(i, 2);
+	}
+	record = (struct kfsw_journal_record){.boot = 2,
+					      .event = {.source = KFSW_EVENT_SOURCE_BOOT,
+							.id = 2,
+							.severity = KFSW_EVENT_WARNING}};
+	zassert_ok(kfsw_journal_store_append(&store, &record));
+	for (unsigned int i = 0; i < CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH; i++) {
+		record.sequence = 0;
+		record.event.source = KFSW_EVENT_SOURCE_SCRUB;
+		record.event.id = 1;
+		zassert_ok(kfsw_journal_store_append(&store, &record));
+	}
+	zassert_ok(kfsw_journal_store_open(&store));
+	zassert_equal(store.corrupt, 0);
+	zassert_equal(store.held, KFSW_JOURNAL_TOTAL_CAPACITY);
+	zassert_ok(kfsw_journal_store_get(&store, store.held - 1U, &record));
+	zassert_equal(record.event.source, KFSW_EVENT_SOURCE_BOOT);
+	zassert_equal(record.event.id, 1);
+	zassert_equal(record.sequence, CONFIG_KFSW_JOURNAL_CAPACITY);
 }
 
 ZTEST_SUITE(journal_store, NULL, setup, before, NULL, NULL);

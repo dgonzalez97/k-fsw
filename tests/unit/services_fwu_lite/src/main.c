@@ -65,7 +65,9 @@ static void before(void *fixture)
 
 static uint8_t ask(uint16_t peer)
 {
-	zassert_ok(kfsw_fwu_lite_handle_peer(peer, &request, &reply, receipt));
+	const struct kfsw_command_source source = {
+		.node = peer, .via_csp = true, .interface = "KISS"};
+	zassert_ok(kfsw_fwu_lite_handle_source(&source, &request, &reply, receipt));
 	zassert_ok(kfsw_fwu_lite_receipt(&reply, &status));
 	return reply.status;
 }
@@ -414,6 +416,37 @@ ZTEST(services_fwu_lite, test_null_arguments)
 	zassert_equal(kfsw_fwu_lite_decode(NULL, 0U, &reply), -EINVAL);
 	zassert_equal(kfsw_fwu_lite_handle_peer(16U, NULL, &reply, receipt), -EINVAL);
 	zassert_equal(kfsw_fwu_session_lookup(NULL, &status), -EINVAL);
+}
+
+ZTEST(services_fwu_lite, test_activation_requires_ingress_independent_of_authentication)
+{
+	complete();
+	control(KFSW_FWU_LITE_OP_VERIFY);
+	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OK);
+	control(KFSW_FWU_LITE_OP_START_FLASHING);
+	struct kfsw_command_source source = {
+		.node = 16U, .via_csp = true, .authenticated = true, .interface = "LOOP"};
+	zassert_ok(kfsw_fwu_lite_handle_source(&source, &request, &reply, receipt));
+	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER);
+	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_equal(status.state, KFSW_FWU_VERIFIED);
+	source.interface = "KISS";
+	source.node = 17U;
+	zassert_ok(kfsw_fwu_lite_handle_source(&source, &request, &reply, receipt));
+	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER);
+	zassert_ok(kfsw_fwu_lite_handle_peer(16U, &request, &reply, receipt));
+	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER);
+	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OK);
+}
+
+ZTEST(services_fwu_lite, test_interrupted_activation_generation_is_unknown)
+{
+	begin();
+	control(KFSW_FWU_LITE_OP_START_FLASHING);
+	request.generation++;
+	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OUTCOME_UNKNOWN);
+	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_equal(status.state, KFSW_FWU_RECEIVING);
 }
 
 ZTEST_SUITE(services_fwu_lite, NULL, NULL, before, NULL, NULL);

@@ -25,6 +25,7 @@
 #define PEER_SILENT 44
 #define PEER_UNKNOWN 45
 #define PEER_MISNAMED 46
+#define PEER_FORMER 47
 #define ID_A 0x100
 #define LOOKUP_VERSION 5U
 #define LOOKUP_HEADER 2U
@@ -36,6 +37,7 @@ enum lookup_mode {
 	LOOKUP_SILENT,   /* an older node: no reply at all */
 	LOOKUP_UNKNOWN,  /* the node has no such parameter */
 	LOOKUP_MISNAMED, /* the node answers with a different descriptor */
+	LOOKUP_FORMER,   /* the node answers a former name under that name */
 };
 
 static enum lookup_mode mode;
@@ -51,12 +53,13 @@ static param_transfer3_t descriptor;
 static uint16_t zero;
 static uint32_t value_a = 42;
 
-void __wrap_kfsw_csp_get_info(struct kfsw_csp_info *info)
+int __wrap_kfsw_csp_get_info(struct kfsw_csp_info *info)
 {
 	memset(info, 0, sizeof(*info));
 	info->initialized = true;
 	info->router_running = true;
 	info->address = 7;
+	return 0;
 }
 
 csp_conn_t *__wrap_csp_connect(uint8_t priority, uint16_t node, uint8_t destination,
@@ -65,7 +68,7 @@ csp_conn_t *__wrap_csp_connect(uint8_t priority, uint16_t node, uint8_t destinat
 	ARG_UNUSED(priority);
 	ARG_UNUSED(timeout);
 	ARG_UNUSED(opts);
-	zassert_true(node >= PEER_NAMED && node <= PEER_MISNAMED);
+	zassert_true(node >= PEER_NAMED && node <= PEER_FORMER);
 	port = destination;
 	transactions++;
 	return (csp_conn_t *)&connection_storage;
@@ -117,6 +120,10 @@ static csp_packet_t *lookup_reply(void)
 
 		if (mode == LOOKUP_MISNAMED) {
 			answer.name[0] = 'z';
+		}
+		if (mode == LOOKUP_FORMER) {
+			memset(answer.name, 0, sizeof(answer.name));
+			strncpy(answer.name, requested_name, sizeof(answer.name) - 1U);
 		}
 		memcpy(&packet->data[LOOKUP_HEADER], &answer, DESCRIPTOR_SIZE);
 		packet->length += DESCRIPTOR_SIZE;
@@ -257,6 +264,22 @@ ZTEST(param_lookup, test_a_misnamed_answer_is_refused)
 
 	mode = LOOKUP_MISNAMED;
 	zassert_not_equal(kfsw_param_remote_get(PEER_MISNAMED, "a", &value), 0);
+}
+
+/* A node answers a former name with the same wire ID as the current one. A
+ * client that already holds that ID under the current name uses it.
+ */
+ZTEST(param_lookup, test_a_former_name_reuses_the_descriptor_of_its_id)
+{
+	struct kfsw_param_value value;
+
+	zassert_ok(kfsw_param_remote_get(PEER_FORMER, "a", &value));
+	mode = LOOKUP_FORMER;
+	lookup_requests = 0;
+	zassert_ok(kfsw_param_remote_get(PEER_FORMER, "old_a", &value));
+	zassert_equal(value.scalar.u32, 42);
+	zassert_equal(lookup_requests, 1, "the former name was not looked up");
+	zassert_equal(list_requests, 0, "a former name triggered a whole-list download");
 }
 
 ZTEST_SUITE(param_lookup, NULL, setup, before, NULL, NULL);

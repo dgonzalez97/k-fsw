@@ -10,6 +10,30 @@ import sys
 import time
 
 
+def observe_request(stats, blocks, payload):
+    transfer = int.from_bytes(payload[8:12], 'big')
+    if payload[2] == 1:
+        if transfer not in stats['begins']:
+            stats['begins'].append(transfer)
+        return False
+    if payload[2] != 2:
+        return False
+    generation = int.from_bytes(payload[12:16], 'big')
+    offset = int.from_bytes(payload[16:20], 'big')
+    length = int.from_bytes(payload[24:26], 'big')
+    session = stats['sessions'].setdefault(f'{transfer}:{generation}', [])
+    observation = [offset, length]
+    if observation not in session:
+        session.append(observation)
+    block = bytes(payload[8:20])
+    if block in blocks:
+        stats['resent'] += 1
+        return False
+    blocks.add(block)
+    stats['blocks'] = len(blocks)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--left', required=True)
@@ -33,7 +57,8 @@ def main():
     readers = {left: wire.KissReader(), right: wire.KissReader()}
     blocks = set()
     stats = dict(blocks=0, resent=0, dropped=0, begin_reply_dropped=0,
-                 tail_reply_dropped=0, contacts=0, param_pulls=0, param_reply_dropped=0)
+                 tail_reply_dropped=0, contacts=0, param_pulls=0, param_reply_dropped=0,
+                 sessions={}, begins=[])
     forwarded = 0
     skip = 0
     deaf_until = 0.0
@@ -72,18 +97,13 @@ def main():
                         lite = payload[0] == 1
                         request = lite and header['source'] == 19 and header['dport'] == 13
                         reply = lite and header['source'] == 16 and header['sport'] == 13
-                        if request and payload[1:3] == b'\x00\x02':
-                            block = payload[8:20]
-                            if block in blocks:
-                                stats['resent'] += 1
-                            else:
-                                blocks.add(block)
-                                stats['blocks'] = len(blocks)
-                                if (args.contacts and stats['contacts'] < 3
-                                        and len(blocks) >= 10 * (stats['contacts'] + 1)):
-                                    stats['contacts'] += 1
-                                    deaf_until = time.monotonic() + 2.0
-                                    drop = True
+                        if request and payload[1] == 0:
+                            new_block = observe_request(stats, blocks, payload)
+                            if (new_block and args.contacts and stats['contacts'] < 3
+                                    and len(blocks) >= 10 * (stats['contacts'] + 1)):
+                                stats['contacts'] += 1
+                                deaf_until = time.monotonic() + 2.0
+                                drop = True
                         if args.lossy and reply and payload[1] == 1 and payload[3] == 0:
                             if payload[2] == 1 and not stats['begin_reply_dropped']:
                                 stats['begin_reply_dropped'] = 1

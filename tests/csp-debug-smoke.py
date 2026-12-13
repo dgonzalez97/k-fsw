@@ -43,14 +43,14 @@ for invalid in 256 -1 text; do
         "CSP RDP trace: $invalid" 'CSP RDP trace: 2'
 done
 for value in 0 1; do
-    csp_exchange "$4" "$5" send_ground "param set $6 packet_trace $value"
-    csp_reply_has "$6:packet_trace = $value"
-    csp_exchange "$4" "$5" send_ground "param get $6 packet_trace"
-    csp_reply_has "$6:packet_trace = $value"
+    csp_exchange "$4" "$5" send_ground "param set $6 csp_packet_trace $value"
+    csp_reply_has "$6:csp_packet_trace = $value"
+    csp_exchange "$4" "$5" send_ground "param get $6 csp_packet_trace"
+    csp_reply_has "$6:csp_packet_trace = $value"
 done
 csp_refusal_check "$4" "$5" send_ground \
-    "param set $6 packet_trace 2" "param get $6 packet_trace" \
-    "param set: node $6 did not answer" "$6:packet_trace = 2" "$6:packet_trace = 1"
+    "param set $6 csp_packet_trace 2" "param get $6 csp_packet_trace" \
+    "param set: node $6 did not answer" "$6:csp_packet_trace = 2" "$6:csp_packet_trace = 1"
 csp_exchange "$4" "$5" send_ground "param set $6 log_level 3"
 csp_reply_has "$6:log_level = 3"
 csp_refusal_check "$4" "$5" send_ground \

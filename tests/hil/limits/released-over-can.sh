@@ -20,6 +20,7 @@ while [[ $# -gt 0 ]]; do
 	*) echo "unknown argument: $1" >&2; exit 2 ;;
 	esac
 done
+# shellcheck source=tests/hil/resources/board.sh
 source "$here/../resources/board.sh"
 if ! hil_board "$board_name" limits-can; then
 	echo "LIMITS CAN RESULT: NOT RUN - $hil_board_reason"
@@ -149,6 +150,9 @@ invoked() {
 	fail "the ground node did not receive exactly $expected commands"
 }
 invoked 0
+
+# The queue survives a reset; start from an empty one.
+board 'fbo sched clear' 'fbo_sched_clear: ok' || fail 'the queue would not clear'
 
 # A dwell of two: the first sweep past the bound counts, it does not release.
 board 'param set boot_delay_ms 2000' 'boot_delay_ms = 2000' || fail 'the crossing failed'

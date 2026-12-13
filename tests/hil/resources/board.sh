@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 
+# Callers consume the board settings, flash layout and failure reason.
+# shellcheck disable=SC2034
 hil_board() {
 	local board="$1" composition="$2" serial probe profiles
-	local repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+	local repo
+	repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 	hil_board_reason=""
 	case "$board" in
 	nucleo_l496zg)

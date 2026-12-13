@@ -19,9 +19,22 @@
 
 #define TIMEOUT_MS (CONFIG_KFSW_GNDWDT_TIMEOUT_S * 1000ULL)
 static uint64_t now_ms;
+static struct k_thread contact_thread;
+static struct k_thread snapshot_thread;
+K_THREAD_STACK_DEFINE(contact_stack, 2048);
+K_THREAD_STACK_DEFINE(snapshot_stack, 2048);
+K_SEM_DEFINE(clock_entered, 0, 1);
+K_SEM_DEFINE(clock_release, 0, 1);
+K_SEM_DEFINE(snapshot_entered, 0, 1);
+K_SEM_DEFINE(snapshot_done, 0, 1);
+static atomic_t pause_contact;
 
 uint64_t __wrap_kfsw_time_monotonic_ms(void)
 {
+	if ((k_current_get() == &contact_thread) && atomic_cas(&pause_contact, 1, 0)) {
+		k_sem_give(&clock_entered);
+		(void)k_sem_take(&clock_release, K_FOREVER);
+	}
 	return now_ms;
 }
 
@@ -105,7 +118,8 @@ static void feed(uint16_t node, const char *word, bool via_csp, enum kfsw_comman
 		struct kfsw_gndwdt_status status;
 		char reply[KFSW_COMMAND_MAX_DETAIL_SIZE];
 
-		kfsw_gndwdt_get_status(&status);
+		zassert_equal(kfsw_gndwdt_get_status(NULL), -EINVAL);
+		zassert_ok(kfsw_gndwdt_get_status(&status));
 		(void)snprintf(reply, sizeof(reply), "ground_wtd_cnt=%u ground_wtd_timeout=%u",
 			       status.remaining_s, status.timeout_s);
 		zassert_equal(strcmp(result.detail, reply), 0);
@@ -236,6 +250,51 @@ ZTEST(services_gndwdt, test_elapsed_time_survives_32_bit_wrap)
 	zassert_equal(kfsw_gndwdt_evaluate(), -ETIMEDOUT);
 }
 
+static void contact_writer(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	feed(7U, KFSW_GNDWDT_FEED_WORD, true, KFSW_COMMAND_OK);
+}
+
+static void status_reader(void *a, void *b, void *c)
+{
+	struct kfsw_gndwdt_status *status = a;
+
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	k_sem_give(&snapshot_entered);
+	zassert_ok(kfsw_gndwdt_get_status(status));
+	k_sem_give(&snapshot_done);
+}
+
+ZTEST(services_gndwdt, test_contact_and_status_share_timestamp_lock)
+{
+	struct kfsw_gndwdt_status status;
+
+	now_ms = UINT64_C(0x12345678ffffffff);
+	zassert_ok(kfsw_gndwdt_start());
+	now_ms += 1000U;
+	atomic_set(&pause_contact, 1);
+	k_thread_create(&contact_thread, contact_stack, K_THREAD_STACK_SIZEOF(contact_stack),
+			contact_writer, NULL, NULL, NULL, 5, 0, K_NO_WAIT);
+	zassert_ok(k_sem_take(&clock_entered, K_SECONDS(1)));
+	k_thread_create(&snapshot_thread, snapshot_stack, K_THREAD_STACK_SIZEOF(snapshot_stack),
+			status_reader, &status, NULL, NULL, 5, 0, K_NO_WAIT);
+	zassert_ok(k_sem_take(&snapshot_entered, K_SECONDS(1)));
+	int outcome = k_sem_take(&snapshot_done, K_MSEC(20));
+
+	/* Finish both threads before reporting a failed exclusion check. */
+	k_sem_give(&clock_release);
+	zassert_ok(k_thread_join(&contact_thread, K_SECONDS(1)));
+	zassert_ok(k_thread_join(&snapshot_thread, K_SECONDS(1)));
+	zassert_equal(outcome, -EAGAIN, "status escaped an unfinished timestamp update");
+	zassert_equal(status.since_contact_s, 0U);
+	zassert_equal(status.remaining_s, CONFIG_KFSW_GNDWDT_TIMEOUT_S);
+	zassert_equal(status.last_node, 7U);
+}
+
 ZTEST(services_gndwdt, test_stop_and_status_are_safe)
 {
 	zassert_equal(kfsw_gndwdt_stop(), -EALREADY);
@@ -324,7 +383,7 @@ ZTEST(services_gndwdt, test_expiry_resets_the_node_once)
 
 	zassert_ok(kfsw_boot_budget_refill());
 	store_fails = true;
-	zassert_equal(kfsw_boot_budget_start(false), -EIO);
+	zassert_equal(kfsw_boot_budget_set_left(0U), -EIO);
 	unsigned int writes_before_reset = store_writes;
 
 	zassert_ok(kfsw_gndwdt_start());

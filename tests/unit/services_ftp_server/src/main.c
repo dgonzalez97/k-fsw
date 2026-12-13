@@ -4,6 +4,7 @@
 #include <zephyr/fs/fs.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/crc.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
@@ -12,6 +13,10 @@
 
 #include "ftp_internal.h"
 #include "ftp_link.h"
+
+int legacy_ftp_encode(uint8_t *buffer, size_t capacity, const struct kfsw_ftp_message *message,
+		      size_t *encoded_size);
+int legacy_ftp_decode(const uint8_t *buffer, size_t size, struct kfsw_ftp_message *message);
 
 #define STORAGE_PARTITION_NODE DT_CHOSEN(kfsw_storage_partition)
 #define STORAGE_PARTITION_ID DT_FIXED_PARTITION_ID(STORAGE_PARTITION_NODE)
@@ -35,6 +40,7 @@ static struct {
 	unsigned int sends;
 	unsigned int releases;
 	struct kfsw_ftp_message response[MAX_RESPONSES];
+	uint8_t response_data[MAX_RESPONSES][KFSW_FTP_CHUNK_SIZE];
 } link_fake;
 
 int __wrap_kfsw_ftp_link_receive(struct kfsw_ftp_link *link, struct kfsw_ftp_link_frame *frame)
@@ -63,6 +69,12 @@ int __wrap_kfsw_ftp_link_send(struct kfsw_ftp_link *link, const struct kfsw_ftp_
 	ARG_UNUSED(link);
 	if (link_fake.sends < MAX_RESPONSES) {
 		link_fake.response[link_fake.sends] = *message;
+		if (message->data_size != 0U) {
+			memcpy(link_fake.response_data[link_fake.sends], message->data,
+			       message->data_size);
+			link_fake.response[link_fake.sends].data =
+				link_fake.response_data[link_fake.sends];
+		}
 	}
 	link_fake.sends++;
 	return 0;
@@ -103,6 +115,16 @@ static void given_request(uint8_t opcode, const char *path)
 
 static void serve(void)
 {
+	/* All legacy requests pass through the old client codec and new server
+	 * decoder. Static storage keeps borrowed payloads valid while serving. */
+	static uint8_t old_wire[KFSW_FTP_PROTOCOL_HEADER_SIZE + KFSW_FTP_MAX_PATH_SIZE +
+				KFSW_FTP_CHUNK_SIZE];
+	if (link_fake.request.opcode >= 1 && link_fake.request.opcode <= 17) {
+		size_t size;
+		zassert_ok(
+			legacy_ftp_encode(old_wire, sizeof(old_wire), &link_fake.request, &size));
+		zassert_ok(kfsw_ftp_protocol_decode(old_wire, size, &link_fake.request));
+	}
 	struct kfsw_ftp_link link = {.connection = NULL};
 
 	kfsw_ftp_serve_connection(&link);
@@ -602,4 +624,133 @@ ZTEST(kfsw_ftp_server, test_a_refused_request_is_given_back_too)
 
 	zassert_equal(link_fake.releases, 1U,
 		      "a request refused before it was served leaked its frame");
+}
+
+static void given_range(uint32_t offset, uint32_t length, uint32_t gap)
+{
+	given_request(KFSW_FTP_OP_GET_EXT_REQUEST, "/range.bin");
+	link_fake.request.flags = KFSW_FTP_FLAG_RANGE;
+	sys_put_be32(gap, link_fake.data);
+	sys_put_be32(offset, link_fake.data + 4);
+	sys_put_be32(length, link_fake.data + 8);
+	link_fake.request.data = link_fake.data;
+	link_fake.request.data_size = KFSW_FTP_OPTIONS_SIZE;
+}
+
+ZTEST(kfsw_ftp_server, test_range_is_exact_and_crc_covers_selected_bytes)
+{
+	static char content[501];
+	memset(content, 'x', sizeof(content) - 1);
+	content[10] = 'a';
+	content[209] = 'b';
+	write_file(KFSW_FTP_STORAGE_ROOT "/range.bin", content);
+	given_range(10, 200, 1);
+	serve();
+	zassert_equal(link_fake.sends, 4);
+	zassert_equal(link_fake.response[0].total_size, 200);
+	zassert_equal(link_fake.response[0].crc32, crc32_ieee((uint8_t *)content + 10, 200));
+	zassert_equal(link_fake.response[1].offset, 0);
+	zassert_equal(link_fake.response[1].data_size, 192);
+	zassert_mem_equal(link_fake.response[1].data, content + 10, 192);
+	zassert_equal(link_fake.response[2].offset, 192);
+	zassert_equal(link_fake.response[2].data_size, 8);
+	zassert_mem_equal(link_fake.response[2].data, content + 202, 8);
+	zassert_equal(link_fake.response[3].status, KFSW_FTP_STATUS_OK);
+	struct kfsw_ftp_status status;
+	zassert_ok(kfsw_ftp_status_local(true, &status));
+	zassert_false(status.active);
+	zassert_equal(status.bytes_done, 200);
+	zassert_equal(status.bytes_total, 200);
+	zassert_equal(status.last_error, 0);
+}
+
+ZTEST(kfsw_ftp_server, test_range_eof_empty_and_invalid_bounds)
+{
+	write_file(KFSW_FTP_STORAGE_ROOT "/range.bin", "0123456789");
+	given_range(10, 0, 0);
+	serve();
+	zassert_equal(link_fake.sends, 2);
+	zassert_equal(link_fake.response[0].crc32, 0);
+	zassert_equal(link_fake.response[1].status, KFSW_FTP_STATUS_OK);
+	const uint32_t offsets[] = {11, 9, UINT32_MAX, 0};
+	const uint32_t lengths[] = {0, 2, 2, CONFIG_KFSW_FTP_MAX_RANGE_BYTES + 1U};
+	for (size_t i = 0; i < ARRAY_SIZE(offsets); i++) {
+		given_range(offsets[i], lengths[i], 0);
+		serve();
+		zassert_equal(link_fake.sends, 1);
+		zassert_not_equal(link_fake.response[0].status, KFSW_FTP_STATUS_OK);
+	}
+}
+
+ZTEST(kfsw_ftp_server, test_extended_options_are_strict_and_readonly_stays_protected)
+{
+	given_range(0, 1, CONFIG_KFSW_FTP_MAX_GAP_MS + 1U);
+	serve();
+	zassert_equal(link_fake.response[0].status, KFSW_FTP_STATUS_INVALID_REQUEST);
+	given_range(0, 1, 0);
+	link_fake.request.data_size--;
+	serve();
+	zassert_equal(link_fake.response[0].status, KFSW_FTP_STATUS_INVALID_REQUEST);
+	given_range(0, 1, 0);
+	link_fake.request.flags |= KFSW_FTP_FLAG_RESUME;
+	serve();
+	zassert_equal(link_fake.response[0].status, KFSW_FTP_STATUS_INVALID_REQUEST);
+	given_request(KFSW_FTP_OP_PUT_EXT_REQUEST, "/hk/refuse");
+	link_fake.request.data = link_fake.data;
+	link_fake.request.data_size = KFSW_FTP_OPTIONS_SIZE;
+	serve();
+	zassert_equal(link_fake.response[0].status, KFSW_FTP_STATUS_READ_ONLY);
+	struct kfsw_ftp_status status;
+	zassert_ok(kfsw_ftp_status_local(true, &status));
+	zassert_false(status.active);
+	zassert_equal(status.last_error, -EROFS);
+}
+
+ZTEST(kfsw_ftp_server, test_status_reads_both_sides_without_disturbing_transfer)
+{
+	for (int side = 0; side < 2; side++) {
+		kfsw_ftp_status_begin(side, 0xabcdef);
+		kfsw_ftp_status_progress(side, 2, 10);
+		k_sleep(K_MSEC(10));
+		kfsw_ftp_status_progress(side, 5, 10);
+		given_request(KFSW_FTP_OP_STATUS_REQUEST, NULL);
+		link_fake.request.flags = side;
+		serve();
+		zassert_equal(link_fake.response[0].opcode, KFSW_FTP_OP_STATUS_RESPONSE);
+		zassert_equal(link_fake.response[0].flags, 1);
+		zassert_equal(link_fake.response[0].offset, 5);
+		zassert_equal(link_fake.response[0].total_size, 10);
+		zassert_true(link_fake.response[0].crc32 > 0);
+		zassert_equal(sys_get_be32(link_fake.response[0].data), 0xabcdef);
+		kfsw_ftp_status_end(side, -EIO);
+		given_request(KFSW_FTP_OP_STATUS_REQUEST, NULL);
+		link_fake.request.flags = side;
+		serve();
+		zassert_equal(link_fake.response[0].flags, 0);
+		zassert_equal((int32_t)sys_get_be32(link_fake.response[0].data + 4), -EIO);
+	}
+	given_request(KFSW_FTP_OP_STATUS_REQUEST, "/invalid");
+	serve();
+	zassert_equal(link_fake.response[0].status, KFSW_FTP_STATUS_INVALID_REQUEST);
+}
+
+ZTEST(kfsw_ftp_server, test_busy_acceptor_answers_status_while_worker_is_active)
+{
+	struct kfsw_ftp_link link = {0};
+	struct kfsw_ftp_status status;
+	kfsw_ftp_status_begin(true, 54321);
+	kfsw_ftp_status_progress(true, 20, 100);
+	given_request(KFSW_FTP_OP_STATUS_REQUEST, NULL);
+	link_fake.request.flags = 1;
+	kfsw_ftp_serve_busy_connection(&link);
+	zassert_equal(link_fake.response[0].opcode, KFSW_FTP_OP_STATUS_RESPONSE);
+	zassert_equal(link_fake.response[0].flags, 1);
+	zassert_equal(link_fake.response[0].offset, 20);
+	given_request(KFSW_FTP_OP_GET_EXT_REQUEST, "/range.bin");
+	kfsw_ftp_serve_busy_connection(&link);
+	zassert_equal(link_fake.response[0].status, KFSW_FTP_STATUS_BUSY);
+	zassert_ok(kfsw_ftp_status_local(true, &status));
+	zassert_true(status.active);
+	zassert_equal(status.request_id, 54321);
+	kfsw_ftp_status_end(true, 0);
 }

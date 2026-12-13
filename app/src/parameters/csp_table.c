@@ -1,6 +1,8 @@
 #include <errno.h>
 #include <stdint.h>
+#include <string.h>
 
+#include <csp/csp_error.h>
 #include <zephyr/sys/util.h>
 
 #include <kfsw/comms/csp.h>
@@ -28,8 +30,60 @@ static uint32_t csp_dropped;
 static uint8_t csp_interfaces;
 static uint8_t csp_router_running;
 
-/* Read-only: libcsp's active CIDR table cannot be replaced while routing. */
+/*
+ * Routes. libcsp's active CIDR table cannot be replaced while routing, so a write
+ * is stored and takes effect at the next boot (kfsw_csp_parameters_apply_routes()).
+ * Golden keeps the compiled routes only: the value is read-only there.
+ */
 static char csp_route_table[KFSW_CSP_ROUTE_TABLE_MAX_LENGTH + 1U] = CONFIG_KFSW_CSP_ROUTE_TABLE;
+
+#if !CONFIG_KFSW_GOLDEN_IMAGE
+static const char *compiled_routes(void)
+{
+	return (CONFIG_KFSW_CSP_ROUTE_TABLE[0] == '\0') ? "0/0 LOOP" : CONFIG_KFSW_CSP_ROUTE_TABLE;
+}
+
+/* Syntax only: interfaces are resolved when the routes are applied at boot. */
+static int validate_route_table(const char *text)
+{
+	if (text[0] == '\0') {
+		return 0; /* empty selects the compiled routes */
+	}
+	return kfsw_csp_route_table_syntax_check(text, NULL) == CSP_ERR_NONE ? 0 : -EINVAL;
+}
+#endif
+
+int kfsw_csp_parameters_apply_routes(void)
+{
+#if CONFIG_KFSW_GOLDEN_IMAGE
+	return 0; /* kfsw_csp_init() already loaded the compiled routes */
+#else
+	struct kfsw_param_value value = {.type = KFSW_PARAM_STRING};
+	int result;
+
+	if (csp_route_table[0] == '\0' || strcmp(csp_route_table, compiled_routes()) == 0) {
+		return 0;
+	}
+	result = kfsw_csp_route_table_apply(csp_route_table);
+	if (result == CSP_ERR_NONE) {
+		kfsw_log_info("Stored routes applied: %s", csp_route_table);
+		return 0;
+	}
+	kfsw_log_error("Stored routes rejected (%d); using compiled routes %s", result,
+		       compiled_routes());
+	result = kfsw_csp_route_table_apply(compiled_routes());
+	if (result != CSP_ERR_NONE) {
+		kfsw_log_error("Compiled routes could not be applied: %d", result);
+		return -EIO;
+	}
+	/* Put the stored value back to the compiled one, so the pending value says
+	   what is in effect; a persistent write is saved by the usual autosave. */
+	value.size = strlen(CONFIG_KFSW_CSP_ROUTE_TABLE) + 1U;
+	memcpy(value.text, CONFIG_KFSW_CSP_ROUTE_TABLE, value.size);
+	(void)kfsw_param_set("csp_route_table", &value);
+	return 0;
+#endif
+}
 
 static bool accumulate_interface(const struct kfsw_csp_interface_info *info, void *context)
 {
@@ -146,7 +200,7 @@ static void sample_counters(void)
 {
 	struct kfsw_csp_counters counters;
 
-	kfsw_csp_get_counters(&counters);
+	(void)kfsw_csp_get_counters(&counters);
 	csp_buffer_out = counters.buffer_out;
 	csp_conn_out = counters.conn_out;
 	csp_conn_ovf = counters.conn_overflow;
@@ -202,7 +256,7 @@ static void sample_router_running(void *value)
 {
 	struct kfsw_csp_info info;
 
-	kfsw_csp_get_info(&info);
+	(void)kfsw_csp_get_info(&info);
 	*(uint8_t *)value = info.router_running ? 1U : 0U;
 }
 
@@ -211,7 +265,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x00U,
 		.type = KFSW_PARAM_U32,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "tx_packets",
+		.name = "csp_tx_packets",
+		.former_name = "tx_packets",
 		.description = "Packets sent across every interface",
 		.value = &csp_tx_packets,
 		.default_value = {.u32 = 0U},
@@ -221,7 +276,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x04U,
 		.type = KFSW_PARAM_U32,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "rx_packets",
+		.name = "csp_rx_packets",
+		.former_name = "rx_packets",
 		.description = "Packets received across every interface",
 		.value = &csp_rx_packets,
 		.default_value = {.u32 = 0U},
@@ -231,7 +287,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x08U,
 		.type = KFSW_PARAM_U32,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "tx_errors",
+		.name = "csp_tx_errors",
+		.former_name = "tx_errors",
 		.description = "Transmit errors across every interface",
 		.value = &csp_tx_errors,
 		.default_value = {.u32 = 0U},
@@ -241,7 +298,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x0cU,
 		.type = KFSW_PARAM_U32,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "rx_errors",
+		.name = "csp_rx_errors",
+		.former_name = "rx_errors",
 		.description = "Receive errors across every interface",
 		.value = &csp_rx_errors,
 		.default_value = {.u32 = 0U},
@@ -251,7 +309,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x10U,
 		.type = KFSW_PARAM_U32,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "dropped",
+		.name = "csp_dropped",
+		.former_name = "dropped",
 		.description = "Packets dropped across every interface",
 		.value = &csp_dropped,
 		.default_value = {.u32 = 0U},
@@ -261,7 +320,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x14U,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "interfaces",
+		.name = "csp_interfaces",
+		.former_name = "interfaces",
 		.description = "Interfaces registered with the router",
 		.value = &csp_interfaces,
 		.default_value = {.u8 = 0U},
@@ -271,7 +331,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x16U,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "buffer_out",
+		.name = "csp_buffer_out",
+		.former_name = "buffer_out",
 		.description = "Times no packet buffer was free",
 		.value = &csp_buffer_out,
 		.default_value = {.u8 = 0U},
@@ -281,7 +342,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x17U,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "conn_out",
+		.name = "csp_conn_out",
+		.former_name = "conn_out",
 		.description = "Times no connection slot was free",
 		.value = &csp_conn_out,
 		.default_value = {.u8 = 0U},
@@ -291,7 +353,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x18U,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "conn_ovf",
+		.name = "csp_conn_ovf",
+		.former_name = "conn_ovf",
 		.description = "Packets dropped by a full connection queue",
 		.value = &csp_conn_ovf,
 		.default_value = {.u8 = 0U},
@@ -301,7 +364,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x19U,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "conn_noroute",
+		.name = "csp_conn_noroute",
+		.former_name = "conn_noroute",
 		.description = "Packets dropped with no route to the destination",
 		.value = &csp_conn_noroute,
 		.default_value = {.u8 = 0U},
@@ -311,7 +375,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x1aU,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "invalid_reply",
+		.name = "csp_invalid_reply",
+		.former_name = "invalid_reply",
 		.description = "Replies that matched no open connection",
 		.value = &csp_invalid_reply,
 		.default_value = {.u8 = 0U},
@@ -321,7 +386,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x1bU,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "last_error",
+		.name = "csp_last_error",
+		.former_name = "last_error",
 		.description = "Code of the last libcsp error",
 		.value = &csp_last_error,
 		.default_value = {.u8 = 0U},
@@ -331,7 +397,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x1cU,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "last_can_error",
+		.name = "csp_last_can_error",
+		.former_name = "last_can_error",
 		.description = "Code of the last CAN framing error",
 		.value = &csp_last_can_error,
 		.default_value = {.u8 = 0U},
@@ -341,7 +408,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x1dU,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_CONFIGURATION | KFSW_PARAM_FLAG_LIVE,
-		.name = "rdp_trace",
+		.name = "csp_rdp_trace",
+		.former_name = "rdp_trace",
 		.description = "RDP detail: 0 off, 1 errors, 2 with the protocol",
 		.value = &csp_rdp_trace,
 		.default_value = {.u8 = 0U},
@@ -353,7 +421,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x1eU,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_CONFIGURATION | KFSW_PARAM_FLAG_LIVE,
-		.name = "packet_trace",
+		.name = "csp_packet_trace",
+		.former_name = "packet_trace",
 		.description = "Packet dump: 0 off, 1 on",
 		.value = &csp_packet_trace,
 		.default_value = {.u8 = 0U},
@@ -365,9 +434,16 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x20U,
 		.type = KFSW_PARAM_STRING,
 		.capacity = KFSW_CSP_ROUTE_TABLE_MAX_LENGTH + 1U,
+#if !CONFIG_KFSW_GOLDEN_IMAGE
+		.flags = KFSW_PARAM_FLAG_CONFIGURATION | KFSW_PARAM_FLAG_PERSISTENT,
+		.description = "Routes in libcsp CIDR syntax; applied at the next boot",
+		.validate_text = validate_route_table,
+#else
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "route_table",
 		.description = "Compiled routes in libcsp CIDR syntax",
+#endif
+		.name = "csp_route_table",
+		.former_name = "route_table",
 		.value = csp_route_table,
 		.default_text = CONFIG_KFSW_CSP_ROUTE_TABLE,
 	},
@@ -375,7 +451,8 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.offset = 0x15U,
 		.type = KFSW_PARAM_U8,
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.name = "router_running",
+		.name = "csp_router_running",
+		.former_name = "router_running",
 		.description = "Whether the CSP router thread is running",
 		.value = &csp_router_running,
 		.default_value = {.u8 = 0U},

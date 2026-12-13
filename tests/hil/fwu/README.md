@@ -77,6 +77,53 @@ queue reduces queue exhaustion; it does not fix the native driver's failure
 to report a refused write. If CAN TX stops, restore an acknowledged bus and
 restart the ground process. Driver error handling and retry remain required.
 
+## Campaign with restoration
+
+`can-campaign.py` wraps `can-update.py` for a board whose starting flash must be
+put back. Install and confirm the baseline first, then run:
+
+```bash
+python k-fsw/tests/hil/fwu/can-campaign.py \
+  --baseline "$B/before/app/zephyr/zephyr.signed.bin" \
+  --image "$B/after/app/zephyr/zephyr.signed.bin" \
+  --stlink "$KFSW_STLINK_SERIAL" \
+  --output "$B/campaign-1" \
+  --ground "$B/ground/zephyr/zephyr.exe" \
+  --revision fwu-can-after \
+  --serial "$KFSW_DEBUG_SERIAL" \
+  --interface can0
+```
+
+It reads the whole 1 MiB over SWD and refuses to start the update unless the
+primary slot holds `--baseline`. After a passing update it reads the flash again
+and checks that the primary slot holds `--image`. Once the update has started,
+the backup is written back and compared byte for byte whether the update passed,
+failed or was interrupted. `campaign.json` records the baseline, candidate,
+backup and restored hashes. Its phase entries resolve the observed slot file to
+those captured image hashes, including completed phases before a failure.
+`update/phases.json` records the revision, observed confirm state and matching
+slot file for the baseline, FTP trial, revert, FWU lite trial and confirmation
+phases. If restoration fails, keep `backup.bin`. RTC backup
+registers, retained RAM, option bytes and external state are not part of the
+restored state. The byte comparison uses a readback captured while halted;
+booting afterwards may legitimately change persistent flash.
+
+Inputs must be distinct, nonempty signed images no larger than the 352 KiB
+primary slot. The wrapper captures private read-only copies before accessing
+hardware and passes the candidate copy to the updater. It rejects duplicate or
+conflicting image/output arguments and OpenOCD paths containing braces,
+backslashes or newlines. The Linux runner stops the updater process group and reaps the updater and
+any orphaned ground children before SWD restoration. SIGTERM and Ctrl+C produce failed records and
+restoration; further interrupts are ignored during cleanup and restoration.
+SIGKILL, host power loss and a disconnected probe cannot guarantee restoration.
+Keep the backup until a human has checked the bench state. This wrapper has
+software regression coverage; physical backup, update and restoration remain
+**HIL: NOT RUN**.
+
+Activation acceptance is followed by a bounded wait for target `state: ready`
+and `swap_scheduled: yes` before reboot. An unknown activation outcome fails the
+campaign and requires reconciliation rather than an activation retry.
+
 ## Reference-image load
 
 `can-acceptance.py` uses the existing CAN ground node and an explicitly selected
@@ -119,7 +166,7 @@ revision strings. These consistency checks do not attest installed bytes or
 prove the named sources produced the binary. Controlled build, installation and
 readback records establish that connection separately.
 
-The minimal load uses built-in `node_id`, read-only `status 2`, verified 4,096-byte
+The minimal load uses built-in `board_node_id`, read-only `status 2`, verified 4,096-byte
 FTP file round trips and primary-slot downloads. It issues no HK, temperature,
 UTC-setting or timing-probe commands. It changes the target test file
 `/soak.bin`; preserve and restore filesystem state through the bench campaign.
@@ -133,6 +180,12 @@ a short requested run extended by an in-flight transfer. There is no dependency
 on the temperature example. The fixture records HK settings before and after, then
 stops the periods and beacon. It does not restore overwritten report definitions
 or their persisted state; back up and restore the bench state separately.
+
+Before the load and the OBC housekeeping setup, the fixture times 20 PARAM and
+status reads with no file transfer of its own. `soak.json` records the conditions
+under `idle` and the maxima under `idle_param` and `idle_control` in
+`operations`. Target services run as found, including persisted housekeeping
+periods.
 
 A ground console serialises commands. PARAM and status latency is therefore
 measured between completed transfers, not during concurrent FTP. Measurements
@@ -199,9 +252,9 @@ still boots and reads back unchanged. Resets happen between flash operations;
 this does not test loss of power during an individual erase/program pulse.
 Golden storage and the primary slot are never selected by the probes.
 
-The update script leaves its confirmed candidate running. Neither script restores
-the original complete target flash automatically. Preserve the actual starting
-flash and verify restoration separately, including after failures.
+The update script leaves its confirmed candidate running; use `can-campaign.py`
+to restore the starting flash after an update. The load and interruption runner
+does not restore it. Preserve and verify that flash separately.
 
 Add `flight-diagnostics.conf` to the flight configuration and pass `--stack-check`
 to `can-update.py` to record stack high-water marks after candidate PARAM requests.
@@ -224,3 +277,104 @@ Check `ip -details -statistics link show can0` before transmitting.
 Require `ERROR-ACTIVE`, bitrate 500000 and `qlen 1000` or higher; record the
 error counters too. Repeat `can-up.sh` after an adapter reset to restore the
 queue length.
+
+## Hosted staging recovery (H2)
+
+All eight between-operation checkpoints have native_sim analogues. Each Robot
+case runs `tests/fwu-smoke.py` through the production FTP or FWU-lite path over
+PTY KISS, using the existing `probes.conf` on the receiver only. No physical
+hardware is needed. The receiver has MCUboot disabled and a 512-byte stream
+buffer; the deterministic candidate contains 131,089 bytes.
+
+| Checkpoint | FTP Robot case | Lite Robot case |
+| --- | --- | --- |
+| First erased page | Hosted FTP Update Recovers After Erased Page 1 | Hosted Lite Update Recovers After Erased Page 1 |
+| Eightieth erased page | Hosted FTP Update Recovers After Erased Page 80 | Hosted Lite Update Recovers After Erased Page 80 |
+| 512 committed bytes | Hosted FTP Update Recovers After Written Byte 512 | Hosted Lite Update Recovers After Written Byte 512 |
+| 65,536 committed bytes | Hosted FTP Update Recovers After Written Byte 65536 | Hosted Lite Update Recovers After Written Byte 65536 |
+
+From the workspace root, build the exact images without starting either node:
+
+```bash
+./.venv/bin/python k-fsw/tests/fwu-smoke.py --protocol ftp --interrupt erase-1 --build-only
+./.venv/bin/python k-fsw/tests/fwu-smoke.py --protocol lite --interrupt write-65536 --build-only
+./k-fsw/tests/hil/run.sh --dryrun --include interrupted
+```
+
+The four checkpoints share an image per protocol; the cut is armed at runtime.
+For runtime execution in the parent environment:
+
+```bash
+./k-fsw/tests/hil/run.sh --include softwareANDfwuANDinterrupted
+./.venv/bin/python k-fsw/tools/ci/robot-counts.py build/robot/software/output.xml \
+  --required k-fsw/tests/requirements/software.json
+```
+
+The second command applies to the complete `tools/ci/robot.sh` software output,
+which also contains the existing required startup and persistence cases. CI's
+ROBOT job requires all eight interrupted cases to PASS; absent cases and SKIPs
+fail the required-selection check. Do not set `KFSW_FWU_TEST_IMAGE` for these
+cases. `--lossy` and `--contacts` remain separate link-loss regressions and
+cannot be combined with a flash checkpoint.
+
+Each cut requires its exact marker and offset, followed by new native restart,
+ready and successful-service markers. The bridge is stopped at the cut. Only
+after the interrupted sender terminates within its deadline and the new PTY is
+found may the bridge reconnect. While still isolated, local status must be
+idle with zero received bytes and no scheduled swap; lite must also report
+zero identity, generation and committed session bytes. The entire persisted
+secondary slot must match the exact erased extent or committed candidate
+prefix. FTP may report an unknown interrupted PUT outcome; the local restart
+and flash checks establish the stored state before recovery.
+
+After reconnecting a lite erase case, queued BEGIN retries may create a new
+empty receiving session. It must have the interrupted BEGIN's transfer ID,
+the first post-restart generation, and the candidate's exact size, CRC32 and
+SHA-256, with zero received and committed bytes, zero actual CRC and no swap.
+Only erase cases accept this replay; write cases still require idle. The
+missing-file probe must leave the entire observed session unchanged. The next
+upload completes that candidate from the start. Lite must reject activation
+before verification, verify explicitly, then activate once; an unknown outcome
+is reconciled through local ready status without retrying activation.
+
+Final status must report no scheduled swap. Byte-for-byte slot readback, CRC32,
+SHA-256 and remote byte-count/CRC parameters must match. Seeded primary and
+adjacent guards are compared after the cut and recovery. Boot-budget and
+filesystem regions are excluded because startup and uploads legitimately write
+them. These guards establish containment, not bootability.
+
+Robot retains evidence beneath `${OUTPUT DIR}/fwu-interrupted`, including node,
+bridge and build logs, resolved configs, executable/DTS/candidate hashes,
+`interruption.json`, `result.json` with elapsed time, and baseline/interrupted/
+recovered flash snapshots. The interruption bridge statistics and recovery
+statistics are separate. Lite records block offsets and lengths by transfer ID
+and generation. FTP captures the successful PUT's nonzero request ID from
+`ftp status client` immediately after completion, with idle state, exact byte
+counts and zero last error. The bridge records FTP offsets and lengths per
+request, bound to node 19, destination 16, port 9, `firmware.bin`, image size and
+CRC32. The completed request or target session must contain exactly the expected
+block set, including the final short block; queued stale blocks and retries
+remain visible in aggregate statistics. For the deterministic candidate this
+requires 820 lite blocks, while FTP still requires exactly 683. A failed
+assertion keeps the evidence and fails the case; no missing checkpoint is
+accepted as a skip. Measured case durations must come from runtime evidence;
+build-only and dry-run checks provide no such result.
+
+After reconnecting, at most three ping transactions must establish reachability.
+A queued reconnect burst can exhaust KISS admission and drop the first probe;
+the recorded attempt count distinguishes that loss from a successful first
+response. No delay or queue flush is used, and three unanswered probes fail.
+
+The requirement links are partial: KFSW-BOOT-003 and KFSW-FWU-001 cover offset
+placement and containment, KFSW-FWU-002 stored integrity, KFSW-FWU-009 discarded
+RAM session state with partial flash retained, and KFSW-FWU-015 flight-status
+readback. FTP additionally links KFSW-FWU-006 reserved-name routing. Existing
+flash-error, ownership, digest-failure and Golden-update gaps remain unchanged.
+
+All eight complete physical outcomes remain bench-only: actual boot selection,
+trial, unconfirmed revert, confirmed persistence, boot-attempt consumption and
+electrical cuts during erase/program pulses. Hosted staging does not close
+KFSW-BOOT-004, KFSW-BOOT-006 or KFSW-BOOT-012. The native 4 KiB erase geometry
+does not model STM32 flash timing. Physical CAN and required UART/KISS
+acceptance, Golden preservation and the human-operated power-cut campaign
+remain separate. **HIL: NOT RUN** for this hosted suite.

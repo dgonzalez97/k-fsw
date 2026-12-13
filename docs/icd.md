@@ -1,5 +1,7 @@
 # Interface control document {#icd}
 
+ICD version 2 (`KFSW_ICD_VERSION`, readable on a node as `param_icd_version`). A renamed parameter is listed with the name it had, which a node still accepts.
+
 Every shell command, remote command and parameter the sources define. Read from the sources and not from a running image, so an interface a particular configuration switches off is still described. The `Built when` column names the condition that has to hold for it to be in an image.
 
 Mode letters: `r` read only, `w` writable, `p` kept across a reset, `b` write applied at next boot (without `b`, applied immediately), `c` operator configuration, `i` system identity, `d` diagnostic, `o` owner persists it, `l` applied live, `n` local writes only.
@@ -22,7 +24,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `comms can test` | 1 | Ping a node through CAN: test &lt;node&gt; | always | `k-fsw/app/src/shell/shell_can.c` |
 | `comms uart` | 0 | CSP over UART, KISS framed. | always | `k-fsw/app/src/shell/shell_uart.c` |
 | `comms uart info` | 0 | Show each dedicated CSP UART status | always | `k-fsw/app/src/shell/shell_uart.c` |
-| `comms uart test` | 1 | Ping a node through a UART: test &lt;node&gt; | always | `k-fsw/app/src/shell/shell_uart.c` |
+| `comms uart test` | 0-1 | Test one UART link: test [interface] | always | `k-fsw/app/src/shell/shell_uart.c` |
 | `comms uhf` | 0 | UHF radio diagnostics. | always | `kfsw-modules/radio-uhf/src/radio_uhf.c` |
 | `comms uhf connect` | 0 | Establish radio sessions with the configured partner node. | always | `kfsw-modules/radio-uhf/src/radio_uhf.c` |
 | `comms uhf status` | 0 | Show configured UHF radio identity and status. | always | `kfsw-modules/radio-uhf/src/radio_uhf.c` |
@@ -55,11 +57,12 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `fbo status` | 0 | Show what a procedure has done | always | `k-fsw/app/src/shell/shell_fbo.c` |
 | `ftp` | - | File transfer. Without a node, this node. | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp generate` | 2 | Create deterministic local data: generate &lt;path&gt; &lt;bytes 0..32768&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
-| `ftp get` | 3 | Download from a remote node: get &lt;node&gt; &lt;remote&gt; &lt;local&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
+| `ftp get` | 3-6 | Download from a remote node: get &lt;node&gt; &lt;remote&gt; &lt;local&gt; [gap_ms [offset length]] | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp ls` | 0-2 | List a directory: ls [node] [path] | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp mkdir` | 1-2 | Create a directory: mkdir [node] &lt;path&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
-| `ftp put` | 3 | Upload to a remote node: put &lt;node&gt; &lt;local&gt; &lt;remote&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
+| `ftp put` | 3-4 | Upload to a remote node: put &lt;node&gt; &lt;local&gt; &lt;remote&gt; [gap_ms] | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp rm` | 1-2 | Remove a file or empty directory: rm [node] &lt;path&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
+| `ftp status` | 1-2 | status [node] &lt;client\|server&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp stat` | 1-2 | Show metadata: stat [node] &lt;path&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp verify` | 2 | Compare two local files: verify &lt;first&gt; &lt;second&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `fwu` | - | Firmware update. | always | `k-fsw/app/src/shell/shell_fwu.c` |
@@ -68,6 +71,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `fwu finish` | 0 | Verify the image and offer it to the bootloader | always | `k-fsw/app/src/shell/shell_fwu.c` |
 | `fwu status` | 0 | Show update state and slot geometry | always | `k-fsw/app/src/shell/shell_fwu.c` |
 | `fwu_lite` | - | Resumable firmware upload. | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
+| `fwu_lite golden` | 1 | Replace Golden from verified stage: golden &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite abort` | 1 | Erase this sender's transfer: abort &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite flash` | 1 | Activate a validated image: flash &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite send` | 2 | Upload or resume: send &lt;node&gt; &lt;path&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
@@ -81,12 +85,15 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `gndwdt timeout` | 1 | Set the silence allowed: timeout &lt;seconds&gt; | always | `k-fsw/app/src/shell/shell_gndwdt.c` |
 | `golden` | - | Recovery image and the startups left before it. | always | `k-fsw/app/src/shell/shell_golden.c` |
 | `golden status` | 0 | Whether the golden partition holds an image | always | `k-fsw/app/src/shell/shell_golden.c` |
-| `golden install` | 1-2 | Install it and restart: install [node] &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_golden.c` |
+| `golden enter` | 1-2 | Enter recovery and restart: enter [node] &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_golden.c` |
 | `golden attempts` | 0-1 | Startups left before recovery: attempts [count] | always | `k-fsw/app/src/shell/shell_golden.c` |
 | `health` | - | Health monitoring. | always | `k-fsw/app/src/shell/shell_health.c` |
+| `health block-workqueue` | 0-1 | Block the system workqueue until reset: block-workqueue confirm | always | `k-fsw/app/src/shell/shell_health.c` |
 | `health list` | 0 | Show each watched component and its deadline | always | `k-fsw/app/src/shell/shell_health.c` |
 | `health report` | 1 | Report a component alive: report &lt;handle&gt; | always | `k-fsw/app/src/shell/shell_health.c` |
+| `health startup` | 0 | Show the startup phase and current stage | always | `k-fsw/app/src/shell/shell_health.c` |
 | `health status` | 0 | Show whether the watchdog is being fed, and why | always | `k-fsw/app/src/shell/shell_health.c` |
+| `health timing` | 0 | Print startup and supervision timing samples | always | `k-fsw/app/src/shell/shell_health.c` |
 | `health watch` | 0-3 | Watch a component nothing reports: watch &lt;name&gt; &lt;ms&gt; confirm | always | `k-fsw/app/src/shell/shell_health.c` |
 | `hk` | - | Housekeeping: collect a set of values in one pass. | always | `k-fsw/app/src/shell/shell_hk.c` |
 | `hk save` | 0 | Save settings; replace a rejected snapshot | always | `k-fsw/app/src/shell/shell_hk.c` |
@@ -161,32 +168,34 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 
 ## Command registry
 
-What a ground station or another node can ask this one to run over CSP. `Claim` marks a command that changes something and may only be sent by a caller that already holds the right to.
+What a ground station or another node can ask this one to run over CSP. `Claim` marks a command that changes something and may only be sent by a caller that already holds the right to. `Authority` names the configured ingress policy for an irreversible effect. See [command authority](services/index.md#authority-for-irreversible-commands) for defaults, refusal telemetry and outcome reconciliation.
 
-| ID | Command | Args | Claim | What it does | Built when | Defined in |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | `noop` | 0 | - | Round trip with no effect. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 2 | `info` | 0 | - | Report uptime and storage state. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 3 | `reboot` | 1 | yes | Reset this node after a short delay: reboot &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 4 | `event_stats` | 0 | - | Report event record counters. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 5 | `event_tail` | 1 | - | Read one recorded event by age, newest is 0. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 6 | `hk_define` | 2 | yes | Name what a report collects: &lt;report&gt; "[class=N] [node:]table:offset ...". | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 7 | `hk_period` | 2 | yes | Collect repeatedly: hk_period &lt;report&gt; &lt;ms&gt;, 0 to stop. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 8 | `hk_clear` | 1 | yes | Forget a report: hk_clear &lt;report&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 9 | `journal_stats` | 0 | - | Read persistent journal status. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 10 | `journal_tail` | 1 | - | Read a journal event by age, newest is 0. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 11 | `journal_time` | 1 | - | Read a journal event's sequence and time by age. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 16 | `ground_wtd` | 1 | yes | Ground watchdog: get, or KFSWWSFK to feed over CSP. | always | `kfsw-services/src/gndwdt/gndwdt.c` |
-| 20 | `fbo_run` | 1 | yes | Carry out a procedure: fbo_run &lt;name&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
-| 21 | `fbo_sched_add` | 3 | yes | Release a command later: fbo_sched_add &lt;+s\|&#64;utc&gt; &lt;node&gt; "&lt;command&gt;". | always | `kfsw-services/src/fbo/fbo_commands.c` |
-| 22 | `fbo_sched_cancel` | 1 | yes | Cancel a scheduled entry: fbo_sched_cancel &lt;index&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
-| 23 | `fbo_sched_clear` | 0 | yes | Empty the queue; a release in flight finishes. | always | `kfsw-services/src/fbo/fbo_commands.c` |
-| 24 | `golden_install` | 1 | yes | Install the recovery image and restart: golden_install &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 40 | `gpredict_select` | 1 | yes | Judge the next bearing by a profile: gpredict_select &lt;index&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
-| 41 | `gpredict_enable` | 2 | yes | Allow or forbid selecting a profile: gpredict_enable &lt;index&gt; &lt;1\|0&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
-| 42 | `gpredict_park` | 0 | yes | Send the antenna to its park position now. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
-| 43 | `gpredict_clear` | 0 | yes | Clear a tracker fault and park. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
-| 64 | `temp_clear` | 0 | yes | Zero the temperature read, failure and alarm counters. | always | `kfsw-modules/temperature-sensor-example/src/temperature_sensor_example_commands.c` |
+| ID | Command | Args | Claim | Authority | What it does | Built when | Defined in |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `noop` | 0 | - | - | Round trip with no effect. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 2 | `info` | 0 | - | - | Report uptime and storage state. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 3 | `reboot` | 1 | yes | reboot | Reset this node after a short delay: reboot &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 4 | `event_stats` | 0 | - | - | Report event record counters. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 5 | `event_tail` | 1 | - | - | Read one recorded event by age, newest is 0. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 6 | `hk_define` | 2 | yes | - | Name what a report collects: &lt;report&gt; "[class=N] [node:]table:offset ...". | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 7 | `hk_period` | 2 | yes | - | Collect repeatedly: hk_period &lt;report&gt; &lt;ms&gt;, 0 to stop. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 8 | `hk_clear` | 1 | yes | - | Forget a report: hk_clear &lt;report&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 9 | `journal_stats` | 0 | - | - | Read persistent journal status. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 10 | `journal_tail` | 1 | - | - | Read a journal event by age, newest is 0. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 11 | `journal_time` | 1 | - | - | Read a journal event's sequence and time by age. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 12 | `journal_admission` | 0 | - | - | Read journal admission losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 13 | `journal_retention` | 0 | - | - | Read journal rotation losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 16 | `ground_wtd` | 1 | yes | - | Ground watchdog: get, or KFSWWSFK to feed over CSP. | always | `kfsw-services/src/gndwdt/gndwdt.c` |
+| 20 | `fbo_run` | 1 | yes | - | Carry out a procedure: fbo_run &lt;name&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
+| 21 | `fbo_sched_add` | 3 | yes | - | Release a command later: fbo_sched_add &lt;+s\|&#64;utc&gt; &lt;node&gt; "&lt;command&gt;". | always | `kfsw-services/src/fbo/fbo_commands.c` |
+| 22 | `fbo_sched_cancel` | 1 | yes | - | Cancel a scheduled entry: fbo_sched_cancel &lt;index&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
+| 23 | `fbo_sched_clear` | 0 | yes | - | Empty the queue; a release in flight finishes. | always | `kfsw-services/src/fbo/fbo_commands.c` |
+| 24 | `golden_enter` | 1 | yes | activation | Enter recovery in place and restart: golden_enter &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 40 | `gpredict_select` | 1 | yes | - | Judge the next bearing by a profile: gpredict_select &lt;index&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
+| 41 | `gpredict_enable` | 2 | yes | - | Allow or forbid selecting a profile: gpredict_enable &lt;index&gt; &lt;1\|0&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
+| 42 | `gpredict_park` | 0 | yes | - | Send the antenna to its park position now. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
+| 43 | `gpredict_clear` | 0 | yes | - | Clear a tracker fault and park. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
+| 64 | `temp_clear` | 0 | yes | - | Zero the temperature read, failure and alarm counters. | always | `kfsw-modules/temperature-sensor-example/src/temperature_sensor_example_commands.c` |
 
 ## Parameter tables
 
@@ -198,14 +207,14 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 4 | `csp` | 17 | CSP counters and the route table | always | `k-fsw/app/src/parameters/csp_table.c` |
 | 5 | `storage` | 4 | Filesystem size, free space, mount | always | `k-fsw/app/src/parameters/storage_table.c` |
 | 6 | `watchdog` | 7 | Hardware watchdog timing and feeds | always | `k-fsw/app/src/parameters/watchdog_table.c` |
-| 25 | `log` | 7 | Log levels, colour and counters | always | `kfsw-services/src/log.c` |
-| 26 | `param` | 11 | Parameter counts and snapshot saves | always | `kfsw-services/src/param-parameters/param_table.c` |
-| 27 | `event` | 5 | Event record counters | always | `kfsw-services/src/event-parameters/event_table.c` |
-| 28 | `command` | 7 | Command counters, timeout and echo | always | `kfsw-services/src/command-parameters/command_table.c` |
+| 25 | `log` | 9 | Log levels, colour and counters | always | `kfsw-services/src/log.c` |
+| 26 | `param` | 12 | Parameter counts and snapshot saves | always | `kfsw-services/src/param-parameters/param_table.c` |
+| 27 | `event` | 6 | Event record counters | always | `kfsw-services/src/event-parameters/event_table.c` |
+| 28 | `command` | 8 | Command counters, timeout and echo | always | `kfsw-services/src/command-parameters/command_table.c` |
 | 29 | `ftp` | 7 | File transfers and limits | always | `kfsw-services/src/ftp-parameters/ftp_table.c` |
-| 30 | `fwu` | 13 | Firmware update state and checks | always | `kfsw-services/src/fwu-parameters/fwu_table.c` |
-| 31 | `health` | 15 | Health monitor and watchdog feeds | always | `kfsw-services/src/health-parameters/health_table.c` |
-| 32 | `boot` | 14 | Running image, revisions, restarts | always | `kfsw-services/src/boot-parameters/boot_table.c` |
+| 30 | `fwu` | 19 | Firmware update state and checks | always | `kfsw-services/src/fwu-parameters/fwu_table.c` |
+| 31 | `health` | 17 | Health monitor and watchdog feeds | always | `kfsw-services/src/health-parameters/health_table.c` |
+| 32 | `boot` | 16 | Running image, revisions, restarts | always | `kfsw-services/src/boot-parameters/boot_table.c` |
 | 33 | `hk` | 14 | Housekeeping reports and counters | always | `kfsw-services/src/hk-parameters/hk_table.c` |
 | 34 | `fbo` | 19 | Procedure runs, progress and the time-tagged queue | always | `kfsw-services/src/fbo-parameters/fbo_table.c` |
 | 35 | `gndwdt` | 8 | Ground watchdog countdown | always | `kfsw-services/src/gndwdt-parameters/gndwdt_table.c` |
@@ -217,60 +226,60 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 50 | `radio_uhf` | 17 | UHF radio identity, link and encryption | always | `kfsw-modules/radio-uhf/parameters/radio_uhf_table.c` |
 | 51 | `temp_example` | 7 | Die temperature readings and alarm | always | `kfsw-modules/temperature-sensor-example/parameters/temperature_sensor_example_table.c` |
 | 52 | `gpredict` | 19 | Pass tracking state, bearings and grace period | always | `kfsw-modules/gpredict/parameters/gpredict_table.c` |
-| 67 | `hw_test` | 5 | Button presses and LED controls | always | `kfsw-modules/button-test/parameters/button_test_table.c` |
+| 67 | `button` | 5 | Button presses and LED controls | always | `kfsw-modules/button-test/parameters/button_test_table.c` |
 
 ## Parameters
 
 | Table | Offset | Name | Type | Mode | Unit | Holds |
-| --- | --- | --- | --- | --- | --- | --- |
-| `board` | 0x00 | `node_id` | u16 | ri | - | CSP address this node is running as |
-| `board` | 0x10 | `uid` | str | ri | - | Unit identity, as reported by csp ident |
-| `board` | 0x40 | `hw_id` | str | ri | - | Identifier this unit's silicon was manufactured with |
-| `board` | 0x20 | `model` | str | ri | - | Composition this build identifies as |
-| `board` | 0x30 | `revision` | str | ri | - | Build revision, as reported by csp ident |
-| `board` | 0x02 | `csp_enabled` | u8 | ri | - | Whether CSP is composed into this build |
-| `board` | 0x05 | `can_enabled` | u8 | ri | - | Whether the CAN interface is composed |
-| `board` | 0x0c | `can_speed` | u32 | wl | - | CAN bps before routing: 125000, 250000, 500000, 800000, 1000000 |
-| `board` | 0x03 | `kiss_enabled` | u8 | ri | - | Whether the KISS interface is composed |
-| `board` | 0x04 | `reset_cause` | KFSW_PARAM_X32 | ri | - | Reset cause latched at boot |
-| `board` | 0x08 | `shell_enabled` | u8 | ri | - | Whether the debug shell is composed |
-| `board` | 0x09 | `storage_enabled` | u8 | ri | - | Whether persistent storage is composed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `board` | 0x00 | `board_node_id` (was `node_id`) | u16 | ri | - | CSP address this node is running as |
+| `board` | 0x10 | `board_uid` (was `uid`) | str | ri | - | Unit identity, as reported by csp ident |
+| `board` | 0x40 | `board_hw_id` (was `hw_id`) | str | ri | - | Identifier this unit's silicon was manufactured with |
+| `board` | 0x20 | `board_model` (was `model`) | str | ri | - | Composition this build identifies as |
+| `board` | 0x30 | `board_revision` (was `revision`) | str | ri | - | Build revision, as reported by csp ident |
+| `board` | 0x02 | `board_csp_enabled` (was `csp_enabled`) | u8 | ri | - | Whether CSP is composed into this build |
+| `board` | 0x05 | `board_can_enabled` (was `can_enabled`) | u8 | ri | - | Whether the CAN interface is composed |
+| `board` | 0x0c | `board_can_speed` (was `can_speed`) | u32 | wl | - | CAN bps before routing: 125000, 250000, 500000, 800000, 1000000 |
+| `board` | 0x03 | `board_kiss_enabled` (was `kiss_enabled`) | u8 | ri | - | Whether the KISS interface is composed |
+| `board` | 0x04 | `board_reset_cause` (was `reset_cause`) | KFSW_PARAM_X32 | ri | - | Reset cause latched at boot |
+| `board` | 0x08 | `board_shell_enabled` (was `shell_enabled`) | u8 | ri | - | Whether the debug shell is composed |
+| `board` | 0x09 | `board_storage_enabled` (was `storage_enabled`) | u8 | ri | - | Whether persistent storage is composed |
 | `system` | 0x10 | `reboot_pin` | str | wpbc | - | Digits a remote reboot must quote, 1 to 8 of them |
 | `system` | 0x00 | `boot_delay_ms` | u16 | wpbc | ms | Delay before services start on the next boot |
 | `system` | 0x02 | `app_report_ms` | u16 | wpcl | ms | How often the application thread reports it is running |
-| `telemetry` | 0x00 | `uptime_s` | u32 | r | s | Seconds since boot |
-| `telemetry` | 0x04 | `fs_total_kb` | u32 | r | kB | Filesystem capacity, or zero while unmounted |
-| `telemetry` | 0x08 | `fs_free_kb` | u32 | r | kB | Filesystem space available, or zero while unmounted |
-| `telemetry` | 0x0c | `csp_buf_free` | u16 | r | - | CSP buffers available to the router |
-| `telemetry` | 0x0e | `fs_mounted` | u8 | r | - | Whether the filesystem is mounted and usable |
-| `csp` | 0x00 | `tx_packets` | u32 | r | - | Packets sent across every interface |
-| `csp` | 0x04 | `rx_packets` | u32 | r | - | Packets received across every interface |
-| `csp` | 0x08 | `tx_errors` | u32 | r | - | Transmit errors across every interface |
-| `csp` | 0x0c | `rx_errors` | u32 | r | - | Receive errors across every interface |
-| `csp` | 0x10 | `dropped` | u32 | r | - | Packets dropped across every interface |
-| `csp` | 0x14 | `interfaces` | u8 | r | - | Interfaces registered with the router |
-| `csp` | 0x16 | `buffer_out` | u8 | r | - | Times no packet buffer was free |
-| `csp` | 0x17 | `conn_out` | u8 | r | - | Times no connection slot was free |
-| `csp` | 0x18 | `conn_ovf` | u8 | r | - | Packets dropped by a full connection queue |
-| `csp` | 0x19 | `conn_noroute` | u8 | r | - | Packets dropped with no route to the destination |
-| `csp` | 0x1a | `invalid_reply` | u8 | r | - | Replies that matched no open connection |
-| `csp` | 0x1b | `last_error` | u8 | r | - | Code of the last libcsp error |
-| `csp` | 0x1c | `last_can_error` | u8 | r | - | Code of the last CAN framing error |
-| `csp` | 0x1d | `rdp_trace` | u8 | wcl | - | RDP detail: 0 off, 1 errors, 2 with the protocol |
-| `csp` | 0x1e | `packet_trace` | u8 | wcl | - | Packet dump: 0 off, 1 on |
-| `csp` | 0x20 | `route_table` | str | r | - | Compiled routes in libcsp CIDR syntax |
-| `csp` | 0x15 | `router_running` | u8 | r | - | Whether the CSP router thread is running |
-| `storage` | 0x00 | `total_kb` | u32 | r | kB | Filesystem capacity, or zero while unmounted |
-| `storage` | 0x04 | `free_kb` | u32 | r | kB | Filesystem space available, or zero while unmounted |
-| `storage` | 0x08 | `used_pct` | u8 | r | % | Filesystem space in use, or zero while unmounted |
-| `storage` | 0x09 | `mounted` | u8 | r | - | Whether the volume is mounted and usable |
-| `watchdog` | 0x00 | `timeout_ms` | u32 | r | ms | Timeout installed in hardware at initialization |
-| `watchdog` | 0x04 | `feed_interval_ms` | u32 | r | ms | Interval the keep-alive feeds at |
-| `watchdog` | 0x08 | `feeds` | u32 | r | - | Feeds issued since boot; saturates |
-| `watchdog` | 0x0c | `since_feed_ms` | u32 | r | ms | Milliseconds since the most recent feed |
-| `watchdog` | 0x10 | `state` | u8 | r | - | Watchdog lifecycle state |
-| `watchdog` | 0x11 | `device_bound` | u8 | r | - | Whether a watchdog device was bound at initialization |
-| `watchdog` | 0x12 | `keepalive_owned` | u8 | r | - | Whether the platform keep-alive is the one feeding |
+| `telemetry` | 0x00 | `tm_uptime_s` (was `uptime_s`) | u32 | r | s | Seconds since boot |
+| `telemetry` | 0x04 | `tm_fs_total_kb` (was `fs_total_kb`) | u32 | r | kB | Filesystem capacity, or zero while unmounted |
+| `telemetry` | 0x08 | `tm_fs_free_kb` (was `fs_free_kb`) | u32 | r | kB | Filesystem space available, or zero while unmounted |
+| `telemetry` | 0x0c | `tm_csp_buf_free` (was `csp_buf_free`) | u16 | r | - | CSP buffers available to the router |
+| `telemetry` | 0x0e | `tm_fs_mounted` (was `fs_mounted`) | u8 | r | - | Whether the filesystem is mounted and usable |
+| `csp` | 0x00 | `csp_tx_packets` (was `tx_packets`) | u32 | r | - | Packets sent across every interface |
+| `csp` | 0x04 | `csp_rx_packets` (was `rx_packets`) | u32 | r | - | Packets received across every interface |
+| `csp` | 0x08 | `csp_tx_errors` (was `tx_errors`) | u32 | r | - | Transmit errors across every interface |
+| `csp` | 0x0c | `csp_rx_errors` (was `rx_errors`) | u32 | r | - | Receive errors across every interface |
+| `csp` | 0x10 | `csp_dropped` (was `dropped`) | u32 | r | - | Packets dropped across every interface |
+| `csp` | 0x14 | `csp_interfaces` (was `interfaces`) | u8 | r | - | Interfaces registered with the router |
+| `csp` | 0x16 | `csp_buffer_out` (was `buffer_out`) | u8 | r | - | Times no packet buffer was free |
+| `csp` | 0x17 | `csp_conn_out` (was `conn_out`) | u8 | r | - | Times no connection slot was free |
+| `csp` | 0x18 | `csp_conn_ovf` (was `conn_ovf`) | u8 | r | - | Packets dropped by a full connection queue |
+| `csp` | 0x19 | `csp_conn_noroute` (was `conn_noroute`) | u8 | r | - | Packets dropped with no route to the destination |
+| `csp` | 0x1a | `csp_invalid_reply` (was `invalid_reply`) | u8 | r | - | Replies that matched no open connection |
+| `csp` | 0x1b | `csp_last_error` (was `last_error`) | u8 | r | - | Code of the last libcsp error |
+| `csp` | 0x1c | `csp_last_can_error` (was `last_can_error`) | u8 | r | - | Code of the last CAN framing error |
+| `csp` | 0x1d | `csp_rdp_trace` (was `rdp_trace`) | u8 | wcl | - | RDP detail: 0 off, 1 errors, 2 with the protocol |
+| `csp` | 0x1e | `csp_packet_trace` (was `packet_trace`) | u8 | wcl | - | Packet dump: 0 off, 1 on |
+| `csp` | 0x20 | `csp_route_table` (was `route_table`) | str | wpbc | - | Routes in libcsp CIDR syntax; applied at the next boot |
+| `csp` | 0x15 | `csp_router_running` (was `router_running`) | u8 | r | - | Whether the CSP router thread is running |
+| `storage` | 0x00 | `storage_total_kb` (was `total_kb`) | u32 | r | kB | Filesystem capacity, or zero while unmounted |
+| `storage` | 0x04 | `storage_free_kb` (was `free_kb`) | u32 | r | kB | Filesystem space available, or zero while unmounted |
+| `storage` | 0x08 | `storage_used_pct` (was `used_pct`) | u8 | r | % | Filesystem space in use, or zero while unmounted |
+| `storage` | 0x09 | `storage_mounted` (was `mounted`) | u8 | r | - | Whether the volume is mounted and usable |
+| `watchdog` | 0x00 | `wdt_timeout_ms` (was `timeout_ms`) | u32 | r | ms | Timeout installed in hardware at initialization |
+| `watchdog` | 0x04 | `wdt_feed_interval_ms` (was `feed_interval_ms`) | u32 | r | ms | Interval the keep-alive feeds at |
+| `watchdog` | 0x08 | `wdt_feeds` (was `feeds`) | u32 | r | - | Feeds issued since boot; saturates |
+| `watchdog` | 0x0c | `wdt_since_feed_ms` (was `since_feed_ms`) | u32 | r | ms | Milliseconds since the most recent feed |
+| `watchdog` | 0x10 | `wdt_state` (was `state`) | u8 | r | - | Watchdog lifecycle state |
+| `watchdog` | 0x11 | `wdt_device_bound` (was `device_bound`) | u8 | r | - | Whether a watchdog device was bound at initialization |
+| `watchdog` | 0x12 | `wdt_keepalive_owned` (was `keepalive_owned`) | u8 | r | - | Whether the platform keep-alive is the one feeding |
 | `log` | 0x00 | `log_level` | u8 | wpcl | - | Runtime logging policy value |
 | `log` | 0x10 | `log_levels` | data | wpcl | - | Minimum level per module, raising the global one for that module |
 | `log` | 0x04 | `log_emitted` | u32 | r | - | Messages written since boot |
@@ -278,6 +287,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `log` | 0x0c | `log_color` | u8 | wcl | - | Colour log lines by severity; read every line |
 | `log` | 0x0d | `log_shell` | u8 | wcl | - | Mirror logs to active shells; 0 off, 1 on |
 | `log` | 0x20 | `log_remote_format` | u8 | wpcl | - | How log remote sends messages: 0 text, 1 dictionary |
+| `log` | 0x24 | `log_history_lost` | u32 | r | - | Ordinary retained messages replaced |
+| `log` | 0x28 | `log_evidence_lost` | u32 | r | - | Protected retained messages replaced |
 | `param` | 0x00 | `param_count` | u16 | r | - | Parameters registered across every table |
 | `param` | 0x02 | `param_tables` | u16 | r | - | Tables registered |
 | `param` | 0x04 | `param_persistent` | u16 | r | - | Of those, the ones a snapshot carries |
@@ -289,18 +300,21 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `param` | 0x1c | `param_requests_dropped` | u32 | r | - | Value requests dropped before worker admission |
 | `param` | 0x20 | `param_read_resends` | u32 | r | - | Extra read request packets after timeouts since boot; saturates |
 | `param` | 0x24 | `param_save_failures` | u32 | r | - | Snapshot writes that failed since boot |
+| `param` | 0x28 | `param_icd_version` | u8 | ri | - | Version of the interface the ground sees |
 | `event` | 0x00 | `events_recorded` | u32 | r | - | Events accepted since start |
 | `event` | 0x04 | `events_overwritten` | u32 | r | - | Events lost to the ring wrapping before they were read |
 | `event` | 0x08 | `events_rejected` | u32 | r | - | Events refused for an invalid payload size or source |
 | `event` | 0x0c | `events_held` | u16 | r | - | Records currently in the ring |
 | `event` | 0x0e | `events_capacity` | u16 | r | - | Ring capacity |
+| `event` | 0x10 | `events_protected_lost` | u32 | r | - | Protected events replaced by newer evidence |
 | `command` | 0x00 | `cmd_invoked` | u32 | r | - | Recorded dispatch outcomes since boot; wraps at 2^32 |
-| `command` | 0x04 | `cmd_failed` | u32 | r | - | Outcomes other than OK, UNKNOWN, DENIED; wraps at 2^32 |
+| `command` | 0x04 | `cmd_failed` | u32 | r | - | Other than OK, ACCEPTED, UNKNOWN, DENIED; wraps at 2^32 |
 | `command` | 0x08 | `cmd_unknown` | u32 | r | - | UNKNOWN outcomes since boot; wraps at 2^32 |
 | `command` | 0x0c | `cmd_rejected` | u32 | r | - | DENIED outcomes since boot; wraps at 2^32 |
 | `command` | 0x10 | `cmd_registered` | u16 | r | - | Commands in the frozen registry |
 | `command` | 0x14 | `cmd_timeout_ms` | u32 | wcl | ms | Timeout for new remote invocations |
 | `command` | 0x18 | `echo_enabled` | u8 | wcl | - | Console repeats what is typed at it |
+| `command` | 0x1c | `cmd_auth_refused` | u32 | r | - | Ingress authority refusals since boot; wraps at 2^32 |
 | `ftp` | 0x00 | `ftp_transfers` | u32 | r | - | Transfers that committed, in either direction |
 | `ftp` | 0x04 | `ftp_failures` | u32 | r | - | Transfers that failed or were abandoned |
 | `ftp` | 0x08 | `ftp_bytes` | u32 | r | B | Bytes moved by transfers that committed |
@@ -321,6 +335,12 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `fwu` | 0x20 | `fwu_lite_timeout_ms` | u32 | wcl | ms | Reply timeout for the next block |
 | `fwu` | 0x24 | `fwu_lite_retries` | u8 | wcl | - | Times a block is repeated before the transfer is abandoned |
 | `fwu` | 0x26 | `fwu_lite_block_size` | u16 | r | B | Image bytes per block; fixed at build time |
+| `fwu` | 0x28 | `golden_update_attempts` | u32 | r | - | Golden replacement requests since boot |
+| `fwu` | 0x2c | `golden_update_completed` | u32 | r | - | Golden replacements completed since boot |
+| `fwu` | 0x30 | `golden_update_failed` | u32 | r | - | Golden replacements failed or refused since boot |
+| `fwu` | 0x34 | `golden_update_result` | i32 | r | - | Last Golden replacement result; negative errno |
+| `fwu` | 0x38 | `golden_update_state` | u8 | r | - | Golden: 0 idle, 1 accepted, 2 completed, 3 failed |
+| `fwu` | 0x3c | `fwu_budget_refill_failed` | u32 | r | - | Boot budget refills that failed after install |
 | `health` | 0x00 | `health_faulted_by` | str | r | - | Component holding the system faulted, or empty |
 | `health` | 0x10 | `health_faults` | u32 | r | - | Times the system was judged unwell since boot |
 | `health` | 0x14 | `health_feeds` | u32 | r | - | Watchdog feeds this service has issued |
@@ -336,6 +356,10 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `health` | 0x34 | `health_kiss_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
 | `health` | 0x38 | `health_can_state` | u8 | r | - | 0 ok, 1 overdue, 2 absent |
 | `health` | 0x3c | `health_can_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
+| `health` | 0x40 | `health_sys_workq_state` | u8 | r | - | 0 ok, 1 overdue, 2 absent |
+| `health` | 0x44 | `health_sys_workq_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
+| `boot` | 0x3f | `boot_golden_reason` | u8 | r | - | PROVISIONAL: 0 primary, 1 budget, 2 invalid, 255 unavailable |
+| `boot` | 0xb0 | `boot_golden_entries` | u16 | r | - | PROVISIONAL: Golden entries; 65535 saturated or unavailable |
 | `boot` | 0x2b | `boot_attempts_left` | u8 | wpol | - | Attempts remaining; ground writes persist in early flash |
 | `boot` | 0x3c | `boot_attempts_max` | u8 | wpol | - | Boot attempt limit: 3, 5 or 10; raising never refills |
 | `boot` | 0x2c | `boot_attempts` | u32 | r | - | Persisted unconfirmed boots of this image; UINT32_MAX invalid |
@@ -490,8 +514,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `gpredict` | 0x3f | `gp_profiles_on` | u8 | r | - | Defined profiles that may be selected |
 | `gpredict` | 0x40 | `gp_catalogue` | u32 | rl | - | Catalogue number of the selected profile; 0 when none |
 | `gpredict` | 0x44 | `gp_profile_name` | str | rl | - | Name of the selected profile; empty when none |
-| `hw_test` | 0x00 | `press_count` | u32 | rd | count | Valid debounced button presses since boot |
-| `hw_test` | 0x04 | `last_press_s` | u32 | rd | s | Monotonic whole seconds of the latest valid press |
-| `hw_test` | 0x08 | `led_green` | u8 | wdl | - | Logical green developer LED state |
-| `hw_test` | 0x09 | `led_blue` | u8 | wdl | - | Logical blue developer LED state |
-| `hw_test` | 0x0a | `led_red` | u8 | wdl | - | Logical red developer LED state |
+| `button` | 0x00 | `button_press_count` (was `press_count`) | u32 | rd | count | Valid debounced button presses since boot |
+| `button` | 0x04 | `button_last_press_s` (was `last_press_s`) | u32 | rd | s | Monotonic whole seconds of the latest valid press |
+| `button` | 0x08 | `button_led_green` (was `led_green`) | u8 | wdl | - | Logical green developer LED state |
+| `button` | 0x09 | `button_led_blue` (was `led_blue`) | u8 | wdl | - | Logical blue developer LED state |
+| `button` | 0x0a | `button_led_red` (was `led_red`) | u8 | wdl | - | Logical red developer LED state |

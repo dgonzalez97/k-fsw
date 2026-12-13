@@ -8,3 +8,9 @@ tests:
       - native_sim/native/64
     integration_platforms:
       - native_sim/native/64
+  kfsw.platform.lastwords.supply_requested:
+    tags: [unit, platform, lastwords]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_configs:
+      - CONFIG_KFSW_LASTWORDS_SUPPLY_WATCH=y

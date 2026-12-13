@@ -24,6 +24,15 @@ class IcdSource(unittest.TestCase):
                 self.assertIn("| yes |", ICD.render_commands([commands[name]]))
         self.assertFalse(commands["info"]["mutating"])
 
+    def test_irreversible_commands_publish_authority_classes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            (workspace / "k-fsw").symlink_to(ROOT, target_is_directory=True)
+            commands = {row["name"]: row for row in ICD.collect_commands(workspace)}
+        self.assertEqual(commands["reboot"]["authority"], "reboot")
+        self.assertEqual(commands["golden_enter"]["authority"], "activation")
+        self.assertEqual(commands["info"]["authority"], "-")
+
     def test_parameter_callbacks_imply_live_mode(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)
@@ -41,6 +50,29 @@ class IcdSource(unittest.TestCase):
                         _, arrays = ICD.collect_parameters(workspace)
                         entry = arrays[("k-fsw/app/parameters.c", "params")][0]
                         self.assertEqual(ICD.flags_text(entry.get("flags")), expected)
+
+    def test_a_former_name_is_listed_beside_the_current_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            app = workspace / "k-fsw/app"
+            app.mkdir(parents=True)
+            (app / "parameters.c").write_text(
+                'static const struct kfsw_param_definition params[] = {\n'
+                '{.offset = 0x00U, .name = "board_node_id", .former_name = "node_id"},\n'
+                '{.offset = 0x02U, .name = "board_uid"},\n'
+                '};\n'
+                'const struct kfsw_param_definition_set set = {\n'
+                '.table = 1, .name = "board", .definitions = params,\n'
+                '};\n'
+            )
+            sets, arrays = ICD.collect_parameters(workspace)
+            page, count = ICD.render_parameters(sets, arrays)
+        self.assertEqual(count, 2)
+        self.assertIn("`board_node_id` (was `node_id`)", page)
+        self.assertNotIn("`board_uid` (was", page)
+
+    def test_the_icd_version_is_read_from_the_parameter_header(self):
+        self.assertRegex(ICD.icd_version(ROOT.parent) or "", r"^\d+$")
 
     def test_parameter_modes_match_shell_write_semantics(self):
         for flags, expected in (

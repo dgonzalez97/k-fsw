@@ -3,7 +3,7 @@
  * transceiver, so add one between PD0/PD1 and CAN_H/CAN_L.
  */
 &can1 {
-	bus-speed = <500000>;
+	bitrate = <500000>;
 	status = "okay";
 };
 

@@ -21,10 +21,13 @@ def check(pair):
     flight('param get ground_wtd_timeout', 'ground_wtd_timeout = 8000')
     print('  [ok] remote PARAM write and fresh read agree with the serving node')
 
-    ground('param get 1 node_id', '1:node_id = 1')
-    ground('param set 1 node_id 7', "set: parameter 'node_id' is read-only")
-    ground('param get 1 node_id', '1:node_id = 1')
+    ground('param get 1 board_node_id', '1:board_node_id = 1')
+    ground('param set 1 board_node_id 7', "set: parameter 'board_node_id' is read-only")
+    ground('param get 1 board_node_id', '1:board_node_id = 1')
     print('  [ok] read-only refusal names node_id and leaves it unchanged')
+
+    ground('param get 1 node_id', '1:node_id = 1')
+    print('  [ok] the former name node_id still answers over CSP')
 
     refused = ground('param set 1 ground_wtd_timeout 7199', 'param set: node 1 did not answer')
     assert '1:ground_wtd_timeout = 7199' not in refused, 'rejected write reported success'

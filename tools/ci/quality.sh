@@ -12,11 +12,26 @@ bash "$KFSW_REPO_DIR/tests/build-options-test.sh"
 python3 "$KFSW_REPO_DIR/tests/ci-suite-test.py"
 python3 "$KFSW_REPO_DIR/tests/docs/test_icd_source.py"
 python3 "$KFSW_REPO_DIR/tests/profile-config-test.py"
+python3 "$KFSW_REPO_DIR/tests/golden-test.py"
+python3 "$KFSW_REPO_DIR/tests/metrics-test.py"
+python3 "$KFSW_REPO_DIR/tests/ids-test.py"
 
 quality_python="$KFSW_WORKSPACE_ROOT/.venv/bin/python"
 [[ -x "$quality_python" ]] || quality_python=python3
+echo "QUALITY: HIL descriptions"
+"$quality_python" "$KFSW_REPO_DIR/tests/hil-descriptions-test.py"
+echo "QUALITY: release evidence and requirement traceability"
+"$quality_python" "$KFSW_REPO_DIR/tools/requirement_trace.py" --check
+"$quality_python" "$KFSW_REPO_DIR/tests/requirements-test.py"
+"$quality_python" "$KFSW_REPO_DIR/tests/release-test.py"
+"$quality_python" "$KFSW_REPO_DIR/tests/release-manifest-test.py"
+echo "QUALITY: hosted FWU evidence tests"
+"$quality_python" "$KFSW_REPO_DIR/tests/fwu-smoke-test.py"
 echo "QUALITY: CAN load fixture tests"
 "$quality_python" "$KFSW_REPO_DIR/tests/can-acceptance-test.py"
+"$quality_python" "$KFSW_REPO_DIR/tests/can-update-test.py"
+"$quality_python" "$KFSW_REPO_DIR/tests/can-campaign-test.py"
+"$quality_python" "$KFSW_REPO_DIR/tests/reference-smoke-test.py"
 echo "QUALITY: F746 offline proof tests"
 started=$SECONDS
 "$quality_python" "$KFSW_REPO_DIR/tests/f746-proof-test.py"
@@ -37,7 +52,7 @@ else
 fi
 
 mapfile -d '' python_sources < <(
-	find "$KFSW_REPO_DIR/tools" "$KFSW_REPO_DIR/tests" \
+	find "$KFSW_REPO_DIR/tools" "$KFSW_REPO_DIR/tests" "$KFSW_REPO_DIR/testbench" \
 		-type f -name '*.py' \
 		! -path '*/third_party/*' \
 		-print0 | sort -z
@@ -61,13 +76,15 @@ format_roots=("$KFSW_REPO_DIR/app/src")
 [[ -d "$KFSW_REPO_DIR/tests/unit" ]] && \
 	format_roots+=("$KFSW_REPO_DIR/tests/unit")
 format_roots+=("$KFSW_REPO_DIR/tests/hil/fwu" "$KFSW_REPO_DIR/tests/warm_roles/src")
-[[ -d "$KFSW_REPO_DIR/tests/hil/radio-uhf/holybro/raw-peer/src" ]] && \
-	format_roots+=("$KFSW_REPO_DIR/tests/hil/radio-uhf/holybro/raw-peer/src")
+[[ -d "$KFSW_REPO_DIR/testbench/radio-uhf/holybro/raw-peer/src" ]] && \
+	format_roots+=("$KFSW_REPO_DIR/testbench/radio-uhf/holybro/raw-peer/src")
 [[ -d "$KFSW_WORKSPACE_ROOT/kfsw-modules" ]] && \
 	format_roots+=("$KFSW_WORKSPACE_ROOT/kfsw-modules")
 for library in kfsw-platform kfsw-services kfsw-comms; do
 	format_roots+=("$KFSW_WORKSPACE_ROOT/$library/include" "$KFSW_WORKSPACE_ROOT/$library/src")
 done
+
+format_roots+=("$KFSW_WORKSPACE_ROOT/kfsw-platform/boards")
 
 mapfile -d '' format_sources < <(
 	find "${format_roots[@]}" \
@@ -83,6 +100,7 @@ echo "QUALITY: clang-format (${#format_sources[@]} files)"
 analysis_roots=(
 	"$KFSW_REPO_DIR/app/src"
 	"$KFSW_WORKSPACE_ROOT/kfsw-platform/src"
+	"$KFSW_WORKSPACE_ROOT/kfsw-platform/boards"
 	"$KFSW_WORKSPACE_ROOT/kfsw-services/src"
 	"$KFSW_WORKSPACE_ROOT/kfsw-comms/src"
 )
@@ -109,8 +127,26 @@ if [[ -d "$KFSW_WORKSPACE_ROOT/kfsw-modules" ]]; then
 	)
 fi
 
+# One monotonic clock: kfsw_time_monotonic_ms(), which unit tests can replace.
+# The kernel clock is read only behind it, in kfsw-platform/src/time.c.
+echo "QUALITY: monotonic clock"
+clock_roots=("$KFSW_REPO_DIR/app/src")
+for library in kfsw-platform kfsw-services kfsw-comms; do
+	clock_roots+=("$KFSW_WORKSPACE_ROOT/$library/include" "$KFSW_WORKSPACE_ROOT/$library/src")
+done
+[[ -d "$KFSW_WORKSPACE_ROOT/kfsw-modules" ]] && \
+	clock_roots+=("$KFSW_WORKSPACE_ROOT/kfsw-modules")
+clock_roots+=("$KFSW_WORKSPACE_ROOT/kfsw-platform/boards")
+if grep -rn --include='*.c' --include='*.h' --exclude-dir=tests --exclude-dir=third_party \
+	'k_uptime_get' "${clock_roots[@]}" |
+	grep -v "^$KFSW_WORKSPACE_ROOT/kfsw-platform/src/time\.c:"; then
+	echo "ERROR: read the clock with kfsw_time_monotonic_ms() from <kfsw/platform/time.h>"
+	exit 1
+fi
+
 python3 "$KFSW_CI_DIR/descriptions.py"
 python3 "$KFSW_CI_DIR/health-slots.py"
+python3 "$KFSW_CI_DIR/ids.py"
 
 # Checked after the formatter has run, so a missing analyser doesn't hide
 # formatting errors.
@@ -146,6 +182,9 @@ cppcheck \
 	-DCONFIG_KFSW_COMMAND=1 \
 	-DCONFIG_KFSW_EVENT=1 \
 	-DCONFIG_KFSW_EVENT_RING_DEPTH=32 \
+	-DCONFIG_KFSW_EVENT_EVIDENCE_DEPTH=4 \
+	-DCONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH=4 \
+	-DCONFIG_KFSW_LOG_HISTORY_EVIDENCE_DEPTH=4 \
 	-DCONFIG_KFSW_JOURNAL=1 \
 	-DCONFIG_KFSW_JOURNAL_CAPACITY=128 \
 	-DCONFIG_KFSW_JOURNAL_QUEUE_DEPTH=16 \
@@ -183,5 +222,7 @@ cppcheck \
 	-I "$KFSW_WORKSPACE_ROOT/kfsw-comms/include" \
 	"${module_include_args[@]}" \
 	"${analysis_sources[@]}"
+
+bash "$KFSW_CI_DIR/shellcheck.sh"
 
 echo "QUALITY RESULT: PASS"

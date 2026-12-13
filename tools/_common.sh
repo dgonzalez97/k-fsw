@@ -28,6 +28,8 @@ if [[ ! -f "$KFSW_TARGET_FILE" ]]; then
     exit 1
 fi
 
+# The selected target varies at runtime; no single profile covers all callers.
+# shellcheck source=/dev/null
 source "$KFSW_TARGET_FILE"
 
 KFSW_VENV_DIR="${KFSW_VENV_DIR:-$KFSW_ROOT/.venv}"

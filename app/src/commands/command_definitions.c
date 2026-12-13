@@ -9,6 +9,8 @@
 #include <zephyr/sys/reboot.h>
 #include <zephyr/sys/util.h>
 
+#include <kfsw/platform/time.h>
+
 #define KFSW_LOG_MODULE KFSW_LOG_MODULE_COMMAND
 #if CONFIG_KFSW_LASTWORDS
 #include <kfsw/platform/lastwords.h>
@@ -44,7 +46,6 @@
 #define KFSW_COMMAND_ID_NOOP 1U
 #define KFSW_COMMAND_ID_INFO 2U
 #define KFSW_COMMAND_ID_REBOOT 3U
-#define KFSW_COMMAND_ID_GOLDEN_INSTALL 24U
 #define KFSW_COMMAND_ID_EVENT_STATS 4U
 #define KFSW_COMMAND_ID_EVENT_TAIL 5U
 #define KFSW_COMMAND_ID_HK_DEFINE 6U
@@ -53,6 +54,8 @@
 #define KFSW_COMMAND_ID_JOURNAL_STATS 9U
 #define KFSW_COMMAND_ID_JOURNAL_TAIL 10U
 #define KFSW_COMMAND_ID_JOURNAL_TIME 11U
+#define KFSW_COMMAND_ID_JOURNAL_ADMISSION 12U
+#define KFSW_COMMAND_ID_JOURNAL_RETENTION 13U
 
 /* Give the reply time to leave before the reset takes the link down. */
 #define KFSW_COMMAND_REBOOT_DELAY_MS 500U
@@ -82,11 +85,12 @@ static int command_info(const struct kfsw_command_arg *args, size_t arg_count,
 
 	kfsw_storage_get_info(&storage);
 	(void)snprintf(result->detail, sizeof(result->detail),
-		       "uptime_ms=%u storage=%s free_bytes=%" PRIu64, k_uptime_get_32(),
-		       storage.ready ? "ready" : "down", storage.free_bytes);
+		       "uptime_ms=%" PRIu64 " storage=%s free_bytes=%" PRIu64,
+		       kfsw_time_monotonic_ms(), storage.ready ? "ready" : "down",
+		       storage.free_bytes);
 #else
-	(void)snprintf(result->detail, sizeof(result->detail), "uptime_ms=%u storage=absent",
-		       k_uptime_get_32());
+	(void)snprintf(result->detail, sizeof(result->detail),
+		       "uptime_ms=%" PRIu64 " storage=absent", kfsw_time_monotonic_ms());
 #endif
 	result->status = KFSW_COMMAND_OK;
 	return 0;
@@ -101,10 +105,10 @@ static void reboot_work_handler(struct k_work *work)
 #if CONFIG_KFSW_LASTWORDS
 	/* Leave a note before the reset. */
 #if CONFIG_KFSW_PARAM
-	kfsw_lastwords_write(KFSW_LASTWORDS_COMMANDED, 0U, k_uptime_get_32(),
+	kfsw_lastwords_write(KFSW_LASTWORDS_COMMANDED, 0U, (uint32_t)kfsw_time_monotonic_ms(),
 			     kfsw_boot_get_count());
 #else
-	kfsw_lastwords_write(KFSW_LASTWORDS_COMMANDED, 0U, k_uptime_get_32(), 0U);
+	kfsw_lastwords_write(KFSW_LASTWORDS_COMMANDED, 0U, (uint32_t)kfsw_time_monotonic_ms(), 0U);
 #endif
 #endif
 	sys_reboot(SYS_REBOOT_COLD);
@@ -113,9 +117,9 @@ static void reboot_work_handler(struct k_work *work)
 static K_WORK_DELAYABLE_DEFINE(reboot_work, reboot_work_handler);
 
 #if CONFIG_KFSW_GOLDEN
-static int command_golden_install(const struct kfsw_command_arg *args, size_t arg_count,
-				  const struct kfsw_command_source *source,
-				  struct kfsw_command_result *result)
+static int command_golden_enter(const struct kfsw_command_arg *args, size_t arg_count,
+				const struct kfsw_command_source *source,
+				struct kfsw_command_result *result)
 {
 	int outcome;
 
@@ -132,10 +136,10 @@ static int command_golden_install(const struct kfsw_command_arg *args, size_t ar
 		return -EACCES;
 	}
 
-	outcome = kfsw_golden_install();
+	outcome = kfsw_golden_enter();
 	if (outcome != 0) {
 		result->status = (outcome == -ENOENT) ? KFSW_COMMAND_DENIED : KFSW_COMMAND_FAILED;
-		(void)snprintf(result->detail, sizeof(result->detail), "install failed (%d)",
+		(void)snprintf(result->detail, sizeof(result->detail), "entry failed (%d)",
 			       outcome);
 		return outcome;
 	}
@@ -144,7 +148,7 @@ static int command_golden_install(const struct kfsw_command_arg *args, size_t ar
 		return -EBUSY;
 	}
 	kfsw_log_warning("Recovery image requested by node %u", source->node);
-	result->status = KFSW_COMMAND_OK;
+	result->status = KFSW_COMMAND_ACCEPTED;
 	(void)snprintf(result->detail, sizeof(result->detail), "rebooting in %u ms",
 		       KFSW_COMMAND_REBOOT_DELAY_MS);
 	return 0;
@@ -179,7 +183,7 @@ static int command_reboot(const struct kfsw_command_arg *args, size_t arg_count,
 		return -EBUSY;
 	}
 	kfsw_log_warning("Reboot requested by node %u", source->node);
-	result->status = KFSW_COMMAND_OK;
+	result->status = KFSW_COMMAND_ACCEPTED;
 	(void)snprintf(result->detail, sizeof(result->detail), "rebooting in %u ms",
 		       KFSW_COMMAND_REBOOT_DELAY_MS);
 	return 0;
@@ -197,10 +201,11 @@ static int command_event_stats(const struct kfsw_command_arg *args, size_t arg_c
 	ARG_UNUSED(arg_count);
 	ARG_UNUSED(source);
 
-	kfsw_event_get_stats(&stats);
+	(void)kfsw_event_get_stats(&stats);
 	(void)snprintf(result->detail, sizeof(result->detail),
-		       "held=%u/%u recorded=%u overwritten=%u rejected=%u", stats.held,
-		       stats.capacity, stats.recorded, stats.overwritten, stats.rejected);
+		       "held=%u/%u rec=%u old=%u bad=%u prot=%u", stats.held, stats.capacity,
+		       stats.recorded, stats.overwritten, stats.rejected,
+		       stats.protected_overwritten);
 	result->status = KFSW_COMMAND_OK;
 	return 0;
 }
@@ -296,7 +301,7 @@ static int command_hk_define(const struct kfsw_command_arg *args, size_t arg_cou
 	if (outcome == KFSW_HK_APPLIED_UNSAVED) {
 		struct kfsw_hk_stats stats;
 
-		kfsw_hk_get_stats(&stats);
+		(void)kfsw_hk_get_stats(&stats);
 		result->status = KFSW_COMMAND_FAILED;
 		(void)snprintf(result->detail, sizeof(result->detail),
 			       "applied in RAM; save failed: %d", stats.last_save_error);
@@ -330,7 +335,7 @@ static int command_hk_period(const struct kfsw_command_arg *args, size_t arg_cou
 	if (outcome == KFSW_HK_APPLIED_UNSAVED) {
 		struct kfsw_hk_stats stats;
 
-		kfsw_hk_get_stats(&stats);
+		(void)kfsw_hk_get_stats(&stats);
 		result->status = KFSW_COMMAND_FAILED;
 		(void)snprintf(result->detail, sizeof(result->detail),
 			       "applied in RAM; save failed: %d", stats.last_save_error);
@@ -364,7 +369,7 @@ static int command_hk_clear(const struct kfsw_command_arg *args, size_t arg_coun
 	if (outcome == KFSW_HK_APPLIED_UNSAVED) {
 		struct kfsw_hk_stats stats;
 
-		kfsw_hk_get_stats(&stats);
+		(void)kfsw_hk_get_stats(&stats);
 		result->status = KFSW_COMMAND_FAILED;
 		(void)snprintf(result->detail, sizeof(result->detail),
 			       "applied in RAM; save failed: %d", stats.last_save_error);
@@ -398,12 +403,44 @@ static int command_journal_stats(const struct kfsw_command_arg *args, size_t cou
 	ARG_UNUSED(args);
 	ARG_UNUSED(count);
 	ARG_UNUSED(source);
-	kfsw_journal_get_stats(&stats);
+	(void)kfsw_journal_get_stats(&stats);
 	result->status = KFSW_COMMAND_OK;
 	(void)snprintf(result->detail, sizeof(result->detail),
 		       "held=%u queued=%u drop=%u err=%u bad=%u ready=%u last=%d", stats.held,
 		       stats.queued, stats.dropped, stats.errors, stats.corrupt, stats.ready,
 		       stats.last_error);
+	return 0;
+}
+
+static int command_journal_admission(const struct kfsw_command_arg *args, size_t count,
+				     const struct kfsw_command_source *source,
+				     struct kfsw_command_result *result)
+{
+	struct kfsw_journal_stats stats;
+	ARG_UNUSED(args);
+	ARG_UNUSED(count);
+	ARG_UNUSED(source);
+	(void)kfsw_journal_get_stats(&stats);
+	result->status = KFSW_COMMAND_OK;
+	(void)snprintf(result->detail, sizeof(result->detail),
+		       "invalid=%u filter=%u full=%u protected_full=%u", stats.invalid,
+		       stats.filtered, stats.refused, stats.protected_refused);
+	return 0;
+}
+
+static int command_journal_retention(const struct kfsw_command_arg *args, size_t count,
+				     const struct kfsw_command_source *source,
+				     struct kfsw_command_result *result)
+{
+	struct kfsw_journal_stats stats;
+	ARG_UNUSED(args);
+	ARG_UNUSED(count);
+	ARG_UNUSED(source);
+	(void)kfsw_journal_get_stats(&stats);
+	result->status = KFSW_COMMAND_OK;
+	(void)snprintf(result->detail, sizeof(result->detail),
+		       "overwritten=%u protected_overwritten=%u", stats.overwritten,
+		       stats.protected_overwritten);
 	return 0;
 }
 
@@ -475,6 +512,14 @@ static const enum kfsw_command_type journal_age[] = {KFSW_COMMAND_TYPE_U32};
 
 static const struct kfsw_command_definition app_commands[] = {
 #if CONFIG_KFSW_JOURNAL
+	{.id = KFSW_COMMAND_ID_JOURNAL_ADMISSION,
+	 .name = "journal_admission",
+	 .help = "Read journal admission losses.",
+	 .handler = command_journal_admission},
+	{.id = KFSW_COMMAND_ID_JOURNAL_RETENTION,
+	 .name = "journal_retention",
+	 .help = "Read journal rotation losses.",
+	 .handler = command_journal_retention},
 	{.id = KFSW_COMMAND_ID_JOURNAL_STATS,
 	 .name = "journal_stats",
 	 .help = "Read persistent journal status.",
@@ -552,13 +597,14 @@ static const struct kfsw_command_definition app_commands[] = {
 #endif
 #if CONFIG_KFSW_GOLDEN
 	{
-		.id = KFSW_COMMAND_ID_GOLDEN_INSTALL,
-		.name = "golden_install",
-		.help = "Install the recovery image and restart: golden_install <pin>.",
-		.flags = KFSW_COMMAND_FLAG_MUTATING,
+		.id = KFSW_COMMAND_ID_GOLDEN_ENTER,
+		.name = "golden_enter",
+		.help = "Enter recovery in place and restart: golden_enter <pin>.",
+		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		.authority = KFSW_AUTHORITY_ACTIVATION,
 		.arg_count = 1U,
 		.arg_types = reboot_arg_types,
-		.handler = command_golden_install,
+		.handler = command_golden_enter,
 	},
 #endif
 #if CONFIG_REBOOT
@@ -566,7 +612,8 @@ static const struct kfsw_command_definition app_commands[] = {
 		.id = KFSW_COMMAND_ID_REBOOT,
 		.name = "reboot",
 		.help = "Reset this node after a short delay: reboot <pin>.",
-		.flags = KFSW_COMMAND_FLAG_MUTATING,
+		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		.authority = KFSW_AUTHORITY_REBOOT,
 		.arg_count = 1U,
 		.arg_types = reboot_arg_types,
 		.handler = command_reboot,

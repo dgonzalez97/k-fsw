@@ -66,7 +66,7 @@ cleanup()
 	if [[ -n "$original_rdp" || -n "$original_packet_trace" ]]; then
 		timeout 2s bash -c 'printf "%s\r\n" "$@" >"$0"' "$debug_serial" \
 			${original_rdp:+"csp rdp $original_rdp"} \
-			${original_packet_trace:+"param set packet_trace $original_packet_trace"} || true
+			${original_packet_trace:+"param set csp_packet_trace $original_packet_trace"} || true
 	fi
 	[[ -n "$bridge_pid" ]] && kill "$bridge_pid" 2>/dev/null || true
 	[[ -n "$linux_pid" ]] && kill "$linux_pid" 2>/dev/null || true
@@ -253,14 +253,16 @@ echo "Debug shell: $debug_serial"
 echo "FTDI logic levels: 3.3 V required (5 V adapters must not be used)"
 echo "Wiring: adapter TX to board RX, adapter RX to board TX, grounds common"
 
-KFSW_BUILD_DIR="$linux_build_dir" "$KFSW_ROOT/k-fsw/tools/build.sh" linux
+link_test_conf="$KFSW_REPO_DIR/tests/config/uart-link-test.conf"
+KFSW_EXTRA_CONF_FILE="$link_test_conf" \
+	KFSW_BUILD_DIR="$linux_build_dir" "$KFSW_ROOT/k-fsw/tools/build.sh" linux
 if [[ "$target" == nucleo_f746zg ]]; then
 	profiles="$KFSW_REPO_DIR/config/profiles"
-	KFSW_EXTRA_CONF_FILE="$profiles/f746-uart.conf" \
+	KFSW_EXTRA_CONF_FILE="$profiles/f746-uart.conf;$link_test_conf" \
 		KFSW_EXTRA_DTC_OVERLAY_FILE="$profiles/f746-uart.overlay" \
 		"$KFSW_REPO_DIR/tools/build.sh" "$target"
 else
-	"$KFSW_REPO_DIR/tools/build.sh" "$target"
+	KFSW_EXTRA_CONF_FILE="$link_test_conf" "$KFSW_REPO_DIR/tools/build.sh" "$target"
 fi
 
 config="$nucleo_build_dir/zephyr/.config"
@@ -358,12 +360,12 @@ wait_for_output "$work_dir/linux.log" "CSP ping $node: success" "$linux_pid" || 
 
 printf '%s\r\n' \
 	'csp ping 1' \
-	'comms uart test 1' \
+	'comms uart test' \
 	'comms uart info' >"$debug_serial"
 
 wait_for_output "$work_dir/nucleo.log" "CSP ping 1: success" \
 	"$debug_capture_pid" || fail "NUCLEO could not ping KFSW-Linux CSP node 1"
-wait_for_output "$work_dir/nucleo.log" "UART CSP test: PASS" \
+wait_for_output "$work_dir/nucleo.log" "UART link test: PASS" \
 	"$debug_capture_pid" || fail "NUCLEO UART transport test did not pass"
 
 # Keep route and interface evidence on both sides of the physical link.
@@ -407,33 +409,33 @@ original_rdp=""
 echo 'CSP DEBUG RDP: PASS levels=0,1,2 refused=256,-1,text restored=yes'
 
 csp_exchange "$work_dir/linux.log" "$linux_pid" send_linux \
-	"param get $node packet_trace" || fail "cannot read original packet trace"
-original_packet_trace="$(sed -n "s/^$node:packet_trace = \([01]\)$/\1/p" <<<"$CSP_REPLY")"
+	"param get $node csp_packet_trace" || fail "cannot read original packet trace"
+original_packet_trace="$(sed -n "s/^$node:csp_packet_trace = \([01]\)$/\1/p" <<<"$CSP_REPLY")"
 [[ "$original_packet_trace" =~ ^[01]$ ]] || fail "invalid original packet trace"
 for value in 0 1; do
 	csp_exchange "$work_dir/linux.log" "$linux_pid" send_linux \
-		"param set $node packet_trace $value" && \
-		csp_reply_has "$node:packet_trace = $value" || fail "packet trace set failed"
+		"param set $node csp_packet_trace $value" && \
+		csp_reply_has "$node:csp_packet_trace = $value" || fail "packet trace set failed"
 	csp_exchange "$work_dir/linux.log" "$linux_pid" send_linux \
-		"param get $node packet_trace" && \
-		csp_reply_has "$node:packet_trace = $value" || fail "packet trace readback failed"
+		"param get $node csp_packet_trace" && \
+		csp_reply_has "$node:csp_packet_trace = $value" || fail "packet trace readback failed"
 done
 csp_refusal_check "$work_dir/linux.log" "$linux_pid" send_linux \
-	"param set $node packet_trace 2" "param get $node packet_trace" \
-	"param set: node $node did not answer" "$node:packet_trace = 2" \
-	"$node:packet_trace = 1" || fail "packet trace refusal/preservation failed"
+	"param set $node csp_packet_trace 2" "param get $node csp_packet_trace" \
+	"param set: node $node did not answer" "$node:csp_packet_trace = 2" \
+	"$node:csp_packet_trace = 1" || fail "packet trace refusal/preservation failed"
 csp_exchange "$work_dir/linux.log" "$linux_pid" send_linux \
-	"param set $node packet_trace $original_packet_trace" && \
-	csp_reply_has "$node:packet_trace = $original_packet_trace" || fail "packet trace restore failed"
+	"param set $node csp_packet_trace $original_packet_trace" && \
+	csp_reply_has "$node:csp_packet_trace = $original_packet_trace" || fail "packet trace restore failed"
 csp_exchange "$work_dir/linux.log" "$linux_pid" send_linux \
-	"param get $node packet_trace" && \
-	csp_reply_has "$node:packet_trace = $original_packet_trace" || fail "packet trace restore readback failed"
+	"param get $node csp_packet_trace" && \
+	csp_reply_has "$node:csp_packet_trace = $original_packet_trace" || fail "packet trace restore readback failed"
 original_packet_trace=""
 echo 'CSP DEBUG PACKET: PASS values=0,1 refused=2 restored=yes'
 
 # Name the node under test so the same check works for either board.
-printf '%s\n' "comms uart test $node" 'comms uart info' >&3
-wait_for_output "$work_dir/linux.log" "UART CSP test: PASS" "$linux_pid" || \
+printf '%s\n' 'comms uart test KISS' 'comms uart info' >&3
+wait_for_output "$work_dir/linux.log" "UART link test: PASS" "$linux_pid" || \
 	fail "KFSW-Linux UART transport test did not pass"
 
 if $have_storage; then
@@ -449,9 +451,9 @@ if $have_storage; then
 	csp_exchange "$work_dir/linux.log" "$linux_pid" send_linux \
 		"ftp rm $node /hil/hil-16k.bin" >/dev/null || true
 	csp_exchange "$work_dir/linux.log" "$linux_pid" send_linux \
-		"param get $node free_kb" >/dev/null || \
+		"param get $node storage_free_kb" >/dev/null || \
 		fail "node $node did not answer for its free storage"
-	free_kb="$(sed -n "s/^$node:free_kb = \([0-9]\{1,\}\)$/\1/p" <<<"$CSP_REPLY" | tail -1)"
+	free_kb="$(sed -n "s/^$node:storage_free_kb = \([0-9]\{1,\}\)$/\1/p" <<<"$CSP_REPLY" | tail -1)"
 	[[ "$free_kb" =~ ^[0-9]+$ ]] || \
 		fail "node $node reported no free storage figure"
 	if [[ "$free_kb" -lt "$storage_needed_kb" ]]; then
@@ -495,8 +497,8 @@ csp_exchange "$work_dir/nucleo.log" "$debug_capture_pid" send_debug \
 	'comms uart info' || fail "final board counters did not complete"
 csp_exchange "$work_dir/linux.log" "$linux_pid" send_linux \
 	'comms uart info' || fail "final host counters did not complete"
-printf '%s\n' "param get $node node_id" >&3
-wait_for_output "$work_dir/linux.log" "$node:node_id = $node" "$linux_pid" || \
+printf '%s\n' "param get $node board_node_id" >&3
+wait_for_output "$work_dir/linux.log" "$node:board_node_id = $node" "$linux_pid" || \
 	fail "remote node_id did not match the built CSP node"
 
 for log_file in linux.log nucleo.log; do

@@ -103,6 +103,7 @@ static void check_contents(const char *path)
 	zassert_ok(fs_close(&file));
 }
 
+#if !CONFIG_KFSW_FWU_RECOVERY
 ZTEST(services_fwu_files, test_primary_has_exact_image_extent)
 {
 	write_raw(DT_FIXED_PARTITION_ID(DT_NODELABEL(slot0_partition)));
@@ -205,8 +206,6 @@ ZTEST(services_fwu_files, test_slot_files_reject_writes)
 	check_contents(PRIMARY);
 }
 
-ZTEST_SUITE(services_fwu_files, NULL, setup, before, NULL, NULL);
-
 ZTEST(services_fwu_files, test_owned_activation_and_abort_respect_secondary_reader)
 {
 	const struct kfsw_fwu_owner owner = {.kind = KFSW_FWU_OWNER_FTP, .peer = 16U};
@@ -232,3 +231,40 @@ ZTEST(services_fwu_files, test_owned_activation_and_abort_respect_secondary_read
 	zassert_ok(kfsw_fwu_session_activate(&handle, &status));
 	zassert_ok(kfsw_fwu_session_abort(&handle, &status));
 }
+
+#else
+ZTEST(services_fwu_files, test_recovery_physical_slots_and_target_exclusion)
+{
+	struct fs_file_t reader;
+	struct fs_dirent entry;
+
+	write_raw(DT_FIXED_PARTITION_ID(DT_NODELABEL(slot1_partition)));
+	check_contents(SECONDARY);
+	upload();
+	zassert_equal(fs_stat(PRIMARY, &entry), -EBUSY);
+	check_contents(SECONDARY);
+	zassert_ok(kfsw_fwu_verify());
+	check_contents(PRIMARY);
+	fs_file_t_init(&reader);
+	zassert_ok(fs_open(&reader, PRIMARY, FS_O_READ));
+	zassert_equal(kfsw_fwu_begin(1U, 0U), -EBUSY);
+	zassert_equal(kfsw_fwu_abort(), -EBUSY);
+	zassert_ok(fs_close(&reader));
+	zassert_ok(kfsw_fwu_finish());
+	zassert_equal(fs_open(&reader, PRIMARY, FS_O_WRITE), -EROFS);
+	zassert_equal(fs_open(&reader, SECONDARY, FS_O_WRITE), -EROFS);
+	check_contents(PRIMARY);
+	check_contents(SECONDARY);
+	zassert_ok(kfsw_fwu_abort());
+	const struct flash_area *area;
+
+	zassert_ok(flash_area_open(DT_FIXED_PARTITION_ID(DT_NODELABEL(slot0_partition)), &area));
+	zassert_ok(flash_area_flatten(area, 0, area->fa_size));
+	flash_area_close(area);
+	sys_put_le32(UINT32_MAX, &image[12]);
+	write_raw(DT_FIXED_PARTITION_ID(DT_NODELABEL(slot0_partition)));
+	zassert_equal(fs_stat(PRIMARY, &entry), -EBADMSG);
+}
+#endif
+
+ZTEST_SUITE(services_fwu_files, NULL, setup, before, NULL, NULL);

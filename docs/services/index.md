@@ -284,8 +284,38 @@ the service refuses a value below the command reply timeout.
 releases, so a forward clock step does not release everything at once.
 
 The queue is a fixed array of `CONFIG_KFSW_FBO_SCHEDULE_ENTRIES` slots (8 by
-default) and does not survive a reset. A full queue refuses with `-ENOSPC`.
-Cancelling an entry that has already run returns `-EALREADY`.
+default). A full queue refuses with `-ENOSPC`. Cancelling an entry that has
+already run returns `-EALREADY`.
+
+With `CONFIG_KFSW_FBO_SCHEDULE_PERSIST` (on by default) the queue survives a
+reset. Every change is saved to `/kfsw/fbo-schedule.dat` before it takes
+effect: an add, a cancel, a clear, and each release, both when it starts and
+when it ends. Nothing else writes the file, so writes are bounded by what the
+ground asks for. The record is versioned, big-endian, and ends in a CRC32; it
+is written to a temporary file and renamed over the old one, so a power cut
+leaves either the old schedule or the new one. Only an absolute entry is ever
+released from a saved record, so only absolute entries depend on the save: an
+add, cancel or clear of one that cannot be saved is refused with the storage
+error and changes nothing, and a release whose start cannot be saved does not
+run and reports `failed`, because after a reset it could otherwise be released
+a second time. Relative entries keep working in RAM when storage fails; the
+failure is logged and counted.
+
+At boot the record is read back, and this policy (provisional) decides what
+happened to each entry while the node was down:
+
+| Saved as | After the reset |
+| --- | --- |
+| scheduled, relative | `dropped`, reported, never released: its clock did not survive the reset |
+| scheduled, absolute | waits as before. Once the clock is set it runs if it is no more than `fbo_sched_latency_s` late, and reports `overdue` otherwise |
+| running | `failed` with outcome unknown: the command may have taken effect, so it is never released again |
+| completed, failed, overdue, cancelled | unchanged, until cleared |
+
+A damaged, truncated or unknown record is ignored with a warning and the queue
+starts empty. Event 8 of the fbo source reports a dropped entry, event 9 a
+release cut by a reset, and event 10 an ignored record. `fbo sched status`
+shows `dropped` and `save failures`. Without persistence the queue is RAM
+only and a reset clears it.
 
 Table 34 carries the queue state: `fbo_sched_entries`, `fbo_sched_scheduled`, `fbo_sched_overdue`,
 `fbo_sched_clock_set`, `fbo_sched_next_due_s`, `fbo_sched_next_due_utc`,
@@ -296,7 +326,7 @@ Table 34 carries the queue state: `fbo_sched_entries`, `fbo_sched_scheduled`, `f
 
 `CONFIG_KFSW_JOURNAL` adds a fixed-size journal to the storage volume. The
 Linux and Pico W images enable it. It accepts events from every source, boot
-through limits. Boot and reset reports are always kept; other events must meet
+through limits. Explicit protected evidence bypasses the severity filter; other events must meet
 `CONFIG_KFSW_JOURNAL_MIN_SEVERITY` (1, warning, by default). The text log and
 the RAM event ring are separate.
 
@@ -316,22 +346,31 @@ sequence is unchanged. The C read API returns all fields of one record. Reads
 consume nothing.
 
 The writer wakes every `CONFIG_KFSW_JOURNAL_FLUSH_MS` (1000 ms by default)
-and drains at most `CONFIG_KFSW_JOURNAL_QUEUE_DEPTH` (16) records per batch,
+and drains at most `CONFIG_KFSW_JOURNAL_QUEUE_DEPTH + 2 +
+CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH` (22 by default) records per batch,
 writing and syncing each on its own thread. The emitter makes no filesystem or
 wall-clock calls. A full queue drops incoming events and increments `drop`.
-Boot-ready and retained last-words reports are queued once per boot; a failed
-insertion is retried later. A repeated start allocates no new boot identity and
+Boot-ready and retained lastwords reports each have a separate admission slot
+and are queued once per boot. Duplicate submissions are ignored. A failed
+insertion clears the duplicate bit so an explicit resubmission can retry. A repeated start allocates no new boot identity and
 no second writer.
 
-`/kfsw/journal.bin` holds `CONFIG_KFSW_JOURNAL_CAPACITY` records (128 by
-default) in at most 9232 bytes: a 16-byte header and 128 checksummed 72-byte
-slots, plus filesystem metadata. The queue and one pending record are in RAM
+`/kfsw/journal.bin` holds `CONFIG_KFSW_JOURNAL_CAPACITY` ordinary records
+(128 by default), two boot slots and `CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH`
+fault/recovery slots (four by default): 134 checksummed 72-byte slots and a
+16-byte header, at most 9664 bytes plus filesystem metadata. The queue and one pending record are in RAM
 only.
 
 At restart the journal validates the header and each slot, skips records with
 bad checksums or incomplete trailing data, and resumes after the largest valid
 sequence. It never reformats a corrupt or incompatible header. Capacity is in
-the header, so changing it needs a new journal. Boot identities continue from
+the header, so changing it needs a compatible journal. New files use header
+version 2 with unchanged 72-byte record encoding. Version 1 files with the
+configured ordinary capacity remain readable and grow into the added slots.
+Older surplus evidence is retained until its space is needed; rotation keeps
+at least each class's newest quota. Downgrading a journal written by this
+version is unsupported. Incompatible or corrupt headers are kept for retrieval,
+not erased. Boot identities continue from
 the retained history and restart at one on a new volume.
 
 A failed write keeps the pending record and retries its slot after a rescan, so
@@ -340,6 +379,15 @@ be dropped meanwhile. `journal_stats` reports queue depth, drops, write errors,
 damaged slots found at the last recovery, readiness and the last error. Records
 queued or in progress are lost at power failure. Native fault tests cover these
 cases; power-cut testing on hardware is pending.
+
+`journal stats` also invokes `journal_admission` and `journal_retention`.
+Their separate bounded replies report invalid inputs, severity filtering,
+ordinary and protected queue refusals, and ordinary and protected disk
+replacements. `drop` remains the sum of invalid and capacity refusals.
+Counters saturate. Disk replacement counters describe this process and survive
+its recovery rescans; they restart at process startup. A write error is counted
+separately. A failed or interrupted write can lose the slot being replaced;
+reservation does not make an uncommitted record durable.
 
 ## Logging {#logging}
 
@@ -397,15 +445,36 @@ mirror and `param set log_shell 1` resumes it. The parameter is a u8 at table
 shell is ready and messages from interrupt context reach only the console.
 
 `CONFIG_KFSW_LOG_HISTORY` keeps the most recent K-FSW messages in a RAM ring
-(`CONFIG_KFSW_LOG_HISTORY_DEPTH`, 32 records by default, 1 to 128). Each
+(`CONFIG_KFSW_LOG_HISTORY_DEPTH`, 32 ordinary records by default, 1 to 128),
+plus separate reset and lastwords slots and `CONFIG_KFSW_LOG_HISTORY_EVIDENCE_DEPTH`
+fault/recovery slots (four by default). Each
 record keeps the message as a cbprintf package: the address of its format
 string, the arguments, and any strings that were in RAM. The text is rebuilt
-when read, so a record costs 128 bytes. A message too
+when read. Each record has a 128-byte payload plus metadata. A message too
 long to package is kept as text, cut at 127 bytes and marked truncated.
 `log history` prints up to 32 records locally, with sequence, uptime in
 milliseconds, module, severity and up to 191 text bytes. Log filters apply
 before retention. Zephyr logs, driver output and shell responses are not
 captured.
+
+`@BOOT` and the previous run's lastwords text use explicit protected capture
+independently of log level. Ground watchdog expiry, low-stack alerts, scrub
+mismatches, limits releases and table-file rejections use the fault log pool.
+Severity alone grants no reserved space. The oldest message in the same pool
+is replaced on exhaustion. The reset and lastwords slots each retain the latest
+report, until the next report of that class or invalidation of the retained image.
+
+`log history` and full remote reads select at most 32 retained sequence IDs,
+including protected records before filling with the newest ordinary messages.
+Smaller remote reads select the newest requested records. The returned range
+can contain gaps; readers use the selected IDs and report a changed read if
+one disappears. Text and dictionary wire encoding are unchanged.
+`log_history_lost` counts ordinary retention replacements and `log_evidence_lost`
+counts protected replacements; both are read-only saturating parameters.
+`log_dropped` still counts runtime filtering. The local history prints both
+replacement counters. Retained header version 3 validates this layout; an old
+header, image mismatch or bad CRC starts an empty history. These counters
+survive only as long as that retained header does.
 
 ### Debugger text mirror
 
@@ -569,7 +638,18 @@ column:
 On the wire the table is the high byte and the offset the low byte. Offsets
 are unique inside a table. Names are unique on the node and up to
 `KFSW_PARAM_NAME_MAX` (32) characters; a longer name is refused at
-registration.
+registration. Each name starts with the short name of its table or owner, such
+as `board_node_id` or `csp_route_table`.
+
+A renamed parameter keeps its old name in the definition's `former_name`. A
+local get or set, a stored snapshot, and a lookup by name from another node
+still find it under that name; listings show only the current one. A former
+name counts as a name, so it may not belong to another parameter. The ICD
+lists it beside the current name.
+
+`KFSW_ICD_VERSION` in `parameter.h` numbers the interface the ground sees, and
+the node reports it as `param_icd_version`. It goes up once for each change a
+ground tool has to follow.
 
 A definition set carries a `description`, one line saying what the table
 holds, which `param whichtables` prints in its `holds` column. Give a new table
@@ -603,7 +683,7 @@ one.
 | 50 | module | `radio_uhf` | `kfsw-modules/radio-uhf/parameters/` |
 | 51 | module | `temp_example` | `kfsw-modules/temperature-sensor-example/parameters/` |
 | 52 | module | `gpredict` | `kfsw-modules/gpredict/parameters/` |
-| 67 | module | `hw_test` | `kfsw-modules/button-test/parameters/` |
+| 67 | module | `button` | `kfsw-modules/button-test/parameters/` |
 
 A table is registered only when its service or module is enabled. The `fwu`
 table is read-only. Core tables are in the application because the platform
@@ -675,7 +755,7 @@ list. The list is downloaded one indexed descriptor at a time and checked with
 a table CRC, so a failed download leaves no partial cache.
 `CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS` (10000 ms) limits the download of one
 table's descriptors, and so how long the shell waits for a node that does not
-answer. `config/profiles/nucleo-testbench.conf` raises it to 40000 ms, because
+answer. `testbench/profiles/nucleo-testbench.conf` raises it to 40000 ms, because
 a listing takes about 35 s over that bench's 57600 baud radio.
 
 The cache holds `CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE` descriptors. Value requests
@@ -989,6 +1069,84 @@ writes <path>.part               <- DATA (next offset)
 The receiving side always writes `<path>.part`, syncs it, checks it and renames
 it. An existing file is left alone until the rename.
 
+### Ranges, pacing and status (B071)
+
+`ftp get <node> <remote> <local> [gap_ms [offset length]]` downloads a
+whole file with an optional inter-block gap, or exactly `length` bytes starting
+at `offset`. A range replaces the local destination with those bytes after the
+same temporary-file sync, size and IEEE CRC32 checks as a whole download. Its
+CRC covers the selected bytes, and DATA offsets start at zero within the range.
+Ranges never resume; an interrupted range leaves a partial without a resume
+note. A range outside the file is refused, with no clipping. Zero length is
+valid through EOF. Arithmetic overflow and ranges over
+`CONFIG_KFSW_FTP_MAX_RANGE_BYTES` are refused. The **PROVISIONAL** default
+maximum is **1048576 bytes (1 MiB)**.
+
+`ftp put <node> <local> <remote> [gap_ms]` adds the same pacing to uploads.
+The sender sleeps before every DATA block, including the first; zero adds no
+delay. The **PROVISIONAL** maximum gap is **250 ms**, configured by
+`CONFIG_KFSW_FTP_MAX_GAP_MS` (build-time range 0..500 ms). This is an inter-block
+gap, not a byte-rate guarantee: block size, storage and link delays affect the
+observed rate. At the standard 192-byte block size, 250 ms limits file payload
+to at most 768 bytes/s. Link/RDP retransmission traffic is additional. Pacing
+applies per transfer, in both directions. Firmware uploads still pass the B041
+activation authority checks before opening the slot and again before activation.
+
+`ftp status [node] <client|server>` reads the latest transfer on that side:
+request ID, active/idle, bytes done/total, average bytes/s and last negative
+errno. Before the first transfer all fields are zero. Snapshots persist until
+the next transfer or reboot; queries do not replace them. Active includes final
+verification and commit. Resumed bytes count toward progress, but the rate counts
+only bytes moved during the current attempt, averaged over that attempt's elapsed
+uptime (including setup). Rate is zero until elapsed time is nonzero and freezes
+at completion. Percent progress can be derived from done/total; zero-total
+transfers have no meaningful percentage. Local queries do not wait for the
+client mutex. A second CSP connection can query either side while the server
+worker transfers data; other overlapping operations still receive busy.
+
+The C API provides `kfsw_ftp_get_ex()` / `kfsw_ftp_put_ex()` with
+`struct kfsw_ftp_options`, plus `kfsw_ftp_status_local()` and
+`kfsw_ftp_status_query()`. Passing NULL options preserves the legacy wire
+requests, as do the original get/put functions and shell forms without options.
+Explicit options use the extended opcodes even when all values are zero.
+
+#### Wire extensions
+
+Version remains 1 and the 24-byte big-endian header is unchanged. Existing
+opcodes 1..17, field numbers and PARAM offsets are unchanged. New opcodes:
+
+| Number | Meaning |
+| --- | --- |
+| 18 | Extended GET request |
+| 19 | Extended PUT request |
+| 20 | Transfer status request |
+| 21 | Transfer status response |
+
+Extended GET/PUT carry exactly 12 data bytes: BE32 gap in ms at payload offset
+0, BE32 source offset at 4, BE32 range length at 8. Flag bit 0 retains resume;
+new bit 1 selects a GET range. Range and resume cannot be combined. Without
+range, source offset and length must both be zero. Range header offset, size
+and CRC must be zero. Replies and DATA retain opcodes 9..15; range GET_INFO
+carries range length, range CRC and zero offset. Extended PUT follows the
+original firmware/ordinary-file dispatch and authority policy.
+
+Status requests have no path/data and all header payload fields zero; flags
+select 0=client or 1=server. Responses echo the query request ID, set flag bit 0
+while active, and put bytes done, total and rate B/s in the header offset,
+total_size and crc32 fields respectively. The eight-byte data payload holds
+BE32 transfer request ID followed by the last signed errno encoded as BE32
+two's complement. The header status is the query result, separate from the
+transfer's retained last error. Malformed queries receive INVALID_REQUEST.
+
+Old clients continue using original requests on new servers; new clients use
+original requests on old servers when no options are requested. An old server's
+codec rejects opcodes above 17 and replies GET_RESULT/UNSUPPORTED with request
+ID zero. Extended requests and status recognize that refusal and return
+`-ENOTSUP`, with no retry or fallback that could silently ignore a range or
+pacing constraint. Tests cover both mixed-version wire directions using the
+frozen pre-B071 codec and scripted transport; they do not simulate two live CSP
+routers.
+
 ### Resuming a transfer
 
 A transfer interrupted by a lost link continues when the same file is asked
@@ -1064,8 +1222,66 @@ argument count, command ID, request ID and payload size. Type-length-value
 arguments follow the header. Every length is checked before use, and a message
 always fits one CSP packet.
 
-There is no authentication. The request carries the source node and an
-authentication flag that is always false. See @ref kfsw_services_command.
+The CSP adapter supplies the actual ingress interface, source node and verified
+packet-HMAC flag. Packet authentication, the source address, debug-shell access
+and mission authority are separate facts. GCM radio protection does not set the
+command authentication flag. `KFSW_CSP_HMAC_REQUIRE` remains an independent socket
+requirement; an ingress allowlist does not replace authentication.
+
+### Authority for irreversible commands
+
+Definitions with `KFSW_COMMAND_FLAG_IRREVERSIBLE` require authority before their
+handler runs. Their `authority` field selects reboot, image activation, table
+adoption or the default irreversible class. This also covers future irreversible
+registry commands. Reboot and golden enter are marked in the registry.
+The same policy gates FWU-lite START_FLASHING, standard FTP firmware activation,
+shell FWU finish and shell table load/revert. An ordinary FTP file upload does not adopt
+a table. The libcsp reboot service is not bound by this composition.
+
+Each class has a build-time allowlist:
+
+| Kconfig symbol | Effect |
+| --- | --- |
+| `KFSW_AUTHORITY_REBOOT` | Commanded reset |
+| `KFSW_AUTHORITY_ACTIVATION` | FWU swap and golden enter trigger |
+| `KFSW_AUTHORITY_TABLE` | Adoption of uploaded parameter tables |
+| `KFSW_AUTHORITY_IRREVERSIBLE` | Other irreversible registry commands |
+
+All default to `shell,ground@CAN,ground@KISS,ground@ZMQ,obc@CAN`.
+`ground` resolves to `KFSW_AUTHORITY_GROUND_NODE`; `obc` resolves to
+`KFSW_AUTHORITY_OBC_NODE`. The node defaults **16 (ground)** and **1 (OBC)** and
+the ground link names **CAN, KISS and ZMQ** are **PROVISIONAL**. Mission profiles
+must set the actual nodes and ingress names. OBC authority is CAN only.
+Unknown ingress, wrong node, wrong link, CSP LOOP, local service calls and
+procedures are refused by default. A call from the actual UART debug-shell instance supplies explicit
+shell provenance. Synthetic remote-execution/capture shells do not; node zero or a local procedure does not acquire shell access.
+
+Rules are comma-separated, without spaces: `shell`, `ground@INTERFACE`,
+`obc@INTERFACE` or a decimal `NODE@INTERFACE`. Names match the incoming interface
+exactly, independently of outgoing routes. The bound is eight rules, 159 bytes
+per class and 15 bytes per interface name. An empty list denies the class.
+Malformed rules deny the whole class; oversized strings fail the build.
+
+A bench exception must be built into an explicit profile, for example:
+
+```kconfig
+CONFIG_KFSW_AUTHORITY_REBOOT="shell,30@LOOP"
+```
+
+This replaces the reboot defaults. There is no PARAM, command or other runtime
+policy override. A shared HMAC key proves possession of that key, not ownership
+of the source-node address; the deployment must protect its trusted links and
+nodes accordingly.
+
+Every authority refusal increments `28:0x1c` (`cmd_auth_refused`, read-only u32,
+modulo 2^32 since boot), emits command event 4 when events are enabled, and writes
+a warning log with class, command ID, node and ingress. The counter includes
+non-registry activation/table checks and ticket PREPARE refusals. It is separate
+from dispatch-only outcome counters. Event 4 carries command ID and node as
+big-endian u16, DENIED at byte 4, class at 5 (other/reboot/activation/table =
+0/1/2/3), provenance flags at 6 (CSP/HMAC/shell = bits 0/1/2), then nine bytes of
+the ingress name, truncated or zero padded. Non-registry operations use command
+ID zero. Existing PARAM offsets are unchanged.
 
 A handler runs to completion and returns a status and an optional short text.
 Legacy requests are not deduplicated, so check the node state before sending
@@ -1080,11 +1296,12 @@ final status, whether or not a handler ran.
 | Parameter | Description in the table |
 | --- | --- |
 | `cmd_invoked` | Recorded dispatch outcomes since boot; wraps at 2^32 |
-| `cmd_failed` | Outcomes other than OK, UNKNOWN, DENIED; wraps at 2^32 |
+| `cmd_failed` | Other than OK, ACCEPTED, UNKNOWN, DENIED; wraps at 2^32 |
 | `cmd_unknown` | UNKNOWN outcomes since boot; wraps at 2^32 |
 | `cmd_rejected` | DENIED outcomes since boot; wraps at 2^32 |
 | `cmd_registered` | Commands in the frozen registry |
 | `cmd_timeout_ms` | Timeout for new remote invocations |
+| `cmd_auth_refused` | Ingress authority refusals, including non-registry operations |
 
 ### Ticketed retries
 
@@ -1092,13 +1309,37 @@ final status, whether or not a handler ran.
 `csp reboot 2 0000 --retry`.
 It is enabled in the Linux image. Both peers must support it and have working
 entropy. An invocation first reserves a ticket, then executes it;
-up to three attempts per phase reuse the same request bytes. An unsupported
+up to three PREPARE attempts reuse the same request bytes. Irreversible EXECUTE
+is sent once; other EXECUTE requests may use up to three attempts. An unsupported
 peer causes the call to fail. There is no fallback to the legacy protocol.
 
-Typing the command again starts a new operation. If all result attempts fail,
-or a handler resets the node, the outcome can remain unknown; inspect the
-node before starting another operation. A request without `--retry` keeps its
-one-shot behaviour.
+Typing the command again starts a new operation. Never automatically retry an
+unknown irreversible outcome. Reconcile boot count/reset cause, running image,
+FWU state and relevant device feedback before deciding on a new operation.
+A request without `--retry` keeps its one-shot behaviour.
+
+| Outcome | Meaning and operator action |
+| --- | --- |
+| `accepted` (7) | Reboot or golden restart was scheduled. This does not prove a new boot completed. |
+| completed (`OK`, 0) | The synchronous handler completed its reported effect. FWU READY proves activation preparation, not that the image has booted. |
+| `failed` (5) | The handler reported failure; inspect its detail and target state. A refusal is `denied` (3). |
+| `outcome-unknown` (8) | Execution was interrupted, the ticket expired/was lost, or an irreversible reply was lost. Reconcile; do not retry automatically. |
+
+Responses echo command ID and request ID; v2 also echoes the server ticket.
+The command retry machinery has no separate boot-epoch field. Tickets are
+volatile and confined to the server boot that issued them. Client results retain request ID and ticket; the shell prints them for irreversible
+operations. Unknown transport outcomes also include them in their detail. Reset clears
+the cache; replaying an absent EXECUTE ticket returns outcome-unknown and never
+runs the handler. Durable exactly-once execution across reset is out of scope.
+
+FWU-lite keeps its existing request ID, transfer ID and generation identity.
+A stale/missing activation generation reports wire status 11 (`outcome-unknown`).
+The client reports `-EINPROGRESS` on that response or a lost activation reply,
+with no activation resend. Its warning log carries the request, transfer and
+generation. A successful activation response means accepted preparation; check
+image and boot feedback for completion. Standard FTP firmware PUT also reports
+`-EINPROGRESS` if its final receipt is lost. FTP wire status 15 means authority
+denied. Uploading the same image again is a new operation, not reconciliation.
 
 The node keeps `CONFIG_KFSW_COMMAND_RETRY_SLOTS` tickets (8) for
 `CONFIG_KFSW_COMMAND_RETRY_WINDOW_MS` (60000) by default. A new call gets BUSY
@@ -1400,7 +1641,7 @@ mechanisms.
 | Watchdog | Proves | Fed by | Timeout | Enabled in |
 | --- | --- | --- | --- | --- |
 | Hardware | the CPU still runs | health, while every watched component reports | 8000 ms on the NUCLEO | `CONFIG_KFSW_WATCHDOG`, NUCLEO and Pico W |
-| Health | the threads still run | the main loop (`app`) and the CSP router probe (`csp`) | 4000 ms and 8000 ms deadlines | `CONFIG_KFSW_HEALTH`, NUCLEO and Pico W |
+| Health | the threads and the system workqueue still run | the main loop (`app`), the CSP router probe (`csp`) and the internal `sys_workq` heartbeat | 4000 ms `app`, 8000 ms `csp`, 3000 ms `sys_workq` (provisional) | `CONFIG_KFSW_HEALTH`, NUCLEO L496 and Pico W, including NUCLEO Golden; F746 Golden stays off |
 | Ground | somebody still talks to the node | a ground watchdog feed over CSP | 24 h, from 2 h to 5 days | `CONFIG_KFSW_GNDWDT`, Linux, NUCLEO and Pico W |
 
 ### Hardware watchdog
@@ -1408,20 +1649,49 @@ mechanisms.
 The MCU's independent watchdog, IWDG on the STM32L4, runs from its own
 low-speed oscillator and cannot be stopped once started. Zephyr drives it
 through its watchdog driver. `main()` arms it first, before storage and the
-services, so a hang anywhere in startup still ends in a reset; a keep-alive on
-the system workqueue feeds it until health takes over at the end of startup.
+services, so a hang anywhere in startup still ends in a reset. A keep-alive on
+the system workqueue feeds it until health takes over. With startup
+supervision that handover is immediately after arming, and
+`kfsw_platform_watchdog_release()` does not wait: once it returns, the
+keep-alive does not feed again. Without startup supervision, health takes
+over when `kfsw_health_start()` runs.
 native_sim has no hardware watchdog. The [NUCLEO target](../targets/index.md#watchdog) explains
 why it is the independent watchdog and not `watchdog0`.
 
 ### Health
 
-Health decides when the hardware watchdog is fed. Each watched component has a
-deadline; while all of them report in time, health feeds the watchdog, and when
-one misses its deadline health stops feeding and the hardware watchdog resets
-the board. A board stuck with interrupts running but its threads blocked is
-reset this way. Health needs the hardware watchdog, so it is off on Linux.
-Table 31 publishes the service and one slot per named component. See
-@ref health-guide for registration, the slots and reacting before the reset.
+Health decides when the hardware watchdog is fed. Evaluation runs in a
+preemptible thread named `health`, at `CONFIG_KFSW_HEALTH_SUPERVISOR_PRIORITY`
+(default 1). It does not run on the system workqueue. Provisional priority
+order, lowest number first: CSP router 0, supervisor 1, system workqueue 2,
+main 3. When the queue heartbeat is on, the build requires the system
+workqueue's priority number to be greater than the supervisor's.
+
+Each watched component has a deadline. While all of them report in time,
+health feeds the watchdog, and when one misses its deadline health stops
+feeding and the hardware watchdog resets the board. A refused feed is
+returned by `kfsw_health_evaluate()`, `feeding` goes to no, and the feed
+counter counts only successful feeds. A runtime miss recovers if the
+component reports again before the watchdog expires. A startup failure is
+latched. `kfsw_health_startup_begin()`, `kfsw_health_startup_next()` and
+`kfsw_health_start()` time the stages. A budget overrun, a failed or
+unacknowledged takeover, or a missing watchdog starves the watchdog for
+good. The system workqueue is the internal component `sys_workq` (health
+slot 4): a short work item, period 250 ms and deadline 3000 ms. Callers
+cannot report or unregister it. Stage budgets, the queue period and
+deadline, the takeover limit and the priority order are provisional
+implementation defaults, not measured limits. Final numbers come from
+characterisation (`CONFIG_KFSW_HEALTH_TIMING`, `health timing` and
+`tools/startup-supervision-timing.py`) and owner approval. Host captures
+do not measure MCU flash latency or physical watchdog bounds; those need
+HIL. Queue diagnosis is at most Dq + P + J and the reset at most Dq + P +
+J + Tmax; stage diagnosis is at most the budget plus P + J. @ref health-guide
+defines the symbols and keeps diagnosis time separate from reset time. A
+board stuck with interrupts running but its threads or the system workqueue
+blocked is reset this way. Health needs the hardware watchdog, so it is off
+on Linux. Table 31 publishes the service and one slot per named component.
+See @ref health-guide for registration, the slots, startup supervision and
+reacting before the reset.
 
 ### Ground watchdog
 
@@ -1517,9 +1787,32 @@ other:
 
 IDs and payload layouts are declared in each producer's public header. Payloads
 are stored as given; a producer that sends one over a link writes it
-big-endian. When the ring is full the oldest record is overwritten and
-`events_overwritten` increases. Recording takes a short
-spinlock, so it can be called from any context.
+big-endian. Ordinary capacity remains `CONFIG_KFSW_EVENT_RING_DEPTH`. Reset
+and lastwords each have an additional independent slot; the explicit fault and
+recovery pool adds `CONFIG_KFSW_EVENT_EVIDENCE_DEPTH` slots. Exhaustion replaces
+the oldest record in the same class. `events_overwritten` counts ordinary
+replacements; `events_protected_lost` counts protected replacements. Counters
+saturate and remain readable after `event clear`. Age reads and visits merge
+all classes in sequence order. Recording takes a bounded spinlock and visits
+run outside it, so emitting is safe from interrupt context.
+
+The protected event set is boot-ready and boot-lastwords; ground watchdog
+expiry; low-stack alerts; scrub mismatch; limits fired; health faults; and
+table rejected or reverted. Boot payloads are protected independently of severity. Unknown IDs,
+including unrelated CRITICAL traffic, use ordinary capacity. Fault/recovery
+records cannot replace either boot class. Boot evidence lives until a new
+report of the same class, an explicit RAM clear, or reset. Committed journal
+evidence survives routine rotation and reopen until superseded in its class.
+
+The three `*_EVIDENCE_DEPTH` defaults of four and the one-slot reset and
+lastwords reservations are **PROVISIONAL B067 sizes**. Ordinary capacities are
+unchanged even at their minimum settings. This adds six event records, six
+journal queue records, six journal metadata entries and six log records at the
+defaults. The existing journal pending record and writer are reused. The Pico W
+composition provisionally keeps eight ordinary log messages plus six evidence
+slots to fit its RAM budget. The application command registry has 18 entries
+to include the two bounded journal-loss replies. Rate
+limiting, repeat aggregation and console timing are outside this policy.
 
 Read another node's events with `event stats <node>` and
 `event tail <node> <age>`. The ring does not survive a reset.

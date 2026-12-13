@@ -1,0 +1,6 @@
+/* Golden executes from its own partition; slot0 remains the flight image. */
+/ {
+	chosen {
+		zephyr,code-partition = &kfsw_golden_partition;
+	};
+};

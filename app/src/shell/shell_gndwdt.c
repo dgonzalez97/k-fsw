@@ -25,7 +25,7 @@ static int show_local(const struct shell *sh)
 {
 	struct kfsw_gndwdt_status status;
 
-	kfsw_gndwdt_get_status(&status);
+	(void)kfsw_gndwdt_get_status(&status);
 	shell_print(sh, "state: %s", state_name(&status));
 	shell_print(sh, "ground_wtd_timeout: %u", status.timeout_s);
 	shell_print(sh, "ground_wtd_cnt: %u", status.remaining_s);

@@ -32,13 +32,17 @@ class Edt:
             regs=[SimpleNamespace(addr=proof.BASE, size=0x100000)])
         self.label2node["user_button"] = SimpleNamespace()
         self.alias2node = {"mcuboot-button0": self.label2node["user_button"]}
+        self.label2node.update(
+            sram0=SimpleNamespace(regs=[SimpleNamespace(addr=0x20010000, size=0x3ff00)]),
+            sram_retained=SimpleNamespace(regs=[SimpleNamespace(addr=0x2004ff00, size=0x100)]),
+            boot_mode0=SimpleNamespace(regs=[SimpleNamespace(addr=0x2004ff00, size=1)]))
         self.label = label
 
     def get_node(self, name):
         return self.alias2node[name]
 
     def chosen_node(self, name):
-        return self.label2node[self.label]
+        return self.label2node["boot_mode0" if name == "zephyr,boot-mode" else self.label]
 
 
 def elf(start, header):
@@ -46,6 +50,9 @@ def elf(start, header):
     data[:7] = b"\x7fELF\x01\x01\x01"
     struct.pack_into("<HHI", data, 16, 2, 40, 1)
     struct.pack_into("<I", data, 24, start + header + 1)
+    struct.pack_into("<I", data, 28, len(data))
+    struct.pack_into("<HH", data, 42, 32, 1)
+    data.extend(struct.pack("<IIIIIIII", 1, 0, start, 0, 0, 1, 0, 0))
     return bytes(data)
 
 
@@ -75,13 +82,15 @@ class ProofTests(unittest.TestCase):
             for domain in ("mcuboot", "app"):
                 directory = self.root / role / domain / "zephyr"
                 directory.mkdir(parents=True)
-                cfg = {name: "y" for name in "ARM CPU_CORTEX_M7 SOC_STM32F746XX BOARD_NUCLEO_F746ZG".split()}
+                cfg = {name: "y" for name in "ARM CPU_CORTEX_M7 SOC_STM32F746XX BOARD_NUCLEO_F746ZG DCACHE CACHE_MANAGEMENT".split()}
                 header = 0
                 if domain == "mcuboot":
                     cfg.update({name: "y" for name in (
                         "BOOT_FIRMWARE_LOADER BOOT_VALIDATE_SLOT0 "
                         "BOOT_FIRMWARE_LOADER_NO_APPLICATION GPIO "
-                        "BOOT_FIRMWARE_LOADER_ENTRANCE_GPIO BOOT_SIGNATURE_TYPE_ECDSA_P256").split()})
+                        "BOOT_FIRMWARE_LOADER_ENTRANCE_GPIO BOOT_SIGNATURE_TYPE_ECDSA_P256 "
+                        "BOOT_FIRMWARE_LOADER_BOOT_MODE KFSW_MCUBOOT_HOOK KFSW_BOOT_STORE "
+                        "KFSW_STORAGE_ZMS ZMS_DATA_CRC REBOOT").split()})
                     label = "boot_partition"
                     image = b"boot" + public
                     (directory / "autogen-pubkey.c").write_text(
@@ -95,10 +104,18 @@ class ProofTests(unittest.TestCase):
                     cfg.update(KFSW_CSP_CAN_INTERFACE_NAME='"CAN"',
                                KFSW_CSP_ROUTE_TABLE='"1 KISS,0/0 CAN"', KFSW_CSP_ADDRESS="3",
                                ROM_START_OFFSET="0x200")
+                    cfg.update({name: "y" for name in (
+                        "KFSW_COMMAND KFSW_COMMAND_CSP KFSW_STORAGE KFSW_STORAGE_ZMS_DISK "
+                        "KFSW_STORAGE_ZMS KFSW_BOOT_STORE ZMS_DATA_CRC FILE_SYSTEM KFSW_FTP "
+                        "REBOOT").split()})
                     if role == "a":
-                        cfg.update(KFSW_COMMAND="y", KFSW_COMMAND_CSP="y")
+                        cfg.update(KFSW_PARAM_PERSISTENCE="y", KFSW_BOOT_BUDGET="y")
                     else:
-                        cfg["MCUBOOT_APPLICATION_FIRMWARE_UPDATER"] = "y"
+                        cfg.update({name: "y" for name in (
+                            "MCUBOOT_APPLICATION_FIRMWARE_UPDATER KFSW_FWU KFSW_FWU_STANDARD "
+                            "KFSW_FWU_FILES KFSW_FWU_LITE KFSW_FWU_LITE_CSP KFSW_FWU_RECOVERY "
+                            "KFSW_GOLDEN_IMAGE KFSW_LOG_REMOTE").split()})
+                        cfg["KFSW_FWU_SLOT_OFFSET_SECTORS"] = "0"
                     label = "slot0_partition" if role == "a" else "slot1_partition"
                     header = 512
                     image = signed(key, b"prototype payload")
@@ -158,12 +175,38 @@ class ProofTests(unittest.TestCase):
         original = path.read_text()
         for name in ("ARM", "CPU_CORTEX_M7", "SOC_STM32F746XX", "BOOT_FIRMWARE_LOADER",
                      "BOOT_VALIDATE_SLOT0", "BOOT_FIRMWARE_LOADER_NO_APPLICATION",
-                     "BOOT_FIRMWARE_LOADER_ENTRANCE_GPIO", "BOOT_SIGNATURE_TYPE_ECDSA_P256"):
+                     "BOOT_FIRMWARE_LOADER_ENTRANCE_GPIO", "BOOT_SIGNATURE_TYPE_ECDSA_P256",
+                     "BOOT_FIRMWARE_LOADER_BOOT_MODE", "KFSW_MCUBOOT_HOOK", "KFSW_BOOT_STORE",
+                     "KFSW_STORAGE_ZMS", "CACHE_MANAGEMENT"):
             with self.subTest(name=name):
                 path.write_text(original.replace(f"CONFIG_{name}=y", f"CONFIG_{name}=n"))
                 with self.assertRaises(ValueError):
                     self.check()
         path.write_text(original)
+
+    def test_retention_reservation_and_load_segments(self):
+        path = self.root / "golden/app/zephyr/edt.pickle"
+        original = path.read_bytes()
+        edt = pickle.loads(original)
+        edt.label2node["sram0"].regs[0].size = 0x40000
+        path.write_bytes(pickle.dumps(edt))
+        with self.assertRaisesRegex(ValueError, "retained tail"):
+            self.check()
+        path.write_bytes(original)
+        edt.label2node["sram0"].regs[0].size = 0x3ff00
+        edt.label2node["boot_mode0"].regs[0].addr += 1
+        path.write_bytes(pickle.dumps(edt))
+        with self.assertRaisesRegex(ValueError, "shared retained byte"):
+            self.check()
+        path.write_bytes(original)
+        executable = self.root / "a/app/zephyr/zephyr.elf"
+        data = bytearray(executable.read_bytes())
+        struct.pack_into("<I", data, 28, len(data))
+        struct.pack_into("<HH", data, 42, 32, 1)
+        data.extend(struct.pack("<IIIIIIII", 1, 0, 0x2004ff00, 0, 0, 0x100, 0, 0))
+        executable.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "overlaps retained"):
+            self.check()
 
     def test_signed_corruption_and_oversize(self):
         path = self.root / "a/app/zephyr/zephyr.signed.bin"

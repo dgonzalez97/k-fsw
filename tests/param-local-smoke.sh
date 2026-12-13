@@ -60,7 +60,7 @@ printf '%s\n' \
 	'param get test_u32' \
 	'param set test_u32 1234' \
 	'param get test_u32' \
-	'param set node_id 2' \
+	'param set board_node_id 2' \
 	'param set log_level 5' \
 	'param set test_u32 4294967296' \
 	'param set test_i32 -2147483649' \
@@ -79,12 +79,12 @@ expect 'Save persistent parameters to storage' "persistent save help missing"
 expect 'Every parameter, with its value: listall' "local listall help missing"
 expect 'The tables, without values: whichtables' "local whichtables help missing"
 expect 'Parameter table initialized' "the local table did not initialize"
-expect 'board       0x00  node_id' "param listall omitted node_id"
+expect 'board       0x00  board_node_id' "param listall omitted node_id"
 expect 'test        0x10  test_float' "param listall omitted test_float"
 expect '  1  core     board' "param whichtables omitted the board table"
 expect 'test_u32 = 42' "the compiled unsigned default was not visible"
 expect 'test_u32 = 1234' "local unsigned set/get failed"
-expect "set: parameter 'node_id' is read-only" "read-only rejection failed"
+expect "set: parameter 'board_node_id' is read-only" "read-only rejection failed"
 expect "set: parameter 'log_level' failed (-34)" "log-level range rejection failed"
 expect "set: invalid u32 value '4294967296'" "unsigned range rejection failed"
 expect "set: invalid i32 value '-2147483649'" "signed range rejection failed"

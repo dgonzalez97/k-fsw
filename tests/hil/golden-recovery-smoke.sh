@@ -1,14 +1,7 @@
 #!/usr/bin/env bash
-# The image in the golden partition replaces the running one and answers.
+# Golden executes in place and answers while the flight image stays in slot0.
 #
-# An image written straight into the primary slot is confirmed, so the boot
-# attempt counter never climbs and the automatic path cannot be reached on a
-# bench with a working bootloader; that path is for a node whose revert is not
-# rescuing it. What this proves is the mechanism underneath: the recovery image
-# is installed on command, the bootloader swaps it in, and the node comes back
-# reachable carrying the smaller parameter set of a recovery build.
-#
-#   tests/hil/golden-recovery-smoke.sh
+# Commanded entry into Golden in place, preserving the flight image in slot0.
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,7 +20,8 @@ pin="${KFSW_REBOOT_PIN:-0000}"
 fail() { keep=1; echo "GOLDEN RECOVERY RESULT: FAIL - $*"; exit 1; }
 skip() { echo "GOLDEN RECOVERY RESULT: NOT RUN - $*"; exit 0; }
 
-probe="${KFSW_L496_STLINK:-0670FF3732504E3043093407}"
+probe="${KFSW_STLINK_SERIAL:-${KFSW_L496_STLINK:-}}"
+[[ -n "$probe" ]] || skip "set KFSW_STLINK_SERIAL from the bench environment"
 console="$(ls "/dev/serial/by-id/"*"$probe"*-if02 2>/dev/null | head -1 || true)"
 [[ -n "$console" ]] || skip "no L496 console; is it plugged in?"
 ip link show "$interface" >/dev/null 2>&1 || skip "no $interface; is the adapter plugged in?"
@@ -95,26 +89,26 @@ grep -q "CSP ping $flight: success" "$work/before.log" ||
 [[ "$before" -gt 0 ]] || fail "the flight image listed no parameters; see $work/before.log"
 echo "GOLDEN RECOVERY: the flight image answers and lists $before parameters"
 
-python3 - "$console" "$pin" <<'PYTHON' >"$work/install.log" 2>&1 || true
+python3 - "$console" "$pin" <<'PYTHON' >"$work/enter.log" 2>&1 || true
 import sys, time, serial
 with serial.Serial(sys.argv[1], 115200, timeout=1) as link:
     time.sleep(1.5)
     link.reset_input_buffer()
-    link.write(f"golden install {sys.argv[2]}\n".encode())
+    link.write(f"golden enter {sys.argv[2]}\n".encode())
     time.sleep(8.0)
     sys.stdout.write(link.read(link.in_waiting or 1).decode(errors="replace"))
 PYTHON
-grep -q 'rebooting in' "$work/install.log" ||
-	fail "the node did not accept golden install; see $work/install.log"
-# The swap is the bootloader's work and takes longer than a restart.
+grep -q 'rebooting in' "$work/enter.log" ||
+	fail "the node did not accept golden enter; see $work/enter.log"
+# MCUboot validates Golden before executing it in place.
 sleep 20
 
 after="$(count_parameters "$work/after.log")"
 grep -q "CSP ping $flight: success" "$work/after.log" ||
-	fail "the node did not answer over CAN after the swap; see $work/after.log"
-[[ "$after" -gt 0 ]] || fail "the node listed no parameters after the swap; see $work/after.log"
+	fail "the node did not answer over CAN after entry; see $work/after.log"
+[[ "$after" -gt 0 ]] || fail "the node listed no parameters after entry; see $work/after.log"
 if [[ "$after" -ge "$before" ]]; then
-	fail "after the swap the node still lists $after parameters against $before before it, so the recovery image is not what is running"
+	fail "after entry the node still lists $after parameters against $before before it, so the recovery image is not what is running"
 fi
 
 echo "GOLDEN RECOVERY RESULT: PASS parameters ${before} -> ${after}"

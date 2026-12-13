@@ -17,10 +17,13 @@ usage()
 		'Commands:' \
 		'  init [DIRECTORY]' \
 		'      Create a small ground-station configuration (default: ./ground-station).' \
-		'  build ROLE [--node N] [--link N]' \
+		'  build ROLE [--node N]' \
 		'      Build one configured Linux ground role.' \
-		'  run ROLE [--node N] [--link N] [--no-local-link] [-- NATIVE_ARGS...]' \
-		'      Run one role; configured nodes rendezvous over a local KISS link.' \
+		'  run ROLE [--node N] [--link-listen NAME | --link-connect NAME]' \
+		'           [--no-local-link] [-- NATIVE_ARGS...]' \
+		'      Run one role. A named listener or connector joins the KISS PTY' \
+		'      to a socket under the runtime directory. Without either, the' \
+		'      PTY stays available for an external bridge.' \
 		'  demo' \
 		'      Run kfsw-gnd-uhf (16) and kfsw-ops (19) with an ops shell.' \
 		'  test' \
@@ -90,7 +93,8 @@ load_role_config()
 
 	ground_role="${KFSW_ROLE:-$role_key}"
 	ground_node="${KFSW_CSP_NODE:-}"
-	ground_link="${KFSW_LOCAL_LINK:-}"
+	# Older node files may still assign KFSW_LOCAL_LINK. It no longer selects a bridge.
+	unset KFSW_LOCAL_LINK
 	ground_routes="${KFSW_CSP_ROUTES:-}"
 	ground_radio_uhf="${KFSW_RADIO_UHF:-}"
 	csp_version="${KFSW_CSP_VERSION:-2}"
@@ -130,7 +134,8 @@ parse_role_options()
 	load_role_config
 
 	node_override=""
-	link_override=""
+	link_name=""
+	link_mode=""
 	local_link=true
 	native_arguments=()
 
@@ -141,9 +146,16 @@ parse_role_options()
 			node_override="$2"
 			shift 2
 			;;
-		--link)
-			[[ $# -ge 2 ]] || fail "--link requires an address"
-			link_override="$2"
+		--link-listen|--link-connect)
+			[[ $# -ge 2 ]] || fail "$1 requires a name"
+			[[ -z "$link_mode" ]] || \
+				fail "--link-listen and --link-connect are mutually exclusive"
+			if [[ "$1" == "--link-listen" ]]; then
+				link_mode="listen"
+			else
+				link_mode="connect"
+			fi
+			link_name="$2"
 			shift 2
 			;;
 		--no-local-link)
@@ -162,12 +174,12 @@ parse_role_options()
 	done
 
 	[[ -z "$node_override" ]] || ground_node="$node_override"
-	[[ -z "$link_override" ]] || ground_link="$link_override"
 	validate_ground_node "$ground_node"
-	if [[ -n "$ground_link" ]]; then
-		validate_ground_node "$ground_link"
-		[[ "$ground_node" != "$ground_link" ]] || \
-			fail "ground node and local link node must differ"
+	if [[ -n "$link_mode" ]]; then
+		$local_link || \
+			fail "--link-listen and --link-connect conflict with --no-local-link"
+		[[ "$link_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$ ]] || \
+			fail "link name must match [A-Za-z0-9][A-Za-z0-9._-]{0,31}"
 	fi
 }
 
@@ -272,15 +284,21 @@ run_ground_node()
 	local node_pid=""
 	local relay_pid=""
 	local bridge_pid=""
+	local monitor_pid=""
 	local link_socket=""
 	local ground_pty
-	local low_node
-	local high_node
 	local exit_code
+	local character read_status
 	local has_flash_path=false
 	local argument
 	local -a flash_arguments=()
 
+	if $local_link && [[ -n "$link_mode" ]]; then
+		link_socket="$KGROUND_BUILD_ROOT/runtime/${link_name}.sock"
+		# Linux sockaddr_un reserves one of its 108 bytes for the terminator.
+		[[ $(LC_ALL=C printf '%s' "$link_socket" | wc -c) -le 107 ]] || \
+			fail "local link socket path exceeds 107 bytes: $link_socket"
+	fi
 	build_ground_node
 	[[ -x "$executable" ]] || fail "ground executable was not produced"
 	command -v socat >/dev/null 2>&1 || fail "socat is required"
@@ -303,12 +321,13 @@ run_ground_node()
 
 	cleanup_run()
 	{
+		[[ -n "$monitor_pid" ]] && kill "$monitor_pid" 2>/dev/null || true
 		[[ -n "$bridge_pid" ]] && kill "$bridge_pid" 2>/dev/null || true
 		[[ -n "$relay_pid" ]] && kill "$relay_pid" 2>/dev/null || true
 		[[ -n "$node_pid" ]] && kill "$node_pid" 2>/dev/null || true
 		wait 2>/dev/null || true
 		exec 3>&- 2>/dev/null || true
-		if [[ -n "$link_socket" && "$ground_node" -lt "$ground_link" ]]; then
+		if [[ "$link_mode" == "listen" && -n "$link_socket" ]]; then
 			rm -f -- "$link_socket"
 		fi
 		rm -rf -- "$work_dir"
@@ -331,25 +350,23 @@ run_ground_node()
 	ground_pty="$(sed -n 's/^uart_1 connected to pseudotty: //p' \
 		"$output_log" | head -1)"
 
-	if $local_link && [[ -n "$ground_link" ]]; then
+	if $local_link && [[ -n "$link_mode" ]]; then
 		mkdir -p "$KGROUND_BUILD_ROOT/runtime"
-		if (( ground_node < ground_link )); then
-			low_node="$ground_node"
-			high_node="$ground_link"
-		else
-			low_node="$ground_link"
-			high_node="$ground_node"
-		fi
-		link_socket="$KGROUND_BUILD_ROOT/runtime/link-${low_node}-${high_node}.sock"
-
-		if (( ground_node < ground_link )); then
+		link_socket="$KGROUND_BUILD_ROOT/runtime/${link_name}.sock"
+		if [[ "$link_mode" == "listen" ]]; then
 			rm -f -- "$link_socket"
-			echo "K-GROUND LOCAL LINK: listening for node $ground_link"
 			socat "$ground_pty,raw,echo=0" \
 				"UNIX-LISTEN:$link_socket" &
 			bridge_pid=$!
+			for _ in {1..100}; do
+				kill -0 "$bridge_pid" 2>/dev/null || fail "local link listener failed"
+				[[ -S "$link_socket" ]] && break
+				sleep 0.05
+			done
+			[[ -S "$link_socket" ]] || fail "local link listener did not create its socket"
+			echo "K-GROUND LOCAL LINK: listening on $link_name"
 		else
-			echo "K-GROUND LOCAL LINK: waiting for node $ground_link"
+			echo "K-GROUND LOCAL LINK: connecting to $link_name"
 			(
 				for _ in {1..1200}; do
 					if [[ -S "$link_socket" ]]; then
@@ -358,17 +375,31 @@ run_ground_node()
 					fi
 					sleep 0.05
 				done
-				echo "K-GROUND LOCAL LINK: timed out waiting for node $ground_link" >&2
+				echo "K-GROUND LOCAL LINK: timed out waiting for $link_name" >&2
 				exit 1
 			) &
 			bridge_pid=$!
 		fi
+		# Observe bridge exits even while the terminal relay waits for input.
+		(
+			while kill -0 "$bridge_pid" 2>/dev/null; do sleep 0.05; done
+			echo "ERROR: local link bridge exited: $link_name" >&2
+			kill -TERM "$$"
+		) &
+		monitor_pid=$!
 	fi
 
 	# Keep the terminal relay in the foreground.  A background process that
 	# reads from an interactive terminal can be stopped by SIGTTIN, leaving a
 	# prompt that echoes input without delivering it to the Zephyr shell.
-	cat >&3
+	while true; do
+		if IFS= read -r -N 1 -t 0.1 character; then
+			printf '%s' "$character" >&3
+		else
+			read_status=$?
+			(( read_status > 128 )) || break
+		fi
+	done
 	set +e
 	wait "$node_pid"
 	exit_code=$?

@@ -3,3 +3,14 @@ tests:
     tags: [unit, services, boot]
     platform_allow: [native_sim/native/64]
     integration_platforms: [native_sim/native/64]
+  kfsw.services.boot.injected:
+    tags: [unit, services, boot]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_args:
+      - INJECTED_BOOT=ON
+      - EXTRA_DTC_OVERLAY_FILE=budget.overlay
+    extra_configs:
+      - CONFIG_FLASH=y
+      - CONFIG_FLASH_MAP=y
+      - CONFIG_KFSW_BOOT_STORE=y

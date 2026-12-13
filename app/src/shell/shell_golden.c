@@ -2,6 +2,7 @@
 
 #if CONFIG_KFSW_GOLDEN
 #include <kfsw/services/golden.h>
+#include <kfsw/services/boot_budget.h>
 #endif
 #if CONFIG_KFSW_BOOT_STORE && CONFIG_KFSW_PARAM
 #include <kfsw/services/parameter.h>
@@ -15,14 +16,18 @@ static int cmd_golden_status(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 
+	struct kfsw_boot_entry entry;
+
+	kfsw_boot_budget_get_entry(&entry);
+	shell_print(sh, "reason=%u entries=%u", entry.reason, entry.entries);
 	shell_print(sh, "recovery image: %s", kfsw_golden_present() ? "present" : "absent");
 	return 0;
 }
 #endif
 
 #if CONFIG_KFSW_GOLDEN && CONFIG_KFSW_COMMAND
-/* The pin is checked on the node that installs it, as with reboot. */
-static int cmd_golden_install(const struct shell *sh, size_t argc, char **argv)
+/* The pin is checked on the node that enters recovery, as with reboot. */
+static int cmd_golden_enter(const struct shell *sh, size_t argc, char **argv)
 {
 	uint16_t node = KFSW_SHELL_THIS_NODE;
 	size_t pin = 1U;
@@ -35,7 +40,7 @@ static int cmd_golden_install(const struct shell *sh, size_t argc, char **argv)
 		}
 		pin = 2U;
 	}
-	return kfsw_shell_run_command(sh, node, "golden_install", 1U, &argv[pin]);
+	return kfsw_shell_run_command(sh, node, "golden_enter", 1U, &argv[pin]);
 }
 #endif
 
@@ -76,8 +81,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 		      cmd_golden_status, 1, 0),
 #endif
 #if CONFIG_KFSW_GOLDEN && CONFIG_KFSW_COMMAND
-	SHELL_CMD_ARG(install, NULL, "Install it and restart: install [node] <pin>",
-		      cmd_golden_install, 2, 1),
+	SHELL_CMD_ARG(enter, NULL, "Enter recovery and restart: enter [node] <pin>",
+		      cmd_golden_enter, 2, 1),
 #endif
 #if CONFIG_KFSW_BOOT_STORE && CONFIG_KFSW_PARAM
 	SHELL_CMD_ARG(attempts, NULL, "Startups left before recovery: attempts [count]",

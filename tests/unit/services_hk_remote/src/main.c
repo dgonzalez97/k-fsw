@@ -24,6 +24,7 @@ DEFINE_FFF_GLOBALS;
 
 FAKE_VALUE_FUNC(int, __wrap_kfsw_param_remote_visit_until, uint16_t, kfsw_param_visitor_t, void *,
 		int64_t);
+// codechecker_false_positive [bugprone-sizeof-expression] fff records pointer arguments by value.
 FAKE_VALUE_FUNC(int, __wrap_kfsw_param_remote_get_many_until, uint16_t, const char *const *, size_t,
 		struct kfsw_param_value *, int64_t);
 

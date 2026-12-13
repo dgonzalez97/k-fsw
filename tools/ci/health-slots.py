@@ -14,6 +14,9 @@ import re
 SLOT_LIST = re.compile(r"#\s*define\s+KFSW_HEALTH_SLOTS\(\w+\)(.*?)(?=\n\s*#|\Z)", re.DOTALL)
 SLOT_ITEM = re.compile(r"\bSLOT\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)")
 REGISTER = re.compile(r'kfsw_health_register\s*\(\s*"([^"]+)"')
+# The system workqueue heartbeat (KFSW_HEALTH_QUEUE_COMPONENT) is registered
+# by the health service; a composition only gives it a slot.
+SERVICE_OWNED = ("sys_workq",)
 
 
 def slots(header):
@@ -47,6 +50,9 @@ def main():
     # The shell registers whatever name an operator types, so it is not a slot.
     sources = [path for path in sources if path.name != "shell_health.c"]
     registered = registrations(sources)
+    # Registered by the health service itself, not by the composition.
+    for name in SERVICE_OWNED:
+        registered.setdefault(name, [pathlib.Path(__file__).resolve()])
 
     failures = []
     for name in sorted(listed):

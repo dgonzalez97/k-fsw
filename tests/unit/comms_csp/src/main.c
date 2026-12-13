@@ -6,6 +6,9 @@
 #include <zephyr/ztest.h>
 
 #include <csp/csp.h>
+#include <csp/csp_hooks.h>
+#include <csp/csp_buffer.h>
+#include <csp/csp_interface.h>
 
 #include <kfsw/comms/csp.h>
 
@@ -31,7 +34,8 @@ ZTEST(comms_csp_state, test_reports_configured_identity_before_init)
 {
 	struct kfsw_csp_info info = {0};
 
-	kfsw_csp_get_info(&info);
+	zassert_equal(kfsw_csp_get_info(NULL), -EINVAL);
+	zassert_ok(kfsw_csp_get_info(&info));
 
 	zassert_equal(info.address, 7U);
 	zassert_equal(strcmp(info.hostname, "kfsw-test"), 0);
@@ -68,7 +72,8 @@ ZTEST(comms_csp_state, test_reports_error_counters)
 	struct kfsw_csp_counters counters = {.buffer_out = 9U, .last_error = 9U};
 
 	/* Nothing has run, so every counter reads zero. */
-	kfsw_csp_get_counters(&counters);
+	zassert_equal(kfsw_csp_get_counters(NULL), -EINVAL);
+	zassert_ok(kfsw_csp_get_counters(&counters));
 	zassert_equal(counters.buffer_out, 0U);
 	zassert_equal(counters.conn_out, 0U);
 	zassert_equal(counters.conn_overflow, 0U);
@@ -109,3 +114,24 @@ ZTEST(comms_csp_state, test_clock_refuses_addresses_outside_the_range)
 }
 
 ZTEST_SUITE(comms_csp_state, NULL, NULL, NULL, NULL, NULL);
+
+ZTEST(comms_csp_state, test_ingress_tracks_each_received_packet_and_buffer_reuse)
+{
+	static csp_iface_t can = {.name = "CAN"};
+	static csp_iface_t kiss = {.name = "KISS"};
+	csp_buffer_init();
+	csp_packet_t *first = csp_buffer_get(0U);
+	csp_packet_t *second = csp_buffer_get(0U);
+	zassert_not_null(first);
+	zassert_not_null(second);
+	zassert_is_null(kfsw_csp_packet_ingress(NULL));
+	csp_input_hook(&can, first);
+	csp_input_hook(&kiss, second);
+	zassert_str_equal(kfsw_csp_packet_ingress(first), "CAN");
+	zassert_str_equal(kfsw_csp_packet_ingress(second), "KISS");
+	csp_input_hook(&kiss, first);
+	zassert_str_equal(kfsw_csp_packet_ingress(first), "KISS");
+	zassert_str_equal(kfsw_csp_packet_ingress(second), "KISS");
+	csp_buffer_free(first);
+	csp_buffer_free(second);
+}

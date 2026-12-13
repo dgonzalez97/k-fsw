@@ -107,14 +107,14 @@ if gate can-acceptance board-can && need can-acceptance "$hil/fwu/can-acceptance
 	fi
 fi
 
-if gate radio-crypto radio && need radio-crypto "$hil/radio-uhf/holybro/crypto-smoke.py" "$python"; then
+if gate radio-crypto radio && need radio-crypto "$KFSW_REPO_DIR/testbench/radio-uhf/holybro/crypto-smoke.py" "$python"; then
 	if [[ "${KFSW_RADIO_CRYPTO_READY:-0}" != 1 ]]; then
-		skip radio-crypto 'install the encrypted flight baseline, then set KFSW_RADIO_CRYPTO_READY=1 (tests/hil/radio-uhf/holybro/README.md)'
+		skip radio-crypto 'install the encrypted flight baseline, then set KFSW_RADIO_CRYPTO_READY=1 (testbench/radio-uhf/holybro/README.md)'
 	elif [[ ! -x "${KFSW_RADIO_CRYPTO_GROUND:-}" || ! -r "${KFSW_RADIO_CRYPTO_KEY_FILE:-}" ]]; then
 		skip radio-crypto 'needs KFSW_RADIO_CRYPTO_GROUND executable and readable KFSW_RADIO_CRYPTO_KEY_FILE'
 	else
 		run_case radio-crypto 'sets radio encryption keys, leaves the key configured, tests wrong keys and replay' \
-			"$python" "$hil/radio-uhf/holybro/crypto-smoke.py" --ground "$KFSW_RADIO_CRYPTO_GROUND" \
+			"$python" "$KFSW_REPO_DIR/testbench/radio-uhf/holybro/crypto-smoke.py" --ground "$KFSW_RADIO_CRYPTO_GROUND" \
 			--serial "$KFSW_DEBUG_SERIAL" --radio "$KFSW_RADIO_SERIAL" \
 			--key-file "$KFSW_RADIO_CRYPTO_KEY_FILE" \
 			--output "${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/board-radio-crypto-$(date +%s)"

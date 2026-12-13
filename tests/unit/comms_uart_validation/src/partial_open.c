@@ -77,6 +77,15 @@ ZTEST(comms_uart_validation, test_open_result_is_stable)
 		expected = -ENODEV;
 	}
 	zassert_equal(kfsw_csp_init(), expected);
+	if (UART_OPEN_FAILURE == 1 || UART_OPEN_FAILURE == 2) {
+		struct kfsw_uart_test_result result;
+
+		zassert_equal(kfsw_uart_test_link("KISS_1", &result), -ENODEV);
+		zassert_not_null(result.interface_name);
+		zassert_equal(strcmp(result.interface_name, "KISS_1"), 0);
+		zassert_equal(kfsw_uart_test_link("missing", &result), -ENODEV);
+		zassert_is_null(result.interface_name);
+	}
 	zassert_equal(csp_usart_rx_passes(NULL), 0U);
 	k_sleep(K_MSEC(20));
 	zassert_equal(open_calls, expected_contexts);

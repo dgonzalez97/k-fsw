@@ -36,9 +36,12 @@ include("${KFSW_REPO_ROOT}/cmake/release.cmake")
 set(CSP_USE_RDP ON CACHE BOOL "" FORCE)
 set(CSP_USE_PROMISC OFF CACHE BOOL "" FORCE)
 
+list(APPEND EXTRA_GEN_EDT_ARGS --edtlib-Werror)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
 project(kfsw LANGUAGES C)
+
+target_compile_options(app PRIVATE "$<$<COMPILE_LANGUAGE:C>:-Wextra;-Werror>")
 
 if(NOT CONFIG_KFSW_FWU_STANDARD AND NOT CONFIG_KFSW_FWU_LITE)
     message(WARNING
@@ -133,15 +136,16 @@ if(CONFIG_KFSW_PARAM_TEST_DEFINITIONS)
     )
 endif()
 
+if(CONFIG_KFSW_RADIO_UHF_SHELL OR (CONFIG_KFSW_DEBUG_SHELL AND CONFIG_KFSW_CSP))
+    target_sources(app PRIVATE src/shell/shell_comms.c)
+endif()
+
 if(CONFIG_KFSW_DEBUG_SHELL)
     target_sources(app PRIVATE
         src/shell/shell_system.c
     )
 
-    target_sources_ifdef(CONFIG_KFSW_CSP app PRIVATE
-        src/shell/shell_comms.c
-        src/shell/shell_csp.c
-    )
+    target_sources_ifdef(CONFIG_KFSW_CSP app PRIVATE src/shell/shell_csp.c)
     if(CONFIG_KFSW_CSP OR CONFIG_KFSW_COMMAND)
         target_sources(app PRIVATE src/shell/shell_remote.c)
     endif()
@@ -247,7 +251,7 @@ if(CONFIG_KFSW_BUTTON_TEST)
     target_link_libraries(app PRIVATE kfsw::button_test)
 endif()
 
-if(CONFIG_KFSW_TEMPERATURE_SENSOR_EXAMPLE)
+if(CONFIG_KFSW_TEMP_EXAMPLE)
     if(NOT TARGET kfsw_temperature_sensor_example)
         message(FATAL_ERROR
             "the temperature example was enabled but kfsw-modules did not provide its target")

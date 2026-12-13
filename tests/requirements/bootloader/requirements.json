@@ -1,0 +1,424 @@
+{
+  "version": 1,
+  "component": "bootloader",
+  "title": "Bootloader and recovery",
+  "summary": "MCUboot, the boot budget and the Golden recovery image decide which image runs after a reset. @ref fault_recovery and @ref firmware_update describe the mechanisms; this section states what they must do.",
+  "behaviour": [
+    "Startup prints `@BOOT` and then `@READY` once it has finished.",
+    "MCUboot completes pending swaps and reverts before selecting primary or authenticated Golden at its fixed execution address.",
+    "With a writable boot store, primary entry consumes one available attempt, including commanded reboots and trials. Golden entry leaves the flight budget unchanged.",
+    "After the final attempt, a non-trial boot selects valid Golden in place; a trial remains eligible at zero budget.",
+    "A healthy run for CONFIG_KFSW_BOOT_BUDGET_STABLE_S refills the budget.",
+    "The scrub compares each image slot with a learned CRC32 reference."
+  ],
+  "failure_modes": [
+    {
+      "mode": "An updated image hangs or resets before confirmation",
+      "detection": "MCUboot sees an unconfirmed trial; primary entry consumes an available attempt",
+      "recovery": "MCUboot reverts first; an exhausted budget selects valid Golden in place on the next non-trial boot"
+    },
+    {
+      "mode": "Golden is damaged",
+      "detection": "Bounds, reset-vector and signature validation fail",
+      "recovery": "Golden selection is refused; valid primary remains bootable without copying Golden into slot1. Both-invalid images cause boot refusal"
+    },
+    {
+      "mode": "An image slot changes after its reference was learned",
+      "detection": "The scrub reports a mismatch, counted once",
+      "recovery": "The operator decides; the scrub repairs nothing"
+    },
+    {
+      "mode": "The reason for a reset is not recorded",
+      "detection": "No last words note at the next boot",
+      "recovery": "Table 32 reports no retained note; power loss or an unrecorded reset remains possible"
+    }
+  ],
+  "acceptance": [
+    "A hosted boot shows `@BOOT` before `@READY`, and a hosted restart advances `boot_count`.",
+    "Boot-choice, MCUboot-hook, boot-budget, Golden-update and scrub suites exercise their declared decisions and error paths; real swap and signature integration gaps remain explicit.",
+    "On the NUCLEO-L496ZG, the MCUboot rollback and Golden bench cases pass in an observed run before any physical claim."
+  ],
+  "requirements": [
+    {
+      "id": "BOOT-010",
+      "description": "The node announces that it has started and that it is ready to take commands, in that order.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/hil/boot.robot",
+          "suite": "Boot",
+          "case": "Hosted Image Reports Boot And Ready"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/boot.robot",
+          "suite": "Boot",
+          "case": "NUCLEO Reports Boot And Ready"
+        }
+      ]
+    },
+    {
+      "id": "BOOT-030",
+      "description": "A restart advances a persistent restart counter.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/hil/boot.robot",
+          "suite": "Boot",
+          "case": "Restart Count Advances On A Hosted Restart"
+        }
+      ]
+    },
+    {
+      "id": "BOOT-040",
+      "description": "A recorded reset reason and diagnostic sequence numbering survive a supported warm reset. The bounded log ring may overwrite earlier entries during startup.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_lastwords/src/main.c",
+          "scenario": "kfsw.platform.lastwords",
+          "suite": "kfsw_platform_lastwords",
+          "case": "test_a_note_survives_and_reads_back",
+          "configuration": "Retained-note unit test; physical Robot checks sequence continuity, not preservation of every pre-reset ring entry."
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/diagnostics-reset.robot",
+          "suite": "Diagnostics-Reset",
+          "case": "A Reset Leaves Its Reason And The Log Behind"
+        }
+      ]
+    },
+    {
+      "id": "BOOT-050",
+      "description": "With a writable boot store, each primary entry with attempts remaining consumes exactly one attempt, including a trial.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_boot_choice/src/main.c",
+          "scenario": "kfsw.platform.boot_choice",
+          "suite": "boot_choice",
+          "case": "test_decision_table"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "scenario": "kfsw.platform.mcuboot_hook",
+          "suite": "mcuboot_hook",
+          "case": "test_primary_trial_and_last_attempt"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "Interrupted CAN Updates Spend One Boot Attempt Per Reset"
+        }
+      ]
+    },
+    {
+      "id": "BOOT-060",
+      "description": "MCUboot completes pending swaps and reverts before Golden selection; reverting does not refill the boot budget.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "scenario": "kfsw.platform.mcuboot_hook",
+          "suite": "mcuboot_hook",
+          "case": "test_golden_latch_and_invalid_primary",
+          "configuration": "Stub boot_go ordering assertions precede boot-store access and Golden validation; no real swap or revert."
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/mcuboot/rollback.sh",
+          "configuration": "Existing rollback campaign; observed dedicated NUCLEO bench required."
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/fwu.robot",
+          "suite": "Fwu",
+          "case": "CAN Update Keeps Both Images Readable"
+        },
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Cut each real offset-swap/revert phase and verify resumption before Golden selection. Current boot_go is mocked; staging interruptions do not exercise swap interruption."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Observe interrupted swaps and reverts on hardware, verify coherent images and no budget refill."
+        }
+      ]
+    },
+    {
+      "id": "BOOT-070",
+      "description": "Primary entry consumes an available attempt regardless of reset cause, including commanded reboot. Golden entry does not consume the flight budget.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_boot_choice/src/main.c",
+          "scenario": "kfsw.platform.boot_choice",
+          "suite": "boot_choice",
+          "case": "test_decision_table"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "scenario": "kfsw.platform.mcuboot_hook",
+          "suite": "mcuboot_hook",
+          "case": "test_primary_trial_and_last_attempt"
+        }
+      ]
+    },
+    {
+      "id": "BOOT-080",
+      "description": "A run that stays healthy for the stable period refills a spent budget.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_boot_budget/src/main.c",
+          "scenario": "kfsw.services.boot_budget",
+          "suite": "boot_budget",
+          "case": "test_stable_run_refills_a_spent_budget"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_boot_budget/src/main.c",
+          "scenario": "kfsw.services.boot_budget.stable",
+          "suite": "boot_budget",
+          "case": "test_scheduled_stable_refill",
+          "configuration": "CONFIG_KFSW_BOOT_BUDGET_STABLE_S=1; scheduled timer refill."
+        }
+      ]
+    },
+    {
+      "id": "BOOT-090",
+      "description": "The boot budget counts a reset even when the filesystem cannot be mounted.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "No hosted case boots a node with a broken filesystem and reads its attempts (planned: H1)"
+        }
+      ]
+    },
+    {
+      "id": "RECOV-010",
+      "description": "After the last primary attempt, the next non-trial boot selects valid Golden at its fixed execution address without copying it over flight. Trials remain eligible at zero budget.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_boot_choice/src/main.c",
+          "scenario": "kfsw.platform.boot_choice",
+          "suite": "boot_choice",
+          "case": "test_entries_and_latch"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "scenario": "kfsw.platform.mcuboot_hook",
+          "suite": "mcuboot_hook",
+          "case": "test_golden_latch_and_invalid_primary"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/golden-auto-smoke.sh",
+          "configuration": "Automatic in-place entry after budget exhaustion."
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/golden-hang-smoke.sh",
+          "configuration": "confirmed mode: exhaust the budget after confirmed-flight hangs; trial mode instead tests MCUboot revert."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Observe linked execution address, unchanged flight bytes, repeated-entry latch and invalid-primary fallback on hardware."
+        }
+      ]
+    },
+    {
+      "id": "RECOV-020",
+      "description": "Golden with invalid bounds, reset vector or signature is refused. Valid primary remains bootable without staging Golden in slot1; both-invalid images cause boot refusal.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "scenario": "kfsw.platform.mcuboot_hook",
+          "suite": "mcuboot_hook",
+          "case": "test_bad_signature_and_both_invalid_skip_mount"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/platform_mcuboot_hook/src/main.c",
+          "scenario": "kfsw.platform.mcuboot_hook",
+          "suite": "mcuboot_hook",
+          "case": "test_reject_slot0_vector_body_overflow_and_tlv_overflow"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/golden-corrupt-smoke.sh",
+          "configuration": "Corrupt Golden, refuse selection and preserve valid flight."
+        },
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Exercise real bootutil_img_validate and execution-address selection together; hook signature validation is mocked."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Observe rejected Golden signature, unchanged flight contents and linked execution address on hardware."
+        }
+      ]
+    },
+    {
+      "id": "RECOV-030",
+      "description": "A learned slot reference survives a reset and reports a mismatch when a slot changes underneath it.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_scrub/src/main.c",
+          "scenario": "kfsw.services.scrub",
+          "suite": "scrub",
+          "case": "test_a_changed_byte_is_a_mismatch_counted_once"
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/scrub.robot",
+          "suite": "Scrub",
+          "case": "A Learned Reference Survives A Reset And Catches A Changed Slot"
+        }
+      ]
+    },
+    {
+      "id": "RECOV-040",
+      "description": "A slot whose contents have never been learned reports unknown, never good.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_scrub/src/main.c",
+          "scenario": "kfsw.services.scrub",
+          "suite": "scrub",
+          "case": "test_an_image_without_a_reference_is_unknown"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_scrub/src/main.c",
+          "scenario": "kfsw.services.scrub",
+          "suite": "scrub",
+          "case": "test_erased_region_is_empty_not_ok"
+        }
+      ]
+    },
+    {
+      "id": "RECOV-050",
+      "description": "While the recovery image runs, the node stays commandable and can receive a new flight image over the link, so a node that fell back is not stranded.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/golden-test.py",
+          "suite": "GoldenComposition",
+          "case": "test_nucleo_golden_resolved_configuration",
+          "configuration": "Fixture regression for the resolved-config gate. tools/ci/golden.py builds the composition; enabled symbols do not prove consumer execution."
+        },
+        {
+          "kind": "physical",
+          "test": "tests/hil/golden-recovery-smoke.sh",
+          "configuration": "Commanded in-place Golden entry and CSP reachability only; no replacement-flight upload."
+        },
+        {
+          "kind": "software",
+          "test": "none",
+          "reason": "Execute the built Golden FWU lite/CSP consumer and recover flight; resolved configuration and reachability are insufficient."
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Receive, verify and restart into replacement flight over both CAN and UART/KISS; inspect effective routes and restore initial state."
+        }
+      ]
+    },
+    {
+      "id": "RECOV-060",
+      "description": "Programmer provisioning and the optional validated Golden-update path are permitted writers of the Golden partition. Golden cannot replace itself.",
+      "status": "derived",
+      "verification": [
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "scenario": "kfsw.services.golden_update",
+          "suite": "golden_update",
+          "case": "test_confirmed_flight_and_no_pending_swap"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "scenario": "kfsw.services.golden_update",
+          "suite": "golden_update",
+          "case": "test_authority_owner_and_stale_handle"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "scenario": "kfsw.services.golden_update",
+          "suite": "golden_update",
+          "case": "test_incomplete_or_unverified_stage"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "scenario": "kfsw.services.golden_update",
+          "suite": "golden_update",
+          "case": "test_reader_refuses_replacement"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "scenario": "kfsw.services.golden_update",
+          "suite": "golden_update",
+          "case": "test_bad_signature_hash_header_and_tlv_never_erase"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "scenario": "kfsw.services.golden_update",
+          "suite": "golden_update",
+          "case": "test_signed_wrong_link_or_reset_outside_body"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_golden_update/src/main.c",
+          "scenario": "kfsw.services.golden_update",
+          "suite": "golden_update",
+          "case": "test_success_real_signature_copy_and_idempotence"
+        },
+        {
+          "kind": "software",
+          "test": "tests/unit/services_fwu_lite_client/src/main.c",
+          "scenario": "kfsw.services.fwu_lite_client",
+          "suite": "fwu_lite_client",
+          "case": "test_golden_disabled_receiver_refuses"
+        },
+        {
+          "kind": "physical",
+          "test": "none",
+          "reason": "Observe Golden write boundaries and before/after partition contents for disabled and enabled update compositions; prove Golden cannot replace itself."
+        }
+      ]
+    }
+  ]
+}

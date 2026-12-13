@@ -360,9 +360,14 @@ def main():
     parameters_page, parameter_count = render_parameters(param_sets, param_arrays)
 
     registry = collect_commands(workspace)
+    version = icd_version(workspace)
     page = "\n".join(
         [
             "# Interface control document {#icd}",
+            "",
+            f"ICD version {version or 'unknown'} (`KFSW_ICD_VERSION`, readable on a node as"
+            " `param_icd_version`). A renamed parameter is listed with the name it"
+            " had, which a node still accepts.",
             "",
             "Every shell command, remote command and parameter the sources define."
             " Read from the sources and not from a running image, so an interface"
@@ -687,6 +692,18 @@ def flags_text(raw):
     return text + ("+" + ",".join(unknown) if unknown else "")
 
 
+def icd_version(workspace):
+    """KFSW_ICD_VERSION from parameter.h, or None when it cannot be read."""
+    header = workspace / "kfsw-services/include/kfsw/services/parameter.h"
+    try:
+        text = header.read_text(errors="replace")
+    except OSError:
+        return None
+    match = re.search(r"^[ \t]*#[ \t]*define[ \t]+KFSW_ICD_VERSION[ \t]+(\d+)U?\b", text,
+                      re.MULTILINE)
+    return match.group(1) if match else None
+
+
 def render_parameters(sets, arrays):
     out = ["## Parameter tables", ""]
     out.append("| Table | Name | Params | Holds | Built when | Defined in |")
@@ -702,15 +719,19 @@ def render_parameters(sets, arrays):
     out.append("## Parameters")
     out.append("")
     out.append("| Table | Offset | Name | Type | Mode | Unit | Holds |")
-    out.append("| --- | --- | --- | --- | --- | --- | --- |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
     total = 0
     for item in sorted(sets, key=lambda s: (str(s["table"]).zfill(3), s["name"])):
         for entry in arrays.get((item["file"], item["array"]), []):
             total += 1
             offset = entry.get("offset", "").rstrip("U")
             kind = TYPE_NAMES.get(entry.get("type", "").strip(), entry.get("type", ""))
+            name = f"`{literal(entry.get('name', ''))}`"
+            former = literal(entry.get("former_name", "NULL"))
+            if former and former != "NULL":
+                name += f" (was `{former}`)"
             out.append(
-                f"| `{item['name']}` | {offset} | `{literal(entry.get('name',''))}` "
+                f"| `{item['name']}` | {offset} | {name} "
                 f"| {kind} | {flags_text(entry.get('flags'))} "
                 f"| {cell(literal(entry.get('unit',''))) or '-'} "
                 f"| {cell(literal(entry.get('description',''))) or '-'} |"
@@ -787,6 +808,11 @@ def collect_commands(workspace):
                             "help": literal(fields.get("help", "")),
                             "args": (fields.get("arg_count") or "0").rstrip("U"),
                             "mutating": "MUTATING" in (fields.get("flags") or ""),
+                            "authority": (
+                                fields.get("authority", "KFSW_AUTHORITY_IRREVERSIBLE")
+                                .strip().removeprefix("KFSW_AUTHORITY_").lower()
+                                if "IRREVERSIBLE" in (fields.get("flags") or "") else "-"
+                            ),
                             "file": where,
                             "guard": guard_at(text, offset_in_file + position),
                         }
@@ -799,11 +825,14 @@ def render_commands(rows):
     out.append(
         "What a ground station or another node can ask this one to run over CSP. "
         "`Claim` marks a command that changes something and may only be sent by a "
-        "caller that already holds the right to."
+        "caller that already holds the right to. "
+        "`Authority` names the configured ingress policy for an irreversible effect. "
+        "See [command authority](services/index.md#authority-for-irreversible-commands) "
+        "for defaults, refusal telemetry and outcome reconciliation."
     )
     out.append("")
-    out.append("| ID | Command | Args | Claim | What it does | Built when | Defined in |")
-    out.append("| --- | --- | --- | --- | --- | --- | --- |")
+    out.append("| ID | Command | Args | Claim | Authority | What it does | Built when | Defined in |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
 
     def sort_key(row):
         try:
@@ -815,7 +844,7 @@ def render_commands(rows):
         gate = f"`{row['guard']}`" if row["guard"] else "always"
         out.append(
             f"| {row['id']} | `{row['name']}` | {row['args']} "
-            f"| {'yes' if row['mutating'] else '-'} | {cell(row['help']) or '-'} "
+            f"| {'yes' if row['mutating'] else '-'} | {row['authority']} | {cell(row['help']) or '-'} "
             f"| {gate} | `{row['file']}` |"
         )
     out.append("")

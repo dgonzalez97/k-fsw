@@ -1,8 +1,11 @@
+#!/usr/bin/env bash
 # Sourced by the smokes: the CSP version under test, KFSW_CSP_VERSION=1 or 2
 # (default 2), and what follows from it. A CSP 1 run builds into directories
 # of its own, so it never reuses a CSP 2 image.
 csp_profile_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../config/profiles"
 
+# Sourcing scripts consume the version, address limits and build suffix.
+# shellcheck disable=SC2034
 case "${KFSW_CSP_VERSION:-2}" in
 1)
 	csp_version=1

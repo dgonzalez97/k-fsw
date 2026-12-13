@@ -52,7 +52,7 @@ void kfsw_uart_visit(kfsw_uart_visitor_t visitor, void *context)
 	}
 }
 
-void kfsw_can_get_info(struct kfsw_can_info *info)
+int kfsw_can_get_info(struct kfsw_can_info *info)
 {
 	if (!freeze_can) {
 		can_passes++;
@@ -62,11 +62,13 @@ void kfsw_can_get_info(struct kfsw_can_info *info)
 		.ready = !IS_ENABLED(CONFIG_KFSW_TEST_RECEIVERS_UNOPENED),
 		.rx_passes = can_passes,
 	};
+	return 0;
 }
 
-void kfsw_csp_get_info(struct kfsw_csp_info *info)
+int kfsw_csp_get_info(struct kfsw_csp_info *info)
 {
 	*info = (struct kfsw_csp_info){.address = 7U};
+	return 0;
 }
 
 int kfsw_csp_ping(uint16_t node, uint32_t timeout, size_t size, uint32_t *rtt)
@@ -104,7 +106,9 @@ ZTEST(app_csp_receivers, test_progress_obligations_and_startup_rollback)
 		zassert_ok(kfsw_health_start());
 		k_sleep(K_MSEC(OVERDUE_WAIT_MS));
 		zassert_ok(kfsw_health_get_status(&status));
-		zassert_equal(status.count, 1U);
+		/* csp, and the service's own system workqueue heartbeat. */
+		zassert_equal(status.count,
+			      1U + (IS_ENABLED(CONFIG_KFSW_HEALTH_QUEUE_HEARTBEAT) ? 1U : 0U));
 		zassert_true(status.feeding);
 		zassert_false(component("csp").overdue);
 		return;

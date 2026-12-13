@@ -404,9 +404,16 @@ again with `KFSW_PRISTINE=always` and without the profile.
 4. Put the hardware behind the backend file, the `_sensor.c` of the example.
    The rest of the module must build and run without it, so the unit tests
    can run on native_sim. Bind the device in devicetree, never by board name.
+   Board or SoC-specific platform support belongs in
+   `kfsw-platform/boards/<board>/` with a generic unsupported fallback.
+   Use `kfsw_sensor_workqueue_get()` for sensor polling by default. Select
+   `KFSW_SENSOR_WORKQUEUE` only with the backend enabled; provide a private
+   queue option with default `n` for measured isolation needs. Keep sensor I/O
+   outside cache locks so readers remain available when a conversion blocks.
 5. In `k-fsw`, link the module in `app/CMakeLists.txt`, add its parameter set
    to `parameter_sets[]` and its command set to `command_sets[]` in
-   `app/src/main.c`, and call its `init()` in the module stage of `main()`.
+   `app/src/main.c`, and call its `init()` from `stage_setup()` there, the
+   setup stage of start-up.
    @ref architecture lists the stages.
 6. Copy the example's tests in `kfsw-modules/tests/temperature_sensor_example/`
    and run them:
@@ -418,8 +425,11 @@ again with `KFSW_PRISTINE=always` and without the profile.
 7. Add a profile under `config/profiles/` that turns the module on, as
    `linux-temperature.conf` does, so it can be built and checked without
    changing the reference compositions.
-8. If the module registers shell commands, put that file in a Zephyr library
-   of its own, as the example's `CMakeLists.txt` does. A shell group is reached
+8. Keep module shell commands inside the module, behind its own `*_SHELL`
+   Kconfig option. If a shared parent command is needed, the app must compile
+   it whenever any child is enabled, including UHF without CSP. Put a file
+   containing only shell registration in a Zephyr library of its own, as the
+   example's `CMakeLists.txt` does. A shell group is reached
    only through a linker section, so an archive member that holds nothing else
    is never linked and the commands are missing from `help` without an error.
    Zephyr links its own libraries whole.

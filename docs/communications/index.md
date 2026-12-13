@@ -187,6 +187,89 @@ pseudo-terminal, and a CAN interface is a SocketCAN device named at run time
 with `--can-if`, `vcan0` for tests or `can0` for an adapter. K-FSW has no ZMQ
 interface; two Linux nodes talk through a PTY pair or a virtual CAN bus.
 
+## Interrupt UART transport
+
+With `CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT=n`, CSP TX remains polled without
+whole-frame queues. RX drains the UART FIFO and feeds libcsp's KISS decoder
+in the interrupt handler, preserving the legacy transport behaviour. The
+private UART link test and its raw RX and hardware-error diagnostics are
+unavailable on this path.
+
+`CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT` enables whole-frame TX admission in
+kfsw-comms. The caller encodes one KISS frame into static storage, including
+the same CRC and escaping as libcsp. A successful send means the complete
+frame was admitted, and the CSP packet is released. Admission failure keeps
+packet ownership with the caller. No UART byte is polled out by that caller.
+The UART callback fills the hardware FIFO using the count returned by
+`uart_fifo_fill()`. A frame completes only when `uart_irq_tx_complete()`
+reports hardware idle; filling the FIFO is not completion.
+
+PL011 calls the callback synchronously from `uart_irq_tx_enable()` until TX
+is disabled. The transport calls that API without its queue spinlock held and
+disables TX after one callback. The deadline timer retries FIFO service and
+completion checks at a **PROVISIONAL 1 ms** interval (rounded up to a kernel tick), with
+interrupts enabled between callbacks. The caller returns after that first
+bounded service pass even if the shifter stays busy. STM32 continues to use
+its hardware TC interrupt without timed TX retries.
+
+Every link has its own queue, encoder lock and deadline timer. A full queue
+rejects the entire frame. An error from the TX FIFO or completion API, or a
+missed deadline, fails every admitted frame on that link and disables its TX
+until reboot. The portable Zephyr interrupt API cannot abort or purge a
+partially transmitted frame, so automatic retries could join two frames on
+the wire. Other links keep operating. The timer runs independently of the
+system workqueue, so a stalled RX worker does not hold TX resources forever.
+
+RX interrupts mask RX and schedule system work. The ISR deliberately does not
+sample `uart_irq_rx_ready()` or read the FIFO: Zephyr requires an uninterrupted
+drain to a short read after that readiness check, with no portable upper bound
+under sustained input. Instead the worker drains through `uart_poll_in()`,
+which is defined in thread context. KISS parsing runs there too. A full byte
+batch resubmits work with RX still masked; an empty poll reenables interrupts.
+The device must support interrupt TX and polling RX. An unsupported or failed
+poll leaves RX masked until reboot and records the error.
+
+This trades ISR duration for worker scheduling latency. Hardware retains RX
+bytes while work is pending; a shallow FIFO can overrun if worker latency
+exceeds the byte interval. Board verification must measure this at the intended
+baud and concurrent system load. Native PTY compositions keep libcsp's polling
+backend and are unaffected by these interrupt-transport limits.
+
+All operational defaults below are **PROVISIONAL, pending owner approval**:
+
+| Kconfig suffix (`KFSW_CSP_UART_`) | Default | Meaning |
+| --- | --- | --- |
+| `TX_QUEUE_DEPTH` | 4 frames | Includes the active frame, per link |
+| `TX_CALLER_WAIT_MS` | 0 ms | Maximum blocking on the encoder lock; capacity never waits |
+| `TX_DEADLINE_MS` | 1000 ms | Admission through final wire completion, including queue time |
+| `RX_BATCH_SIZE` | 256 bytes | Static deferred RX storage and maximum reads per work invocation |
+| `RX_ISR_BUDGET_US` | 100 us | RX notification target, excluding simultaneous TX service |
+| `THROUGHPUT_TOLERANCE_PERCENT` | 5% | Maximum sustained goodput regression against the prior transport |
+
+`comms uart info` reports TX `admitted`, `completed`, `rejected`, `failed`,
+and `last_error` (negative errno for the last asynchronous failure). These
+counters report transport outcomes independently of libcsp's send result.
+`txerr` includes CSP interface errors plus asynchronous failed frames;
+`rejected` reports admission refusals independently of CSP error propagation. CSP's TX
+packet counter alone does not establish wire completion. RX `last_error`
+identifies a fatal polling error; `irq_max_us` and `irq_over_budget` measure
+RX notification time. These timing measurements exclude TX service and their
+own final accounting. `rx_passes` counts deferred RX batches on this backend.
+Counters wrap at 32 bits and diagnostic snapshots are not transactional.
+Nonzero encoder lock waits use Zephyr timeouts, including tick rounding and
+scheduler latency; the provisional zero-wait default avoids blocking.
+
+Board verification has **NOT RUN** for this change. With the existing dedicated
+UART wiring, record `comms uart info` before and after bidirectional
+`comms uart test`, the existing UART/KISS functional smoke test, maximum
+escaped frames, queue overload, and a disconnected or stalled transmitter.
+Confirm no partial-frame admission, continued RX after load, bounded ISR timing,
+and visible timeout/error counters. Compare sustained goodput with the prior
+transport at the same baud, payload size, escaping, routes and offered load;
+the provisional acceptance threshold is a regression of at most 5%. Include
+worker scheduling stress and hardware FIFO overrun counters. No hardware
+acceptance or throughput claim follows from native unit tests.
+
 ## Packet path
 
 ```text
@@ -264,7 +347,7 @@ Parameter table 4 carries the same values, so a ground station reads them like
 any other parameter.
 
 Two table 4 parameters set tracing, locally or from the ground:
-`packet_trace` (0 off, 1 on) and `rdp_trace` (0 off, 1 errors, 2 with the
+`csp_packet_trace` (0 off, 1 on) and `csp_rdp_trace` (0 off, 1 errors, 2 with the
 protocol), the same settings as `csp debug` and `csp rdp`. Both take effect
 immediately and neither survives a reset.
 
@@ -412,7 +495,8 @@ node 10                         router                         node 11
 
 ## Route table
 
-`CONFIG_KFSW_CSP_ROUTE_TABLE` uses the libcsp parser's syntax:
+The persistent `csp_route_table` parameter uses the libcsp parser's syntax.
+`CONFIG_KFSW_CSP_ROUTE_TABLE` supplies its factory default:
 
 ```text
 destination[/prefix-length] interface [via], next-entry
@@ -428,15 +512,19 @@ prefixes. Two entries with the same destination and prefix are both used, not
 tried in order. `via` is the link-layer next hop; KISS ignores it, but `csp
 routes` still shows it.
 
-Ground node files can set the same table with `KFSW_CSP_ROUTES`. At startup
-the table is checked with `csp_rtable_check()`, the interface names, the
-parser's 99-character limit and the table size, and only then loaded. A bad
-table fails initialization.
+Ground node files can set the factory default with `KFSW_CSP_ROUTES`. A saved,
+nonempty `csp_route_table` takes precedence; changing it takes effect at the next boot.
+Use `param get csp_route_table` to inspect the configured value and `csp routes`
+to inspect the active routes. At startup the table is checked with
+`csp_rtable_check()`, the interface names, the parser's 99-character limit and
+the table size, and only then loaded. A bad compiled table fails initialization;
+a rejected saved table logs an error and restores the compiled routes. An empty
+parameter selects the compiled routes. Golden uses only the compiled routes.
 
-`KFSW_CSP_ROUTES` selects routes, and `csp routes` shows the result.
-`comms uart test <node>` requires the destination and checks that its route
-uses a UART. The optional `KFSW_LOCAL_LINK` in a ground node file connects
-two local processes; it never enters firmware configuration.
+`comms uart test [interface]` does not use the route table. See the UART link
+test below. A ground process joins another local process only when `k-ground
+run` is given `--link-listen` or `--link-connect`; that name never enters
+firmware configuration.
 
 With several UARTs, each one is a child of a `kfsw,csp-kiss-uarts` devicetree
 node. Interface names are one to nine characters from `[A-Za-z0-9_-]`, which is
@@ -449,12 +537,60 @@ packets to the router. KISS doesn't guarantee delivery or ordering; K-FSW uses C
 CRC32 to detect corruption and RDP for file transfers.
 
 - KFSW-Linux uses libcsp's Zephyr USART driver on a native_sim PTY.
-- The NUCLEO-L496ZG passes USART3 bytes from the interrupt handler to libcsp's
-  KISS decoder, which avoids overruns.
+- The NUCLEO-L496ZG uses the interrupt UART transport above: USART3 RX bytes
+  are buffered in the interrupt handler and decoded in worker context.
 
 The reference profiles use 115200 8N1 and the Holybro profiles 57600. See the
 [KISS interface](https://github.com/dgonzalez97/kfsw-libcsp/blob/kfsw/include/csp/interfaces/csp_if_kiss.h)
 in the libcsp fork the build uses.
+
+### UART link test
+
+`CONFIG_KFSW_CSP_UART_LINK_TEST` defaults to `n` on every target. Enable it
+explicitly at both endpoints with `CONFIG_UART_INTERRUPT_DRIVEN=y` before using
+the initiator or responder. Software
+smokes use `tests/config/uart-link-test.conf`; production profiles opt in
+separately. The extension requires polling RX or the whole-frame IRQ transport;
+the legacy interrupt RX transport refuses it with `-ENOTSUP`. Ordinary CSP/KISS
+remains available when the test is disabled.
+
+`comms uart test [interface]` sends one private KISS frame, command byte
+`0x0E`, and waits for one response. kfsw-comms intercepts that command before
+libcsp, so the frame is not a CSP packet and does not enter the packet codec.
+Command `0x00` is still forwarded to the KISS decoder. Both ends need this
+responder; an older libcsp that only strips the command byte may reject the
+body. There is no legacy autodetection.
+
+The decoded body is 60 bytes: magic `KUAR`, version, type, status, flags, an
+8-byte token, both nominal baud fields, a 32-byte pattern and a CRC-32C over
+the command byte and the preceding body. The response pattern is the bitwise
+complement of the request. The deadline is 1000 ms with no retries. The
+supported range is at least 9600 baud, 8N1 and no flow control.
+
+PASS and `BAUD_MISMATCH` are definitive. PASS means this exchange transferred
+both ways at the reported configuration. It does not measure oscillator
+frequency, cable margin, CSP reachability or codec operation. A missing
+response is `NO_RESPONSE` with cause `undetermined`. Raw RX activity with a
+bad pattern, CRC, escape or a hardware framing, parity or overrun error is
+`RX_CORRUPT` and baud mismatch is only `suspected`. An unchanged request is
+`SELF_ECHO`. Ordinary CSP traffic is not baud-mismatch evidence. Any UART
+error, malformed control frame or test-buffer drop during the attempt blocks
+a clean PASS. If both ends test simultaneously, each ignores the valid peer
+request while keeping its own reservation. Neither request counts as corrupt
+RX evidence; without a response both report `NO_RESPONSE` with cause
+`undetermined`. Retry after the other test has ended.
+
+The attempt reserves that UART's transmitter for at most 1000 ms. Ordinary
+CSP transmission on it is refused and counted while the reservation holds.
+Other UARTs stay independent. Hosted PTY output says `evidence=software` and
+`baud_verification=configured-only`. Physical targets say `evidence=physical`
+and `baud_verification=nominal`.
+
+`comms uart info` keeps the CSP/KISS line `KISS tx=`. It also reports raw RX
+bytes, hardware framing, parity and overrun, and link-test attempts, passes,
+failures, malformed frames and drops. Hardware errors the driver cannot
+report are the word `unavailable`, not zero. The test result reports raw bytes once as `rx_bytes`, followed by
+`delta malformed=... drops=...`. Counter deltas use 32-bit wrapping subtraction.
 
 ## CAN
 
@@ -468,7 +604,7 @@ The NUCLEO uses CAN1 on PD0/PD1 with an external transceiver, and a Linux node
 uses a SocketCAN interface. Both ends of the bus need the same bitrate; the
 profiles use 500 kbit/s.
 
-`can_speed` in table 1 accepts 125000, 250000, 500000, 800000 or 1000000
+`board_can_speed` in table 1 accepts 125000, 250000, 500000, 800000 or 1000000
 before the CSP router starts. While the router runs, parameter writes are
 refused and the active bitrate stays unchanged. The `kfsw_can_set_bitrate()`
 API returns `-EBUSY` for a change to an open interface while routing. Setting
@@ -535,7 +671,7 @@ separate PTY.
 The UART hardware test connects KFSW-Linux node 1 to NUCLEO-L496ZG node 2
 through an FTDI TTL-232R-3V3 on USART3, with the ST-LINK console connected
 too. It flashes the board, checks both serial connections, pings both ways,
-runs `comms uart test 1`, checks storage, transfers 4 KiB and 16 KiB files, reads a
+runs `comms uart test`, checks storage, transfers 4 KiB and 16 KiB files, reads a
 remote parameter and checks the KISS counters.
 
 ## Security
@@ -551,3 +687,38 @@ The optional host binaries can be fetched and built with `tools/host-tools.sh`
 (Rust required). `KFSW_HOST_TOOLS=1 tools/ci/robot.sh` opts into building them;
 prebuilt binaries are detected automatically. Set `KFSW_OUTPUT_ROOT=/tmp/kfsw-ci`
 to keep generated CI builds and reports outside the workspace.
+
+## Linux ZMQ interface
+
+`config/profiles/linux-zmq.conf` selects `CONFIG_KFSW_CSP_ZMQ=y`, disables
+KISS, and routes `0/0 ZMQ`. It is optional and available only for native_sim
+on Linux; Pico and NUCLEO compositions do not build or link it.
+The host needs `pkg-config` and the libzmq development package (`libzmq3-dev`
+on Debian/Ubuntu). The maintained libcsp `csp_if_zmqhub` handles CSP framing;
+its task runs in Zephyr with nonblocking host receives so native_sim keeps
+scheduling. The polling interval is **PROVISIONAL: 1 ms**, rounded to ticks.
+
+| Configuration | PROVISIONAL default | Meaning |
+| --- | --- | --- |
+| `KFSW_CSP_ZMQ_HOST` | `127.0.0.1` | Proxy hostname/IP; bracket IPv6 literals |
+| `KFSW_CSP_ZMQ_PROXY_SUB_PORT` | `6000` | Node publishes to the proxy's subscribe endpoint |
+| `KFSW_CSP_ZMQ_PROXY_PUB_PORT` | `7000` | Node subscribes to the proxy's publish endpoint |
+
+Run libcsp's `zmqproxy` with its XSUB endpoint on port 6000 and XPUB endpoint
+on port 7000. Each node needs a distinct `KFSW_CSP_ADDRESS` and the same CSP
+version. These TCP links provide no authentication or encryption; command
+admission still follows the B041 authority policy, whose default ingress
+allowlists already include `ZMQ`.
+
+The registered interface is always named `ZMQ`, visible in `csp interfaces`,
+`csp ifstat` and ingress provenance. B051's persistent `route_table` can
+name it; saved routes apply at boot after interface registration. Changing
+endpoints requires rebuilding; changing persisted routes requires rebooting.
+
+`tests/zmq-smoke.sh` builds two Linux nodes and libcsp's actual `zmqproxy`,
+then checks ping, PARAM get/set and an 8 KiB FTP upload/download with byte
+verification in both directions, rejects unauthorized reboots on ZMQ, and
+restores a saved ZMQ route after restart. It uses isolated flash files. It is called
+by `tools/ci/integration.sh`, but prints **ZMQ SMOKE: NOT RUN** if libzmq's
+development files or pkg-config are absent. The current workflow installs
+`socat`, not libzmq, so ZMQ is not exercised by that CI configuration.

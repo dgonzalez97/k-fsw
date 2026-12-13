@@ -147,7 +147,7 @@ adds no independent hardware fence.
 Normal and Golden board acceptance must record build SHA, board and stable
 probe/serial IDs, actual selection and power/current on both rails, clocks,
 wake latency and storage integrity. Record `csp interfaces`, `csp routes`,
-`comms uart info`, bidirectional `csp ping <node>` and `comms uart test <node>`
-with `tx/rx/txerr/rxerr/drop/frame` on the full application transport fixture.
+`comms uart info`, bidirectional `csp ping <node>` and `comms uart test [interface]`
+with `tx/rx/txerr/rxerr/drop/frame` plus the raw and link-test counters on the full application transport fixture.
 CAN and KISS each require observed acceptance. The role fixture is not a SoM D
 target, a Golden image, proof of either physical link, or flight qualification.

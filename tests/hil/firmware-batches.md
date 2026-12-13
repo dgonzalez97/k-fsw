@@ -38,8 +38,10 @@ process on the same flash. It checks the previous record byte-for-byte through
 local commands and CSP, including its original time, and a new boot identity.
 
 The physical `journalANDphysical` case requires `CONFIG_KFSW_JOURNAL=y` and
-storage. It adds an unknown-command event and checks local/CSP retrieval. It
-does not reset or power-cycle the board. For the later persistence check, save
+storage. It adds an unknown-command event and checks local/CSP retrieval, then
+floods 160 unknown commands to verify retention by overwriting old stored
+journal records. This case is destructive. It does not reset or power-cycle the
+board. For the later persistence check, save
 the returned `boot=N`, reset the dedicated bench image on purpose, and run
 `tests/journal-smoke.py` with the explicit `--serial`, `--kiss-device`, `--node`
 and `--expected-previous-boot N` arguments and a new output directory. Qualify

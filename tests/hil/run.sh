@@ -8,18 +8,6 @@ KFSW_REPO_DIR="$(dirname "$KFSW_TESTS_DIR")"
 KFSW_WORKSPACE_ROOT="$(dirname "$KFSW_REPO_DIR")"
 KFSW_TERMINAL_RUNNER="$KFSW_TESTS_DIR/platform/robot-terminal-runner"
 
-robot_command=""
-
-if [[ -x "$KFSW_WORKSPACE_ROOT/.venv/bin/robot" ]]; then
-	robot_command="$KFSW_WORKSPACE_ROOT/.venv/bin/robot"
-elif command -v robot >/dev/null 2>&1; then
-	robot_command="$(command -v robot)"
-else
-	echo "ERROR: Robot Framework is required"
-	echo "Install: pip install -r $KFSW_HIL_DIR/requirements.txt"
-	exit 1
-fi
-
 if [[ ! -f "$KFSW_TERMINAL_RUNNER/src/tmux_interaction_lib.py" ]]; then
 	echo "ERROR: robot-terminal-runner submodule is not initialized"
 	echo "Run: git -C $KFSW_REPO_DIR submodule update --init --recursive"
@@ -37,9 +25,7 @@ output_dir="${KFSW_ROBOT_OUT_DIR:-${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build
 # which is a slow thing to recognise. The runner owns the output tree, so it
 # clears those directories here rather than asking each case to tolerate
 # leftovers. tools/ci/robot.sh does the same for the suites it drives.
-for stale in iperf-bench; do
-	rm -rf -- "$output_dir/$stale"
-done
+rm -rf -- "${output_dir:?}/iperf-bench"
 
 # shellcheck source=tests/hil/shapes.sh
 source "$KFSW_HIL_DIR/shapes.sh"
@@ -86,9 +72,22 @@ elif [[ $# -eq 0 ]]; then
 	exec "$KFSW_HIL_DIR/preflight.sh"
 fi
 
+description_python="$KFSW_WORKSPACE_ROOT/.venv/bin/python"
+[[ -x "$description_python" ]] || description_python=python3
+if ! "$description_python" -c 'import robot, yaml' >/dev/null 2>&1; then
+	echo "ERROR: Robot Framework is required (with PyYAML in $description_python)" >&2
+	echo "Install: $description_python -m pip install -r $KFSW_HIL_DIR/requirements.txt" >&2
+	exit 1
+fi
+description_modifier="$KFSW_REPO_DIR/tools/hil/test_descriptions.py"
+description_catalog="$KFSW_HIL_DIR/catalog.yaml"
+"$description_python" "$description_modifier" check "$description_catalog" \
+    "$KFSW_HIL_DIR" --repo-root "$KFSW_REPO_DIR"
+
 echo "ROBOT: output: $output_dir"
 echo "ROBOT: debug UART: ${KFSW_DEBUG_SERIAL:-not set}"
 echo "ROBOT: FTDI UART: ${KFSW_FTDI_DEVICE:-auto-discover}"
 
-exec "$robot_command" --outputdir "$output_dir" \
+exec "$description_python" -m robot --outputdir "$output_dir" \
+	--prerunmodifier "$description_modifier:$description_catalog" \
 	${selection[@]+"${selection[@]}"} "$@" "$KFSW_HIL_DIR"

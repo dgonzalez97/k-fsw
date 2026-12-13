@@ -24,6 +24,10 @@
 	};
 };
 / {
+	chosen {
+		kfsw,golden-partition = &slot1_partition;
+		kfsw,storage-partition = &storage_partition;
+	};
 	aliases {
 		mcuboot-button0 = &user_button;
 	};

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# shellcheck source=tests/csp-version.sh
 source "$(dirname "$0")/csp-version.sh"
 build_dir_override="${KFSW_BUILD_DIR:-}"
 source "$(dirname "$0")/../tools/_common.sh" linux
@@ -27,6 +28,11 @@ if [[ ! -x "$executable" ]]; then
     exit 1
 fi
 
+if ! grep -qx 'CONFIG_KFSW_CSP_UART_LINK_TEST=y' "$KFSW_BUILD_DIR/zephyr/.config"; then
+	echo "ERROR: shell smoke requires tests/config/uart-link-test.conf"
+	exit 1
+fi
+
 {
 	# Echo is off by default; turn it on to see tab completion.
 	printf 'param set echo_enabled 1\n'
@@ -49,8 +55,9 @@ fi
 		'param -h' \
 		'param save -h' \
 		'param whichtables' \
-		'param get uid' \
-		'param set route_table "9/9 KISS"' \
+		'param get board_uid' \
+		'param get mounted' \
+		'param set csp_route_table "9/9 KISS"' \
 		'csp routes' \
 		'csp rdp 2' \
 		'csp rdp 256' \
@@ -75,13 +82,13 @@ fi
 		'comms uart test invalid' \
 		'comms uart test 1' \
 		'csp ping' \
-		'param set route_table bad-table' \
-		'param get route_table' \
+		'param set csp_route_table bad-table' \
+		'param get csp_route_table' \
 		'param listall' \
 		'param get test_u32' \
 		'param set test_u32 1234' \
 		'param get test_u32' \
-		'param set node_id 2' \
+		'param set board_node_id 2' \
 		'param get missing' \
 		'param save' \
 		'param defaults' \
@@ -103,15 +110,17 @@ fi
 		'ftp put 1 /selfnode/a.bin /selfnode/b.bin' \
 		'log test'
 } |
-	"$executable" --uart_stdinout --stop_at=2.0 --no-color \
+	"$executable" --uart_stdinout --stop_at=5.0 --no-color \
 		-flash="$flash_image" >"$capture_file" 2>&1
 
 cat "$capture_file"
 
 expected_output=(
-	'test: wrong parameter count'
-	"Node must be 1..$((csp_broadcast - 1)): invalid"
-	'UART CSP test: node 1 is not reached through a UART'
+	'UART link test: NO_RESPONSE interface=KISS'
+	'delta malformed=0 drops=0'
+	'cause: undetermined'
+	"UART link test: no interface 'invalid'"
+	"UART link test: no interface '1'"
 	'Every parameter of a node, with its value: listall [node]'
 	'The tables a node carries, without values: whichtables [node]'
 	'Save persistent parameters to storage'
@@ -166,21 +175,27 @@ expected_output=(
     '  4  core     csp'
     '  5  core     storage'
     ' 25  service  log'
-    'board       0x00  node_id'
+    'board       0x00  board_node_id'
     # Strings render quoted, so an empty value reads as a value.
-    'board       0x10  uid                               string  r     "kfsw-1"'
+    'board       0x10  board_uid                         string  r     "kfsw-1"'
     'system      0x00  boot_delay_ms'
-    'telemetry   0x00  uptime_s'
+    'telemetry   0x00  tm_uptime_s'
     'test        0x08  test_u32'
     'log         0x00  log_level'
     'test_u32 = 42'
     'test_u32 = 1234'
-    "set: parameter 'node_id' is read-only"
+    "set: parameter 'board_node_id' is read-only"
     "get: parameter 'missing' not found"
-    'uid = "kfsw-1"'
+    'board_uid = "kfsw-1"'
+    # A renamed parameter still answers to its former name (storage_mounted).
+    'mounted = 1'
     # Runtime writes are rejected; the compiled route remains active.
-    "set: parameter 'route_table' is read-only"
-    'route_table = "0/0 KISS"'
+    # Routes are stored for the next boot (B051); the live table is unchanged
+    # and malformed text is refused before it is stored.
+    'csp_route_table = "9/9 KISS"'
+    'stored; takes effect after reboot'
+    '0/0 -> KISS direct'
+    "set: parameter 'csp_route_table' failed (-22)"
     '0/0 -> KISS direct'
     "1/$csp_host_bits -> LOOP direct"
     'CSP ping 1: success'
@@ -292,7 +307,7 @@ for index in "${!negative_commands[@]}"; do
         *) expected="CSP node must be in range 1..$csp_broadcast" ;;
     esac
     if ! grep -Fq "$expected" "$negative_capture" ||
-        grep -Eq '0x00  node_id|core +board|parameter list failed|did not answer' "$negative_capture"; then
+        grep -Eq '0x00  board_node_id|core +board|parameter list failed|did not answer' "$negative_capture"; then
         echo "SHELL RESULT: FAIL: unexpected response to $command"
         cat "$negative_capture"
         exit 1

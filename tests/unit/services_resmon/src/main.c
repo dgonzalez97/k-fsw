@@ -26,7 +26,8 @@ ZTEST(services_resmon, test_sweep_reads_the_threads)
 
 	zassert_true(threads > 0, "a sweep read no threads");
 
-	kfsw_resmon_get_status(&status);
+	zassert_equal(kfsw_resmon_get_status(NULL), -EINVAL);
+	zassert_ok(kfsw_resmon_get_status(&status));
 	zassert_equal(status.threads, (uint16_t)threads);
 	zassert_true(status.sweeps > 0U);
 

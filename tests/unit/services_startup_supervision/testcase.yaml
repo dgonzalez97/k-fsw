@@ -1,0 +1,19 @@
+common:
+  tags: [unit, services, health]
+  platform_allow:
+    - native_sim/native/64
+  integration_platforms:
+    - native_sim/native/64
+tests:
+  kfsw.services.startup_supervision.healthy:
+    extra_args: SCENARIO=1
+  kfsw.services.startup_supervision.stage_expiry:
+    extra_args: SCENARIO=2
+  kfsw.services.startup_supervision.queue_blocked:
+    extra_args: SCENARIO=3
+  kfsw.services.startup_supervision.queue_busy:
+    extra_args: SCENARIO=4
+  kfsw.services.startup_supervision.takeover_failure:
+    extra_args: SCENARIO=5
+  kfsw.services.startup_supervision.feed_failure:
+    extra_args: SCENARIO=6

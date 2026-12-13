@@ -40,7 +40,7 @@ static int cmd_can_info(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 
-	kfsw_can_get_info(&info);
+	(void)kfsw_can_get_info(&info);
 	shell_print(sh, "CAN interface: %s", info.ready ? info.interface_name : "-");
 	shell_print(sh, "ready: %s", info.ready ? "yes" : "no");
 	shell_print(sh, "rx_passes: %u", info.rx_passes);
@@ -71,7 +71,7 @@ static int cmd_can_test(const struct shell *sh, size_t argc, char **argv)
 	if (result != 0) {
 		return result;
 	}
-	kfsw_can_get_info(&info);
+	(void)kfsw_can_get_info(&info);
 	if (!info.ready) {
 		shell_error(sh, "CAN CSP test: the CAN interface is not open");
 		return -ENODEV;

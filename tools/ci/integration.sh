@@ -23,7 +23,7 @@ fi
 
 # Include the temperature example so the Yamcs bridge has a report to pull.
 # native_sim has no sensor, so it reports the reserved value.
-KFSW_EXTRA_CONF_FILE="$KFSW_REPO_DIR/tests/config/param-fixtures.conf;$KFSW_REPO_DIR/config/profiles/linux-temperature.conf" \
+KFSW_EXTRA_CONF_FILE="$KFSW_REPO_DIR/tests/config/param-fixtures.conf;$KFSW_REPO_DIR/tests/config/uart-link-test.conf;$KFSW_REPO_DIR/config/profiles/linux-temperature.conf" \
 	"$KFSW_CI_DIR/build.sh" linux
 KFSW_PRISTINE=always "$KFSW_REPO_DIR/tests/build-linux-node2.sh"
 
@@ -93,5 +93,8 @@ for route in lite ftp; do
 		KFSW_CSP_VERSION=2 "$KFSW_REPO_DIR/tests/k-ground-fwu-$route-smoke.sh" "${options[@]}"
 	done
 done
+
+echo "INTEGRATION: Linux CSP over ZMQ (optional host dependency)"
+"$KFSW_REPO_DIR/tests/zmq-smoke.sh"
 
 echo "INTEGRATION RESULT: PASS"

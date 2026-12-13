@@ -7,7 +7,7 @@ to the named repository; line numbers identify declarations or access sites.
 
 | Repository and file:line | State | Writer context | Reader context | Consequence and protection |
 | --- | --- | --- | --- | --- |
-| `kfsw-services/src/health/health.c:25` | `last_report_ms` | Component caller through register/report; supervision start | Health workqueue or explicit evaluate; component status callers | A tear can corrupt reset diagnostics. Evaluation previously reread the timestamp after unlocking for lastwords. The fix uses the elapsed value computed under `health_lock` and copies the fault name there too. All remaining timestamp accesses hold that mutex. |
+| `kfsw-services/src/health/health.c:26` | `last_report_ms` | Component caller through register/report; the `sys_workq` heartbeat on the system workqueue; supervision start | Health supervisor thread (`health`) or explicit evaluate; component status callers | A tear can corrupt reset diagnostics. Evaluation previously reread the timestamp after unlocking for lastwords. The fix uses the elapsed value computed under `health_lock` and copies the fault name there too. All remaining timestamp accesses hold that mutex. The supervisor thread, not a health workqueue, runs the check. |
 | `kfsw-platform/src/watchdog.c:27` | `watchdog_last_feed_ms` | Keepalive workqueue or feed caller | Status caller | Operator feed age; all shared accesses hold `watchdog_lock`, including the copy for status. |
 | `kfsw-services/src/gndwdt/gndwdt.c:32` | `last_contact_ms` | Start/contact/evaluate callers | Ground watchdog workqueue and status callers | Reset deadline and operator age; `gndwdt_lock` covers accesses. |
 | `kfsw-services/src/log_history.c:20` and `src/log_history_internal.h:22` | Record sequence/uptime and header `next_sequence` | Logging callers, including ISR; retained restore | History/window callers | Operator ordering and retention checks; `history_lock` covers writes and snapshot copies. Formatting uses the private copy. |
@@ -47,3 +47,12 @@ name. The test also checks healthy feeding and recovery.
 The watchdog release/feed functions are substituted: this is software
 concurrency evidence, not watchdog hardware acceptance. The test controls the
 interleaving rather than relying on a probabilistic torn load.
+
+`tests/unit/services_startup_supervision` is six scenarios on
+`native_sim/native/64` only: `kfsw.services.startup_supervision.healthy`,
+`stage_expiry`, `queue_blocked`, `queue_busy`, `takeover_failure` and
+`feed_failure`. A latched startup failure stays latched, a blocked or busy
+system workqueue is faulted as `sys_workq` from outside that queue, a failed
+takeover starves the watchdog, and a refused feed is returned and not
+counted. The watchdog is a fake device. This is software evidence, not
+hardware acceptance.

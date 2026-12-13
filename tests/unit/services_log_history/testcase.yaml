@@ -13,3 +13,11 @@ tests:
   kfsw.services.log_history.volatile:
     extra_configs:
       - CONFIG_KFSW_LOG_HISTORY_RETAINED=n
+  kfsw.services.log_history.evidence1:
+    extra_configs: [CONFIG_KFSW_LOG_HISTORY_EVIDENCE_DEPTH=1]
+  kfsw.services.log_history.evidence16:
+    extra_configs: [CONFIG_KFSW_LOG_HISTORY_EVIDENCE_DEPTH=16]
+  kfsw.services.log_history.minimum:
+    extra_configs:
+      - CONFIG_KFSW_LOG_HISTORY_DEPTH=1
+      - CONFIG_KFSW_LOG_REMOTE=n

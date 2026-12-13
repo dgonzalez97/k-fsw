@@ -62,7 +62,7 @@ static int cmd_scrub_status(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 
-	kfsw_scrub_get_status(&status);
+	(void)kfsw_scrub_get_status(&status);
 	shell_print(sh, "state: %s", status.running ? "sweeping" : "stopped");
 	shell_print(sh, "regions: %u", status.regions);
 	shell_print(sh, "sweeps: %u mismatches: %u", status.sweeps, status.mismatches);
