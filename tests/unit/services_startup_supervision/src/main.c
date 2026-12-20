@@ -15,6 +15,7 @@
 #include <zephyr/ztest.h>
 
 #include <kfsw/platform/watchdog.h>
+#include <kfsw/platform/time.h>
 #include <kfsw/services/health.h>
 
 static atomic_t feeds;
@@ -301,6 +302,132 @@ ZTEST(startup_supervision, test_a_failed_feed_is_reported)
 	k_sleep(K_MSEC(150));
 	zassert_true(health_status().feeding);
 	zassert_true(health_status().feeds > frozen);
+}
+#endif
+
+#if SCENARIO == 11 || SCENARIO == 12
+static bool schedule_fails = true;
+int __real_k_work_schedule(struct k_work_delayable *work, k_timeout_t delay);
+int __wrap_k_work_schedule(struct k_work_delayable *work, k_timeout_t delay)
+{
+	return schedule_fails ? -EIO : __real_k_work_schedule(work, delay);
+}
+#endif
+
+#if SCENARIO >= 7 && SCENARIO <= 12
+ZTEST(startup_supervision, test_heartbeat_start_is_required)
+{
+	uint8_t handles[KFSW_HEALTH_MAX_COMPONENTS] __maybe_unused;
+	uint8_t count __maybe_unused = 0U;
+	int expected;
+
+#if SCENARIO == 7 || SCENARIO == 8
+	for (; count < KFSW_HEALTH_MAX_COMPONENTS; count++) {
+		char name[8];
+
+		snprintk(name, sizeof(name), "item%u", count);
+		zassert_ok(kfsw_health_register(name, 10000U, &handles[count]));
+	}
+	expected = -ENOSPC;
+#elif SCENARIO == 9 || SCENARIO == 10
+	zassert_ok(kfsw_health_register(KFSW_HEALTH_QUEUE_COMPONENT, 10000U, &handles[0]));
+	count = 1U;
+	expected = -EEXIST;
+#else
+	expected = -EIO;
+#endif
+#if SCENARIO % 2 == 1
+	zassert_equal(kfsw_health_startup_begin(1U, "identity", 1000U), expected);
+	zassert_equal(startup_status().phase, KFSW_HEALTH_PHASE_FAILED);
+	zassert_equal(startup_status().failure, KFSW_HEALTH_STARTUP_HEARTBEAT);
+	zassert_equal(watchdog_state(), KFSW_PLATFORM_WATCHDOG_STARVED);
+	zassert_equal(kfsw_health_start(), -ETIMEDOUT);
+	assert_no_more_feeds();
+#else
+	zassert_equal(kfsw_health_start(), expected);
+	zassert_equal(startup_status().phase, KFSW_HEALTH_PHASE_NONE);
+	atomic_val_t before = atomic_get(&feeds);
+
+	k_sleep(K_MSEC(150));
+	zassert_true(atomic_get(&feeds) > before, "platform keep-alive was released");
+	for (uint8_t index = 0U; index < count; index++) {
+		zassert_ok(kfsw_health_unregister(handles[index]));
+	}
+#if SCENARIO == 12
+	schedule_fails = false;
+#endif
+	zassert_ok(kfsw_health_start());
+	zassert_equal(startup_status().phase, KFSW_HEALTH_PHASE_RUNTIME);
+	zassert_equal(health_status().count, 1U, "partial heartbeat leaked");
+#endif
+}
+#endif
+
+#if SCENARIO == 13
+ZTEST(startup_supervision, test_heartbeat_disabled)
+{
+	zassert_ok(kfsw_health_startup_begin(1U, "identity", 1000U));
+	zassert_ok(kfsw_health_start());
+	zassert_equal(startup_status().phase, KFSW_HEALTH_PHASE_RUNTIME);
+	zassert_equal(health_status().count, 0U);
+}
+#endif
+
+#if SCENARIO == 14
+static struct k_work_delayable *heartbeat_work;
+static atomic_t pause_heartbeat;
+static K_SEM_DEFINE(heartbeat_entered, 0, 1);
+static K_SEM_DEFINE(heartbeat_release, 0, 1);
+static bool fail_takeover = true;
+int __real_k_work_schedule(struct k_work_delayable *work, k_timeout_t delay);
+int __wrap_k_work_schedule(struct k_work_delayable *work, k_timeout_t delay)
+{
+	if (K_TIMEOUT_EQ(delay, K_NO_WAIT)) {
+		heartbeat_work = work;
+		atomic_set(&pause_heartbeat, fail_takeover);
+	}
+	return __real_k_work_schedule(work, delay);
+}
+uint64_t __real_kfsw_time_monotonic_ms(void);
+uint64_t __wrap_kfsw_time_monotonic_ms(void)
+{
+	if (heartbeat_work != NULL && k_current_get() == k_work_queue_thread_get(&k_sys_work_q) &&
+	    (k_work_busy_get(&heartbeat_work->work) & K_WORK_RUNNING) != 0U &&
+	    atomic_cas(&pause_heartbeat, 1, 0)) {
+		k_sem_give(&heartbeat_entered);
+		(void)k_sem_take(&heartbeat_release, K_FOREVER);
+	}
+	return __real_kfsw_time_monotonic_ms();
+}
+int __real_kfsw_platform_watchdog_release(void);
+int __wrap_kfsw_platform_watchdog_release(void)
+{
+	if (fail_takeover) {
+		zassert_ok(k_sem_take(&heartbeat_entered, K_SECONDS(1)));
+		return -EIO;
+	}
+	return __real_kfsw_platform_watchdog_release();
+}
+ZTEST(startup_supervision, test_retry_waits_for_heartbeat_cancellation)
+{
+	zassert_equal(kfsw_health_start(), -EIO);
+	zassert_equal(health_status().count, 0U);
+	zassert_equal(kfsw_health_start(), -EBUSY);
+	zassert_equal(startup_status().phase, KFSW_HEALTH_PHASE_NONE);
+	k_sem_give(&heartbeat_release);
+	for (unsigned int attempt = 0U;
+	     attempt < 100U && k_work_delayable_busy_get(heartbeat_work) != 0; attempt++) {
+		k_sleep(K_MSEC(1));
+	}
+	zassert_equal(k_work_delayable_busy_get(heartbeat_work), 0);
+	fail_takeover = false;
+	zassert_ok(kfsw_health_start());
+	zassert_equal(startup_status().phase, KFSW_HEALTH_PHASE_RUNTIME);
+	k_sleep(K_MSEC(100));
+	struct kfsw_health_component component;
+
+	zassert_ok(kfsw_health_get_component(0U, &component));
+	zassert_true(component.reports > 0U);
 }
 #endif
 
