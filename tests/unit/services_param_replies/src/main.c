@@ -11,6 +11,7 @@
 #include <kfsw/comms/csp.h>
 #include <kfsw/services/parameter.h>
 #include "param_list.h"
+#include "parameter_internal.h"
 
 #define PEER 42
 #define ID_A 0x100
@@ -19,6 +20,10 @@
 
 enum response_mode {
 	GOOD,
+	PUSH_OK,
+	PUSH_DENIED,
+	PUSH_BAD,
+	PUSH_TIMEOUT,
 	LIST_NO_END,
 	LIST_BAD_CRC,
 	LIST_BAD_COUNT,
@@ -72,7 +77,9 @@ void __wrap_csp_send(csp_conn_t *connection, csp_packet_t *packet)
 		zassert_equal(packet->data[0], 4);
 		requested_index = sys_get_be16(&packet->data[1]);
 	} else {
-		zassert_equal(packet->data[0], PARAM_PULL_REQUEST_V2);
+		zassert_equal(packet->data[0], mode >= PUSH_OK && mode <= PUSH_TIMEOUT
+						       ? PARAM_PUSH_REQUEST_V2
+						       : PARAM_PULL_REQUEST_V2);
 	}
 	csp_buffer_free(packet);
 }
@@ -125,6 +132,9 @@ csp_packet_t *__wrap_csp_read(csp_conn_t *connection, uint32_t timeout)
 	if (port == CONFIG_KFSW_PARAM_LIST_PORT) {
 		return list_reply();
 	}
+	if (mode == PUSH_TIMEOUT) {
+		return NULL;
+	}
 	if (reads++ != 0 && mode != VALUE_TRICKLE) {
 		return NULL;
 	}
@@ -135,6 +145,12 @@ csp_packet_t *__wrap_csp_read(csp_conn_t *connection, uint32_t timeout)
 	param_queue_t queue = {0};
 
 	zassert_not_null(packet);
+	if (mode >= PUSH_OK && mode <= PUSH_BAD) {
+		packet->data[0] = PARAM_PUSH_RESPONSE;
+		packet->data[1] = mode == PUSH_OK ? PARAM_FLAG_END : KFSW_PARAM_PUSH_DENIED;
+		packet->length = mode == PUSH_BAD ? 3 : 2;
+		return packet;
+	}
 	packet->data[0] = PARAM_PULL_RESPONSE_V2;
 	packet->data[1] = mode == VALUE_NO_END || mode == VALUE_TRICKLE ? 0 : PARAM_FLAG_END;
 	param_queue_init(&queue, &packet->data[2], CSP_BUFFER_SIZE - 2, 0, PARAM_QUEUE_TYPE_SET, 2);
@@ -182,6 +198,44 @@ static void before(void *unused)
 	value_b = 84;
 	transactions = 0;
 	zassert_ok(kfsw_param_remote_refresh(PEER));
+}
+
+ZTEST(param_replies, test_push_denial_preserves_cache)
+{
+	const char *names[] = {"a", "b"};
+	struct kfsw_param_value values[2];
+	zassert_ok(kfsw_param_remote_get_many(PEER, names, 2, values));
+	struct kfsw_param_value value = values[0];
+	value.scalar.u32 = 999;
+	int buffers = csp_buffer_remaining();
+	const enum response_mode modes[] = {PUSH_DENIED, PUSH_BAD, PUSH_TIMEOUT, PUSH_OK};
+	const int results[] = {-EPERM, -EBADMSG, -ETIMEDOUT, 0};
+	for (size_t i = 0; i < ARRAY_SIZE(modes); i++) {
+		mode = modes[i];
+		zassert_equal(kfsw_param_remote_set(PEER, "a", &value), results[i]);
+		zassert_equal(param_get_uint32(param_list_find_id(PEER, ID_A)),
+			      mode == PUSH_OK ? 999 : 42);
+		zassert_equal(csp_buffer_remaining(), buffers);
+	}
+}
+
+ZTEST(param_replies, test_read_only_write_keeps_its_error)
+{
+	/* Test peer descriptors live in RAM; flipping the mask stands in for a read-only one. */
+	param_t *param = (param_t *)param_list_find_id(PEER, ID_A);
+	struct kfsw_param_value value = {.type = KFSW_PARAM_U32, .size = 4, .scalar.u32 = 999};
+	int buffers = csp_buffer_remaining();
+	unsigned int before = transactions;
+	uint32_t mask = param->mask;
+	uint32_t stored = param_get_uint32(param);
+
+	param->mask |= PM_READONLY;
+	int result = kfsw_param_remote_set(PEER, "a", &value);
+	param->mask = mask;
+	zassert_equal(result, -EACCES);
+	zassert_equal(transactions, before);
+	zassert_equal(param_get_uint32(param), stored);
+	zassert_equal(csp_buffer_remaining(), buffers);
 }
 
 ZTEST(param_replies, test_complete_values_and_identical_duplicates)

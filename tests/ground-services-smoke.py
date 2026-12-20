@@ -15,11 +15,16 @@ def check(pair):
     ground = pair.ground_command
     flight = pair.flight_command
 
-    ground('param get 1 ground_wtd_timeout', '1:ground_wtd_timeout = 86400')
-    ground('param set 1 ground_wtd_timeout 8000', '1:ground_wtd_timeout = 8000')
-    ground('param get 1 ground_wtd_timeout', '1:ground_wtd_timeout = 8000')
-    flight('param get ground_wtd_timeout', 'ground_wtd_timeout = 8000')
+    ground('param get 1 limits_interval_ms', '1:limits_interval_ms = 10000')
+    ground('param set 1 limits_interval_ms 8000', '1:limits_interval_ms = 8000')
+    ground('param get 1 limits_interval_ms', '1:limits_interval_ms = 8000')
+    flight('param get limits_interval_ms', 'limits_interval_ms = 8000')
     print('  [ok] remote PARAM write and fresh read agree with the serving node')
+
+    ground('param set 1 ground_wtd_timeout 8000',
+           'param set: node 1 refused write (activation authority)')
+    flight('param get ground_wtd_timeout', 'ground_wtd_timeout = 86400')
+    print('  [ok] node 19 has no activation authority, so the watchdog timeout stays')
 
     ground('param get 1 board_node_id', '1:board_node_id = 1')
     ground('param set 1 board_node_id 7', "set: parameter 'board_node_id' is read-only")
@@ -29,11 +34,11 @@ def check(pair):
     ground('param get 1 node_id', '1:node_id = 1')
     print('  [ok] the former name node_id still answers over CSP')
 
-    refused = ground('param set 1 ground_wtd_timeout 7199', 'param set: node 1 did not answer')
-    assert '1:ground_wtd_timeout = 7199' not in refused, 'rejected write reported success'
+    refused = ground('param set 1 limits_interval_ms 50', 'param set: node 1 did not answer')
+    assert '1:limits_interval_ms = 50' not in refused, 'rejected write reported success'
     ground('csp ping 1', 'CSP ping 1: success')
-    ground('param get 1 ground_wtd_timeout', '1:ground_wtd_timeout = 8000')
-    flight('param get ground_wtd_timeout', 'ground_wtd_timeout = 8000')
+    ground('param get 1 limits_interval_ms', '1:limits_interval_ms = 8000')
+    flight('param get limits_interval_ms', 'limits_interval_ms = 8000')
     print('  [ok] out-of-range push refused; link usable and previous value preserved')
 
     ground('hk define 1 0 1:0', 'report 0 defines 1 values')

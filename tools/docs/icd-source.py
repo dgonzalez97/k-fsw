@@ -378,7 +378,8 @@ def main():
             "Mode letters: `r` read only, `w` writable, `p` kept across a reset,"
             " `b` write applied at next boot (without `b`, applied immediately),"
             " `c` operator configuration, `i` system identity, `d` diagnostic,"
-            " `o` owner persists it, `l` applied live, `n` local writes only.",
+            " `o` owner persists it, `l` applied live, `n` local writes only,"
+            " `a` remote writes require activation authority.",
             "",
             render(rows),
             render_commands(registry),
@@ -675,6 +676,7 @@ FLAG_LETTERS = {
     "OWNER_STORE": "o",
     "LIVE": "l",
     "LOCAL_ONLY": "n",
+    "ACTIVATION": "a",
 }
 
 

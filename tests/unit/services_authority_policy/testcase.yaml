@@ -3,6 +3,10 @@ common:
   platform_allow: [native_sim/native/64]
   integration_platforms: [native_sim/native/64]
 tests:
+  kfsw.services.authority_policy.can_bench:
+    extra_args: KFSW_TEST_CAN_AUTHORITY=ON
+    extra_configs:
+      - CONFIG_KFSW_AUTHORITY_REBOOT=""
   kfsw.services.authority_policy.bench:
     extra_configs:
       - CONFIG_KFSW_AUTHORITY_REBOOT="30@LOOP"

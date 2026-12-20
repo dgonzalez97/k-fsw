@@ -4,7 +4,7 @@ ICD version 2 (`KFSW_ICD_VERSION`, readable on a node as `param_icd_version`). A
 
 Every shell command, remote command and parameter the sources define. Read from the sources and not from a running image, so an interface a particular configuration switches off is still described. The `Built when` column names the condition that has to hold for it to be in an image.
 
-Mode letters: `r` read only, `w` writable, `p` kept across a reset, `b` write applied at next boot (without `b`, applied immediately), `c` operator configuration, `i` system identity, `d` diagnostic, `o` owner persists it, `l` applied live, `n` local writes only.
+Mode letters: `r` read only, `w` writable, `p` kept across a reset, `b` write applied at next boot (without `b`, applied immediately), `c` operator configuration, `i` system identity, `d` diagnostic, `o` owner persists it, `l` applied live, `n` local writes only, `a` remote writes require activation authority.
 
 ## Shell commands
 
@@ -360,8 +360,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `health` | 0x44 | `health_sys_workq_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
 | `boot` | 0x3f | `boot_golden_reason` | u8 | r | - | PROVISIONAL: 0 primary, 1 budget, 2 invalid, 255 unavailable |
 | `boot` | 0xb0 | `boot_golden_entries` | u16 | r | - | PROVISIONAL: Golden entries; 65535 saturated or unavailable |
-| `boot` | 0x2b | `boot_attempts_left` | u8 | wpol | - | Attempts remaining; ground writes persist in early flash |
-| `boot` | 0x3c | `boot_attempts_max` | u8 | wpol | - | Boot attempt limit: 3, 5 or 10; raising never refills |
+| `boot` | 0x2b | `boot_attempts_left` | u8 | wpola | - | Attempts remaining; ground writes persist in early flash |
+| `boot` | 0x3c | `boot_attempts_max` | u8 | wpola | - | Boot attempt limit: 3, 5 or 10; raising never refills |
 | `boot` | 0x2c | `boot_attempts` | u32 | r | - | Persisted unconfirmed boots of this image; UINT32_MAX invalid |
 | `boot` | 0x29 | `boot_revert_reason` | u8 | r | - | 0 none, 1 missed confirmation, 2 replaced unknown, 255 invalid |
 | `boot` | 0x2a | `boot_trial_valid` | u8 | r | - | Trial diagnostics were recovered and saved successfully |
@@ -373,7 +373,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `boot` | 0x30 | `last_reason` | u8 | r | - | 0 quiet, 1 commanded, 2 brownout, 3 fatal, 4 starved, 5 unknown |
 | `boot` | 0x34 | `last_detail` | KFSW_PARAM_X32 | r | - | Meaningful with the reason: the faulting address for a fatal |
 | `boot` | 0x38 | `last_uptime_ms` | u32 | r | ms | How long the previous run had been up when it went away |
-| `boot` | 0x28 | `boot_confirmed` | u8 | wcl | - | Mark the running image good; can only be set, never cleared |
+| `boot` | 0x28 | `boot_confirmed` | u8 | wcla | - | Mark the running image good; can only be set, never cleared |
 | `hk` | 0x30 | `hk_classes` | data | r | - | Definition classes by report; 255 undefined; define to change |
 | `hk` | 0x00 | `hk_reports` | u8 | r | - | Reports currently defined |
 | `hk` | 0x01 | `hk_enabled` | u8 | wcl | - | Collect periodic reports |
@@ -407,8 +407,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `fbo` | 0x69 | `fbo_sched_hash` | u32 | rl | - | CRC32 over the queue, to compare against what was uploaded |
 | `fbo` | 0x6d | `fbo_sched_latency_s` | u32 | wcl | s | An entry later than this reports overdue instead of running |
 | `fbo` | 0x71 | `fbo_sched_next_due_utc` | i64 | rl | - | UTC second of the earliest absolute entry, 0 for none |
-| `gndwdt` | 0x00 | `gndwdt_enabled` | u8 | wl | - | Whether the countdown is armed |
-| `gndwdt` | 0x04 | `ground_wtd_timeout` | u32 | wl | s | Timeout in seconds, 7200 to 432000 |
+| `gndwdt` | 0x00 | `gndwdt_enabled` | u8 | wla | - | Whether the countdown is armed |
+| `gndwdt` | 0x04 | `ground_wtd_timeout` | u32 | wla | s | Timeout in seconds, 7200 to 432000 |
 | `gndwdt` | 0x08 | `gndwdt_since_s` | u32 | r | s | Seconds since the last contact |
 | `gndwdt` | 0x0c | `gndwdt_contacts` | u32 | r | - | Valid ground_wtd feeds since boot |
 | `gndwdt` | 0x10 | `gndwdt_expiries` | u32 | r | - | Times the timeout passed since start |
@@ -460,7 +460,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `scrub` | 0x3d | `scrub_running` | u8 | r | - | Whether the periodic sweep is running |
 | `limits` | 0x00 | `limits_rules` | u8 | r | - | Rules in force |
 | `limits` | 0x01 | `limits_running` | u8 | r | - | Whether the periodic sweep is scheduled |
-| `limits` | 0x02 | `limits_enabled` | u8 | wpl | - | 0 stops the sweeps and keeps the loaded rules |
+| `limits` | 0x02 | `limits_enabled` | u8 | wpla | - | 0 stops the sweeps and keeps the loaded rules |
 | `limits` | 0x04 | `limits_interval_ms` | u32 | wpl | ms | Between periodic sweeps; 0 or 100 to 3600000 |
 | `limits` | 0x08 | `limits_sweeps` | u32 | r | - | Sweeps completed while enabled |
 | `limits` | 0x0c | `limits_fires` | u32 | r | - | Actions released |

@@ -52,6 +52,19 @@ static void sample(void *value)
 	*(uint32_t *)value = 42;
 }
 
+static uint32_t protected_storage, protected_owner;
+static uint32_t protected_cached = 777;
+static int protected_calls;
+static uint8_t reply_command, reply_flags;
+static uint16_t reply_length;
+
+static int protected_apply(const union kfsw_param_scalar *value)
+{
+	protected_calls++;
+	protected_owner = value->u32;
+	return 0;
+}
+
 static uint32_t writable;
 static int changes;
 static uint8_t narrow;
@@ -118,6 +131,13 @@ static int apply_scalar(const union kfsw_param_scalar *value)
 #endif
 
 static const struct kfsw_param_definition write_definitions[] = {
+	{.offset = 7,
+	 .type = KFSW_PARAM_U32,
+	 .flags = KFSW_PARAM_FLAG_ACTIVATION | KFSW_PARAM_FLAG_PERSISTENT |
+		  KFSW_PARAM_FLAG_OWNER_STORE,
+	 .name = "protected",
+	 .value = &protected_storage,
+	 .apply = protected_apply},
 	{.offset = 0,
 	 .type = KFSW_PARAM_U32,
 	 .name = "timeout",
@@ -648,6 +668,9 @@ static int receive_reply(csp_iface_t *iface, uint16_t via, csp_packet_t *packet,
 		}
 		k_sem_give(&list_reply);
 	} else if (packet->id.sport == CONFIG_KFSW_PARAM_PORT) {
+		reply_command = packet->data[0];
+		reply_flags = packet->data[1];
+		reply_length = packet->length - sizeof(uint32_t);
 		k_sem_give(&value_reply);
 	}
 	csp_buffer_free(packet);
@@ -655,6 +678,108 @@ static int receive_reply(csp_iface_t *iface, uint16_t via, csp_packet_t *packet,
 }
 
 static csp_iface_t link = {.name = "PEER", .addr = 7, .netmask = 14, .nexthop = receive_reply};
+
+static void check_authority_push(uint16_t source, const char *ingress, uint8_t request,
+				 uint8_t flags, int mixed, bool accepted)
+{
+	csp_packet_t *packet = csp_buffer_get(CSP_BUFFER_SIZE);
+	param_queue_t queue = {0};
+	uint16_t node = 7;
+	uint32_t replacement = protected_storage + 9000U;
+	param_t param = {.id = KFSW_PARAM_ID(1, 7),
+			 .node = &node,
+			 .type = PARAM_TYPE_UINT32,
+			 .array_size = 1,
+			 .array_step = 4};
+	int calls = protected_calls;
+	int before = changes;
+	uint32_t stored = protected_storage;
+	uint32_t owner = protected_owner;
+	uint32_t ordinary = writable;
+	static csp_iface_t incoming = {.addr = 7, .netmask = 14};
+
+	zassert_not_null(packet);
+	packet->id = (csp_id_t){.src = source,
+				.dst = 7,
+				.sport = 20,
+				.dport = CONFIG_KFSW_PARAM_PORT,
+				.flags = CSP_FCRC32};
+	packet->data[0] = request;
+	packet->data[1] = flags;
+	param_queue_init(&queue, &packet->data[2], CSP_BUFFER_SIZE - 6, 0, PARAM_QUEUE_TYPE_SET,
+			 request == PARAM_PUSH_REQUEST ? 1 : 2);
+	uint16_t peer = 0;
+	if (mixed == 1 || mixed == 3) {
+		param.id = KFSW_PARAM_ID(1, mixed == 3 ? 8 : 0);
+		param.node = mixed == 3 ? &peer : &node;
+		zassert_ok(param_queue_add(&queue, &param, -1, &replacement));
+	}
+	param.id = KFSW_PARAM_ID(1, 7);
+	param.node = &node;
+	zassert_ok(param_queue_add(&queue, &param, -1, &replacement));
+	if (mixed == 2 || mixed == 4) {
+		param.id = KFSW_PARAM_ID(1, mixed == 4 ? 8 : 0);
+		param.node = mixed == 4 ? &peer : &node;
+		zassert_ok(param_queue_add(&queue, &param, -1, &replacement));
+	}
+	packet->length = queue.used + 2;
+	if (request == PARAM_PUSH_REQUEST_V2_HWID) {
+		uint32_t hwid = 1234;
+		memcpy(&packet->data[packet->length], &hwid, sizeof(hwid));
+		packet->length += sizeof(hwid);
+	}
+	zassert_ok(csp_crc32_append(packet));
+	incoming.name = ingress;
+	csp_qfifo_write(packet, &incoming, NULL);
+	if (request == PARAM_PULL_RESPONSE || request == PARAM_PULL_RESPONSE_V2 ||
+	    (flags & PARAM_FLAG_NOACK)) {
+		zassert_not_equal(k_sem_take(&value_reply, K_MSEC(50)), 0);
+	} else {
+		zassert_ok(k_sem_take(&value_reply, K_SECONDS(1)));
+		zassert_equal(reply_command, PARAM_PUSH_RESPONSE);
+		zassert_equal(reply_flags, accepted ? PARAM_FLAG_END : KFSW_PARAM_PUSH_DENIED);
+		zassert_equal(reply_length, 2);
+	}
+	zassert_equal(protected_storage, accepted ? replacement : stored);
+	zassert_equal(protected_owner, accepted ? replacement : owner);
+	zassert_equal(protected_calls, calls + accepted);
+	zassert_equal(writable, ordinary);
+	zassert_equal(protected_cached, 777);
+	zassert_equal(changes, before);
+	zassert_equal(kfsw_param_take_persistent_accepted(), accepted);
+}
+
+static void check_authority(void)
+{
+	static uint16_t peer = 42;
+	static param_t cached = {.id = KFSW_PARAM_ID(1, 8),
+				 .node = &peer,
+				 .type = PARAM_TYPE_UINT32,
+				 .array_size = 1,
+				 .array_step = 4,
+				 .addr = &protected_cached};
+	zassert_ok(param_list_add(&cached));
+	const uint8_t requests[] = {PARAM_PUSH_REQUEST, PARAM_PUSH_REQUEST_V2,
+				    PARAM_PUSH_REQUEST_V2_HWID};
+	for (size_t i = 0; i < ARRAY_SIZE(requests); i++) {
+		check_authority_push(16, "CAN", requests[i], 0, 0, true);
+		check_authority_push(42, "CAN", requests[i], 0, 0, false);
+		check_authority_push(16, "LOOP", requests[i], 0, 0, false);
+		check_authority_push(16, "UNKNOWN", requests[i], 0, 0, false);
+		check_authority_push(16, NULL, requests[i], 0, 0, false);
+		check_authority_push(42, "CAN", requests[i], 0, 3, false);
+		check_authority_push(42, "CAN", requests[i], 0, 4, false);
+		check_authority_push(42, "CAN", requests[i], PARAM_FLAG_NOACK, 1, false);
+		check_authority_push(16, "CAN", requests[i], PARAM_FLAG_NOACK, 0, true);
+		check_authority_push(42, "CAN", requests[i], PARAM_FLAG_PULLWITHACK, 2, false);
+	}
+	check_authority_push(16, "CAN", PARAM_PULL_RESPONSE, 0, 0, false);
+	check_authority_push(16, "CAN", PARAM_PULL_RESPONSE_V2, 0, 0, false);
+	struct kfsw_param_value value = {.type = KFSW_PARAM_U32, .size = 4, .scalar.u32 = 77};
+	zassert_ok(kfsw_param_set("protected", &value));
+	zassert_equal(protected_storage, 77);
+	zassert_equal(protected_owner, 77);
+}
 
 static void inject(uint8_t port)
 {
@@ -804,21 +929,21 @@ ZTEST(services_param_worker, test_blocked_sampling_keeps_router_running_and_queu
 	zassert_ok(k_sem_take(&list_reply, K_SECONDS(1)));
 	zassert_equal(listed_status, 0);
 	zassert_equal(listed_total,
-		      (IS_ENABLED(CONFIG_KFSW_BUTTON_TEST) ? 12 : 7) + IS_ENABLED(KFSW_TEST_APPLY));
+		      (IS_ENABLED(CONFIG_KFSW_BUTTON_TEST) ? 13 : 8) + IS_ENABLED(KFSW_TEST_APPLY));
 	zassert_equal(listed_id, KFSW_PARAM_ID(1, 0));
 	uint32_t fingerprint = listed_crc;
 
-	inject_list(true, 6 + IS_ENABLED(KFSW_TEST_APPLY), fingerprint);
+	inject_list(true, 7 + IS_ENABLED(KFSW_TEST_APPLY), fingerprint);
 	zassert_ok(k_sem_take(&list_reply, K_SECONDS(1)));
 	zassert_equal(listed_status, 0);
 	zassert_equal(listed_id, KFSW_PARAM_ID(20, 0));
 	inject_list(true,
-		    (IS_ENABLED(CONFIG_KFSW_BUTTON_TEST) ? 12 : 7) + IS_ENABLED(KFSW_TEST_APPLY),
+		    (IS_ENABLED(CONFIG_KFSW_BUTTON_TEST) ? 13 : 8) + IS_ENABLED(KFSW_TEST_APPLY),
 		    fingerprint);
 	zassert_ok(k_sem_take(&list_reply, K_SECONDS(1)));
 	zassert_equal(listed_status, 1);
 	zassert_equal(listed_total,
-		      (IS_ENABLED(CONFIG_KFSW_BUTTON_TEST) ? 12 : 7) + IS_ENABLED(KFSW_TEST_APPLY));
+		      (IS_ENABLED(CONFIG_KFSW_BUTTON_TEST) ? 13 : 8) + IS_ENABLED(KFSW_TEST_APPLY));
 	zassert_equal(listed_crc, fingerprint);
 	push_timeout(8000, true);
 	zassert_equal(writable, 8000);
@@ -843,6 +968,7 @@ ZTEST(services_param_worker, test_blocked_sampling_keeps_router_running_and_queu
 	check_v1_apply();
 #endif
 	check_cached_response();
+	check_authority();
 #if CONFIG_KFSW_BUTTON_TEST
 	check_leds();
 #endif
