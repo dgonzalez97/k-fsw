@@ -126,7 +126,7 @@ config KFSW_APP_STAGE_STORAGE_MS
 	range 10 600000
 
 config KFSW_APP_STAGE_BOOT_MS
-	int "Budget: boot diagnostics and image confirmation (provisional)"
+	int "Budget: boot diagnostics (provisional)"
 	default 5000
 	range 10 600000
 

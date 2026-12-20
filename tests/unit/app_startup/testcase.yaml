@@ -1,0 +1,27 @@
+common:
+  tags: [unit, boot, health]
+  platform_allow: [native_sim/native/64]
+  integration_platforms: [native_sim/native/64]
+tests:
+  kfsw.app.startup.disabled:
+    extra_args: SCENARIO=1
+  kfsw.app.startup.enabled:
+    extra_args: SCENARIO=2
+  kfsw.app.startup.init_failure:
+    extra_args: SCENARIO=3
+  kfsw.app.startup.health_failure:
+    extra_args: SCENARIO=4
+  kfsw.app.startup.confirm_failure:
+    extra_args: SCENARIO=5
+  kfsw.app.startup.wrong_phase:
+    extra_args: SCENARIO=6
+  kfsw.app.startup.staged:
+    extra_args: SCENARIO=2
+    extra_configs:
+      - CONFIG_KFSW_APP_STARTUP_SUPERVISION=y
+  kfsw.app.startup.restore_failure:
+    extra_args: SCENARIO=7
+  kfsw.app.startup.journal_retry:
+    extra_args: SCENARIO=8
+  kfsw.app.startup.stability_retry:
+    extra_args: SCENARIO=9
