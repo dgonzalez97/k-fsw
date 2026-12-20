@@ -21,6 +21,13 @@ static int capture(csp_iface_t *iface, uint16_t via, csp_packet_t *packet, int f
 	return CSP_ERR_NONE;
 }
 
+/* Nodes 0 to 15 on CAN; the prefix counts from 14 address bits, or 5 in CSP 1. */
+#if CONFIG_KFSW_CSP_VERSION_1
+#define ROUTES "0/1 CAN,17 CAN,0/0 KISS"
+#else
+#define ROUTES "0/10 CAN,17 CAN,0/0 KISS"
+#endif
+
 /* Zero prefixes select routes explicitly; neither link declares a subnet. */
 static csp_iface_t can = {.name = "CAN", .addr = 2, .netmask = 0, .nexthop = capture};
 static csp_iface_t kiss = {.name = "KISS", .addr = 2, .netmask = 0, .nexthop = capture};
@@ -30,7 +37,7 @@ static void *setup(void)
 	zassert_ok(kfsw_csp_init());
 	csp_iflist_add(&can);
 	csp_iflist_add(&kiss);
-	zassert_ok(kfsw_csp_route_table_apply("17 CAN,16 KISS,0/0 KISS"));
+	zassert_ok(kfsw_csp_route_table_apply(ROUTES));
 	return NULL;
 }
 
@@ -61,6 +68,19 @@ ZTEST(comms_bridge, test_local_node_17_can_and_node_16_kiss)
 {
 	check_send(0, 17, NULL, "CAN");
 	check_send(0, 16, NULL, "KISS");
+}
+
+ZTEST(comms_bridge, test_spacecraft_range_is_can_and_the_rest_is_kiss)
+{
+	check_send(0, 1, NULL, "CAN");
+	check_send(0, 15, NULL, "CAN");
+	check_send(0, 16, NULL, "KISS");
+	check_send(0, 19, NULL, "KISS");
+	check_send(0, 30, NULL, "KISS");
+#if !CONFIG_KFSW_CSP_VERSION_1
+	check_send(0, 32, NULL, "KISS");
+	check_send(0, 1000, NULL, "KISS");
+#endif
 }
 
 ZTEST(comms_bridge, test_can_to_kiss_keeps_remote_source)

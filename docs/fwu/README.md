@@ -671,7 +671,7 @@ MCUboot or prove physical transport behaviour.
 ### B002 hardware acceptance (NOT RUN)
 
 Use the bench `.env` identities, ST-Link, console by-id, CAN at 500 kbit/s and
-KISS UART. Golden routes remain `3 CAN,17 CAN,16 KISS,0/0 KISS`. Record repository
+KISS UART. Golden routes remain `0/10 CAN,17 CAN,0/0 KISS`. Record repository
 SHAs, dirty diffs, hook configuration, image sizes, both budget parameters,
 reason and entries. Capture effective routes, CAN/KISS tx/rx/txerr/rxerr/drop/frame
 and bidirectional pings in flight and Golden. Hardware scripts require the

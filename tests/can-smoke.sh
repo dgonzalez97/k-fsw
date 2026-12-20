@@ -175,7 +175,8 @@ if [[ "$mode" == "routes" ]]; then
 	wait_for_output "$work_dir/node2.log" "hostname: ground-kiss" "$node2_pid" ||
 		fail "node 16 identity did not arrive over KISS"
 	grep -Fq '17/14 -> CAN direct' "$work_dir/node2.log" || fail "node 17 route is not CAN"
-	grep -Fq '16/14 -> KISS direct' "$work_dir/node2.log" || fail "node 16 route is not KISS"
+	grep -Eq '(^|[^0-9])0/10 -> CAN direct' "$work_dir/node2.log" || fail "nodes 0 to 15 are not on CAN"
+	grep -Eq '(^|[^0-9])0/0 -> KISS direct' "$work_dir/node2.log" || fail "the default route is not KISS"
 
 	# The endpoints have one link each, so these exchanges require forwarding.
 	printf '%s\n' 'csp ping 16' >&4

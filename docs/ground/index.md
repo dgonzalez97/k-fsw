@@ -17,8 +17,10 @@ build options.
 | `kfsw-rotctl` | 20 | Antenna rotator control |
 
 The address says which link the ground node is on: 16 is reached over KISS and
-17 over CAN. A flight profile that carries both links names one route per
-link, as `nucleo-can.conf` does with `"3 CAN,17 CAN,16 KISS,0/0 KISS"`.
+17 over CAN. A flight profile that carries both links sends nodes 0 to 15
+to CAN and everything else to KISS, as `nucleo-can.conf` does with
+`"0/10 CAN,17 CAN,0/0 KISS"`. `17 CAN` is the bench exception. Under CSP 1 the
+same range is `0/1`.
 
 Each node file sets:
 

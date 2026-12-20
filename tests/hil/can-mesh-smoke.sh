@@ -64,6 +64,13 @@ echo "CAN MESH: CSP $version on $interface at $bitrate bps, nodes $flight, $seco
 version_conf=""
 [[ "$version" == "1" ]] && version_conf=";$root/k-fsw/config/profiles/csp-v1.conf"
 
+# Nodes 0 to 15 are 0/10 in CSP 2 and 0/1 in the 5-bit addresses of CSP 1.
+l4_routes=""
+if [[ "$version" == "1" ]]; then
+	l4_routes=";$work/l4-routes.conf"
+	printf 'CONFIG_KFSW_CSP_ROUTE_TABLE="0/1 CAN,17 CAN,0/0 KISS"\n' >"$work/l4-routes.conf"
+fi
+
 build_and_flash() # target, conf, overlay, probe, build dir
 {
 	KFSW_EXTRA_CONF_FILE="$2$version_conf" \
@@ -77,7 +84,7 @@ build_and_flash() # target, conf, overlay, probe, build dir
 }
 
 build_and_flash nucleo_l496zg \
-	"$root/k-fsw/config/profiles/nucleo-can.conf" \
+	"$root/k-fsw/config/profiles/nucleo-can.conf$l4_routes" \
 	"$root/k-fsw/config/profiles/nucleo-can.overlay" \
 	"$l4_probe" "$root/build/hil/mesh/l496"
 build_and_flash nucleo_f746zg \
