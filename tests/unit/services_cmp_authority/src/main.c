@@ -82,11 +82,7 @@ static void exchange(uint16_t source, const char *interface, const void *data, s
 
 static void *setup(void)
 {
-#if !NO_POLICY
-	zassert_ok(kfsw_csp_set_clock_authorizer(kfsw_authority_clock_write));
-#endif
 	zassert_ok(kfsw_csp_init());
-	zassert_equal(kfsw_csp_set_clock_authorizer(NULL), -EBUSY);
 	zassert_ok(kfsw_csp_route_table_apply("30/14 LOOP"));
 	zassert_ok(kfsw_csp_start());
 	return NULL;
@@ -135,7 +131,7 @@ ZTEST(cmp_authority, test_clock_write_uses_source_and_actual_ingress)
 		uint32_t value = 1900000000U + i;
 		unsigned int before = writes;
 		int64_t old = seconds;
-		bool allowed = cases[i].allowed && !IS_ENABLED(NO_POLICY);
+		bool allowed = false;
 
 		sys_put_be32(value, (uint8_t *)&message.clock.tv_sec);
 		exchange(cases[i].node, cases[i].interface, &message, sizeof(message), allowed);

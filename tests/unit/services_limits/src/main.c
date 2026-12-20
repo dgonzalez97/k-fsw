@@ -126,8 +126,15 @@ static void expect_refused(const char *text, uint16_t line, const char *reason)
 
 static void *setup(void)
 {
+	static const enum kfsw_command_type pin_args[] = {KFSW_COMMAND_TYPE_TEXT};
 	static const enum kfsw_command_type level_args[] = {KFSW_COMMAND_TYPE_U32};
 	static const struct kfsw_command_definition definitions[] = {
+		{.id = 3,
+		 .name = "protected",
+		 .handler = handler,
+		 .flags = KFSW_COMMAND_FLAG_PIN,
+		 .arg_count = 1U,
+		 .arg_types = pin_args},
 		{.id = 1, .name = "count", .handler = handler},
 		{
 			.id = 2,
@@ -365,7 +372,7 @@ ZTEST(limits, test_the_table_reports_what_the_service_counted)
 
 	struct kfsw_param_info info;
 	zassert_ok(kfsw_param_get_info("limits_enabled", &info));
-	zassert_true(info.flags & KFSW_PARAM_FLAG_ACTIVATION);
+	zassert_true(info.flags & KFSW_PARAM_FLAG_PIN);
 	zassert_ok(load("t_counter > 10 1 0 count\n"));
 	zassert_ok(kfsw_param_get("limits_rules", &value));
 	zassert_equal(value.scalar.u8, 1U);
@@ -394,4 +401,22 @@ ZTEST(limits, test_remote_prefix_without_csp_is_refused)
 	zassert_ok(load("t_counter > 10 1 0 count\n"));
 	expect_refused("12:t_counter > 10 1 0 count\n", 1U, "this build has no remote parameters");
 	zassert_str_equal(first_rule().parameter, "t_counter");
+}
+
+#include <kfsw/services/log_history.h>
+ZTEST(limits, test_reaction_history_contains_command_name_without_pin)
+{
+	zassert_ok(load("t_counter > 10 1 0 protected 8642\n"));
+	counter = 11U;
+	zassert_equal(kfsw_limits_sweep(), 1);
+	struct kfsw_log_history_window window;
+	struct kfsw_log_record record;
+	zassert_ok(kfsw_log_history_window(KFSW_LOG_HISTORY_MAX_READ, &window));
+	bool found = false;
+	for (size_t i = 0; i < window.count; i++) {
+		zassert_ok(kfsw_log_history_get(window.sequences[i], &record));
+		zassert_is_null(strstr(record.text, "8642"));
+		found |= strstr(record.text, "releasing 'protected'") != NULL;
+	}
+	zassert_true(found);
 }

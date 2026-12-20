@@ -133,7 +133,14 @@ static int accepting_handler(const struct kfsw_command_arg *args, size_t count,
 	return 0;
 }
 
+static const enum kfsw_command_type pin_args[] = {KFSW_COMMAND_TYPE_TEXT};
 static const struct kfsw_command_definition definitions[] = {
+	{.id = 3,
+	 .name = "protected",
+	 .flags = KFSW_COMMAND_FLAG_PIN | KFSW_COMMAND_FLAG_IRREVERSIBLE,
+	 .arg_count = 1,
+	 .arg_types = pin_args,
+	 .handler = accepting_handler},
 	{.id = 1, .name = "count", .handler = handler},
 	{.id = 2, .name = "accept", .handler = accepting_handler},
 };
@@ -205,6 +212,31 @@ static uint16_t add_absolute(int64_t due, const char *line)
 	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_ABSOLUTE, due, 0U, line, &index),
 		   "an absolute entry was refused");
 	return index;
+}
+
+ZTEST(fbo_schedule_store, test_persisted_pin_is_hidden_but_available_at_execution)
+{
+	uint16_t index = add_absolute(START_UTC + 10, "protected " CONFIG_KFSW_NODE_PIN);
+	uint32_t hash = read_status().hash;
+	uint8_t record[RECORD_MAX];
+	size_t bytes = read_record(record, sizeof(record));
+	/* Version one stored the raw-line hash at entry byte 28. */
+	sys_put_be32(0x12345678U, record + 8U + 28U);
+	sys_put_be32(crc32_ieee(record, bytes - 4U), record + bytes - 4U);
+	write_record(record, bytes);
+	zassert_ok(kfsw_fbo_schedule_reload());
+	zassert_equal(read_status().hash, hash);
+	uint16_t duplicate;
+	zassert_equal(kfsw_fbo_schedule_add(KFSW_FBO_TIME_ABSOLUTE, START_UTC + 10, 0,
+					    "protected 9999", &duplicate),
+		      -EEXIST);
+	zassert_equal(duplicate, index);
+	struct kfsw_fbo_schedule_entry entry = read_entry(index);
+	zassert_str_equal(entry.line, "protected ****");
+	utc_now += 10;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(atomic_get(&handler_calls), 1);
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_COMPLETED);
 }
 
 ZTEST(fbo_schedule_store, test_a_scheduled_absolute_entry_comes_back_as_it_was)

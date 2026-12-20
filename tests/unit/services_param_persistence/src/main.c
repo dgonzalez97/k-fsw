@@ -18,6 +18,7 @@
 #include "../fixtures/v1_2_3_snapshot.h"
 
 #include "parameter_internal.h"
+#include "param_wire.h"
 
 #define STORAGE_PARTITION_NODE DT_CHOSEN(kfsw_storage_partition)
 #define STORAGE_PARTITION_ID DT_FIXED_PARTITION_ID(STORAGE_PARTITION_NODE)
@@ -316,9 +317,20 @@ static void seed_migration(uint32_t number, const char *text)
 	signed_changed = 0U;
 }
 
+static char pin_state[9] = "set";
+static const struct kfsw_param_definition pin_definition = {.offset = 0,
+							    .type = KFSW_PARAM_STRING,
+							    .capacity = sizeof(pin_state),
+							    .name = "reboot_pin",
+							    .value = pin_state,
+							    .default_text = "set"};
+static const struct kfsw_param_definition_set pin_set = {
+	.table = 2U, .name = "pin", .definitions = &pin_definition, .count = 1U};
+
 static void *persistence_setup(void)
 {
 	const struct kfsw_param_definition_set *const parameter_sets[] = {
+		&pin_set,
 		&kfsw_log_param_definitions,
 		&kfsw_test_param_definitions,
 		/* Include the service's own table, which has param_autosave. */
@@ -918,4 +930,30 @@ ZTEST(param_persistence, test_v1_2_3_fixture_is_the_frozen_release_artifact)
 {
 	zassert_equal(sizeof(v1_2_3_snapshot), 383U);
 	zassert_mem_equal(v1_2_3_snapshot, "KPAR", 4U, "not a KPAR snapshot");
+}
+
+ZTEST(param_persistence, test_old_stored_reboot_pin_is_skipped)
+{
+	set_u8("param_autosave", 0U);
+	set_u32("test_u32", 1234U);
+	zassert_ok(kfsw_param_persist_save());
+	set_u32("test_u32", 9U);
+	size_t size = read_snapshot();
+	const char name[] = "reboot_pin";
+	size_t at = size;
+	snapshot[at++] = sizeof(name) - 1U;
+	snapshot[at++] = KFSW_PARAM_WIRE_STRING;
+	sys_put_be16(5U, &snapshot[at]);
+	at += 2U;
+	memcpy(&snapshot[at], name, sizeof(name) - 1U);
+	at += sizeof(name) - 1U;
+	memcpy(&snapshot[at], "1234", 5U);
+	at += 5U;
+	sys_put_be16(sys_get_be16(&snapshot[12]) + 1U, &snapshot[12]);
+	sys_put_be32(at - SNAPSHOT_HEADER_SIZE, &snapshot[8]);
+	update_snapshot_crc(at);
+	write_snapshot(at);
+	zassert_ok(kfsw_param_persist_load());
+	zassert_str_equal(pin_state, "set");
+	zassert_equal(get_u32("test_u32"), 1234U);
 }

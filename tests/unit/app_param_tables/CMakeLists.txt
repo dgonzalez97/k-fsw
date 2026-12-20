@@ -23,6 +23,7 @@ project(kfsw_app_param_tables_tests LANGUAGES C)
 # Tests the application's own tables, not copies.
 target_sources(app PRIVATE
     src/main.c
+    ../../../app/src/commands/command_definitions.c
     ../../../app/src/parameters/board_table.c
     ../../../app/src/parameters/system_table.c
     ../../../app/src/parameters/telemetry_table.c

@@ -44,7 +44,7 @@ def exchange(node, peer):
     node.command(f'csp ifstat {peer} ZMQ', rf'CSP ifstat {peer} ZMQ')
     # Neither ordinary test node is the default trusted ground (16), and the
     # OBC (1) is authorized on CAN only. Verify real ZMQ ingress is refused.
-    node.command(f'csp reboot {peer} 0', r'ingress authority refused')
+    node.command(f'csp reboot {peer} 0', r'authorization refused')
     node.command(f'csp ping {peer}', rf'CSP ping {peer}: success')
 
 

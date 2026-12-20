@@ -4,7 +4,7 @@ import pathlib
 import subprocess
 import sys
 
-SYMBOLS = ('kfsw_fwu_session_golden', 'kfsw_golden_validate', 'kfsw_golden_copy')
+SYMBOLS = ('kfsw_golden_validate', 'kfsw_golden_copy')
 
 
 def require(condition, message):

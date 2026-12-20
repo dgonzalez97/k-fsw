@@ -40,7 +40,7 @@ static int cmd_golden_enter(const struct shell *sh, size_t argc, char **argv)
 		}
 		pin = 2U;
 	}
-	return kfsw_shell_run_command(sh, node, "golden_enter", 1U, &argv[pin]);
+	return kfsw_shell_run_command(sh, node, "golden_enter", argc - pin, &argv[pin]);
 }
 #endif
 
@@ -82,7 +82,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 #endif
 #if CONFIG_KFSW_GOLDEN && CONFIG_KFSW_COMMAND
 	SHELL_CMD_ARG(enter, NULL, "Enter recovery and restart: enter [node] <pin>",
-		      cmd_golden_enter, 2, 1),
+		      cmd_golden_enter, 1, 2),
 #endif
 #if CONFIG_KFSW_BOOT_STORE && CONFIG_KFSW_PARAM
 	SHELL_CMD_ARG(attempts, NULL, "Startups left before recovery: attempts [count]",

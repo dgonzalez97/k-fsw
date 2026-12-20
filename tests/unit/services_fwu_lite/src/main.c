@@ -321,21 +321,18 @@ ZTEST(services_fwu_lite, test_verify_requires_complete)
 	zassert_equal(status.state, KFSW_FWU_RECEIVING);
 }
 
-ZTEST(services_fwu_lite, test_explicit_verify_then_start_replay)
+ZTEST(services_fwu_lite, test_explicit_verify_never_allows_legacy_activation)
 {
 	complete();
-	zassert_equal(status.state, KFSW_FWU_RECEIVING);
 	control(KFSW_FWU_LITE_OP_START_FLASHING);
-	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_INVALID);
+	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OWNER);
 	control(KFSW_FWU_LITE_OP_VERIFY);
 	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OK);
 	zassert_equal(status.state, KFSW_FWU_VERIFIED);
 	zassert_equal(status.committed, sizeof(image));
-	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OK);
 	control(KFSW_FWU_LITE_OP_START_FLASHING);
-	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OK);
-	zassert_equal(status.state, KFSW_FWU_READY);
-	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OK);
+	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OWNER);
+	zassert_ok(kfsw_fwu_activate_bound(false, sizeof(image), crc32_ieee(image, sizeof(image))));
 }
 
 ZTEST(services_fwu_lite, test_abort_tombstone_and_successor)
@@ -436,7 +433,7 @@ ZTEST(services_fwu_lite, test_activation_requires_ingress_independent_of_authent
 	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER);
 	zassert_ok(kfsw_fwu_lite_handle_peer(16U, &request, &reply, receipt));
 	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER);
-	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OK);
+	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OWNER);
 }
 
 ZTEST(services_fwu_lite, test_interrupted_activation_generation_is_unknown)
@@ -444,7 +441,7 @@ ZTEST(services_fwu_lite, test_interrupted_activation_generation_is_unknown)
 	begin();
 	control(KFSW_FWU_LITE_OP_START_FLASHING);
 	request.generation++;
-	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OUTCOME_UNKNOWN);
+	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OWNER);
 	zassert_ok(kfsw_fwu_get_status(&status));
 	zassert_equal(status.state, KFSW_FWU_RECEIVING);
 }

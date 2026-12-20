@@ -29,8 +29,8 @@ class IcdSource(unittest.TestCase):
             workspace = Path(directory)
             (workspace / "k-fsw").symlink_to(ROOT, target_is_directory=True)
             commands = {row["name"]: row for row in ICD.collect_commands(workspace)}
-        self.assertEqual(commands["reboot"]["authority"], "reboot")
-        self.assertEqual(commands["golden_enter"]["authority"], "activation")
+        self.assertEqual(commands["reboot"]["authority"], "PIN")
+        self.assertEqual(commands["golden_enter"]["authority"], "PIN")
         self.assertEqual(commands["info"]["authority"], "-")
 
     def test_parameter_callbacks_imply_live_mode(self):
@@ -81,8 +81,8 @@ class IcdSource(unittest.TestCase):
             ("PERSISTENT", "wpb"),
             ("READ_ONLY PERSISTENT", "rp"),
             ("LIVE", "wl"),
-            ("ACTIVATION", "wba"),
-            ("PERSISTENT LIVE ACTIVATION", "wpla"),
+            ("PIN", "wbk"),
+            ("PERSISTENT LIVE PIN", "wplk"),
             ("PERSISTENT LIVE", "wpl"),
             ("READ_ONLY LIVE", "rl"),
             ("READ_ONLY PERSISTENT LIVE", "rpl"),

@@ -560,9 +560,9 @@ ZTEST(services_gndwdt, test_parameters_match_reply_and_validate_writes)
 	const uint32_t invalid[] = {0U, 7199U, 432001U, UINT32_MAX};
 	struct kfsw_param_info info;
 	zassert_ok(kfsw_param_get_info("gndwdt_enabled", &info));
-	zassert_true(info.flags & KFSW_PARAM_FLAG_ACTIVATION);
+	zassert_true(info.flags & KFSW_PARAM_FLAG_PIN);
 	zassert_ok(kfsw_param_get_info("ground_wtd_timeout", &info));
-	zassert_true(info.flags & KFSW_PARAM_FLAG_ACTIVATION);
+	zassert_true(info.flags & KFSW_PARAM_FLAG_PIN);
 
 	zassert_ok(kfsw_gndwdt_start());
 	for (size_t i = 0; i < ARRAY_SIZE(invalid); i++) {

@@ -9,6 +9,7 @@
 #include <kfsw/services/fwu_lite.h>
 
 #include "shell_remote.h"
+#include "shell_command.h"
 
 static void print_status(const struct shell *sh, const struct kfsw_fwu_status *status)
 {
@@ -82,7 +83,7 @@ static int cmd_send(const struct shell *sh, size_t argc, char **argv)
 		return result;
 	}
 	shell_print(sh,
-		    "Upload complete; no validation or activation requested; %" PRIu32
+		    "Upload complete; stored image verified; activation not requested; %" PRIu32
 		    " block(s) resent",
 		    resent);
 	print_status(sh, &receipt);
@@ -127,50 +128,35 @@ static int cmd_validate(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static int activate(const struct shell *sh, size_t argc, char **argv, const char *target)
+{
+	uint16_t node;
+	if (argc != 4U && argc != 5U) {
+		return -EINVAL;
+	}
+	int result = kfsw_shell_parse_node(sh, argv[1], &node);
+	if (result != 0) {
+		return result;
+	}
+#if CONFIG_KFSW_COMMAND
+	char *args[4];
+	size_t count = kfsw_shell_activation_args(args, target, argc, argv);
+
+	return kfsw_shell_run_command(sh, node, "fwu_activate", count, args);
+#else
+	ARG_UNUSED(target);
+	return -ENOTSUP;
+#endif
+}
+
 static int cmd_flash(const struct shell *sh, size_t argc, char **argv)
 {
-	struct kfsw_fwu_status status;
-	uint16_t node;
-	int result;
-
-	ARG_UNUSED(argc);
-	result = resolve_transfer(sh, argv[1], &node, &status);
-	if (result == 0) {
-		const struct kfsw_fwu_handle handle = status.handle;
-
-		result = kfsw_fwu_lite_remote_activate(node, &handle, &status);
-	}
-	if (result == -EINPROGRESS) {
-		shell_error(sh, "Image activation outcome-unknown; reconcile image and boot "
-				"status, do not retry");
-		return result;
-	}
-	if (result != 0) {
-		shell_error(sh, "Image activation failed (%d)", result);
-		return result;
-	}
-	shell_print(sh, "Node %u activation accepted; swap scheduled: %s", node,
-		    status.swap_scheduled ? "yes" : "no");
-	shell_print(sh, "No reset requested; check target boot behavior before resetting");
-	return 0;
+	return activate(sh, argc, argv, "application");
 }
 
 static int cmd_golden(const struct shell *sh, size_t argc, char **argv)
 {
-	struct kfsw_fwu_status status;
-	uint16_t node;
-	ARG_UNUSED(argc);
-	int result = resolve_transfer(sh, argv[1], &node, &status);
-	if (result == 0) {
-		const struct kfsw_fwu_handle handle = status.handle;
-		result = kfsw_fwu_lite_remote_golden(node, &handle, &status);
-	}
-	if (result != 0) {
-		shell_error(sh, "Golden replacement failed (%d); inspect FWU evidence", result);
-		return result;
-	}
-	shell_print(sh, "Golden replacement completed; flight retained; no reset requested");
-	return 0;
+	return activate(sh, argc, argv, "Golden");
 }
 
 static int cmd_abort(const struct shell *sh, size_t argc, char **argv)
@@ -196,9 +182,9 @@ static int cmd_abort(const struct shell *sh, size_t argc, char **argv)
 
 SHELL_STATIC_SUBCMD_SET_CREATE(
 	fwu_lite_commands,
-	SHELL_CMD_ARG(golden, NULL, "Replace Golden from verified stage: golden <node>", cmd_golden, 2, 0),
+	SHELL_CMD_ARG(golden, NULL, "Replace Golden: golden <node> <pin> <size> <crc32>", cmd_golden, 4, 1),
 	SHELL_CMD_ARG(abort, NULL, "Erase this sender's transfer: abort <node>", cmd_abort, 2, 0),
-	SHELL_CMD_ARG(flash, NULL, "Activate a validated image: flash <node>", cmd_flash, 2, 0),
+	SHELL_CMD_ARG(flash, NULL, "Activate: flash <node> <pin> <size> <crc32>", cmd_flash, 4, 1),
 	SHELL_CMD_ARG(send, NULL, "Upload or resume: send <node> <path>", cmd_send, 3, 0),
 	SHELL_CMD_ARG(status, NULL, "Show local or owned remote progress: status [node]", cmd_status,
 		      1, 1),

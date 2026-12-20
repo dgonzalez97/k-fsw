@@ -134,7 +134,7 @@ confirmed_state()
 reboot_board()
 {
 	mark
-	send "reboot ${KFSW_REBOOT_PIN:-0000}"
+	send "reboot ${KFSW_REBOOT_PIN:-1234}"
 	wait_for "@READY " 40 || abort "the board did not come back after reboot ($1)"
 	sleep 1
 }
@@ -181,7 +181,7 @@ if [[ "$do_build" -eq 1 ]]; then
 	KFSW_SYSBUILD=1 \
 		KFSW_MCUBOOT_KEY="$signing_key" \
 		KFSW_BUILD_DIR="$build_dir" \
-		KFSW_EXTRA_CONF_FILE="$profiles/nucleo-mcuboot.conf" \
+		KFSW_EXTRA_CONF_FILE="$profiles/nucleo-mcuboot.conf;$KFSW_REPO_DIR/tests/hil/fwu/node-pin.conf" \
 		KFSW_EXTRA_DTC_OVERLAY_FILE="$profiles/nucleo-mcuboot-flash.overlay;$profiles/nucleo-mcuboot.overlay" \
 		KFSW_MCUBOOT_DTC_OVERLAY_FILE="$profiles/nucleo-mcuboot-flash.overlay" \
 		"$KFSW_TOOLS_DIR/build.sh" nucleo_l496zg >"$work_dir/build.log" 2>&1 || \

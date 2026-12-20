@@ -132,7 +132,7 @@ build_image()
 	KFSW_SYSBUILD=1 \
 		KFSW_MCUBOOT_KEY="$signing_key" \
 		KFSW_BUILD_DIR="$build_dir" \
-		KFSW_EXTRA_CONF_FILE="$PROFILES/nucleo-mcuboot.conf;$PROFILES/nucleo-mcuboot-fwu.conf;$PROFILES/nucleo-mcuboot-fwu-lite.conf;$HOLYBRO_DIR/nucleo_l496zg.conf;$revision_conf" \
+		KFSW_EXTRA_CONF_FILE="$PROFILES/nucleo-mcuboot.conf;$PROFILES/nucleo-mcuboot-fwu.conf;$PROFILES/nucleo-mcuboot-fwu-lite.conf;$HOLYBRO_DIR/nucleo_l496zg.conf;$revision_conf;$KFSW_REPO_DIR/tests/hil/fwu/node-pin.conf" \
 		KFSW_EXTRA_DTC_OVERLAY_FILE="$PROFILES/nucleo-mcuboot-flash.overlay;$PROFILES/nucleo-mcuboot.overlay;$PROFILES/nucleo-mcuboot-fwu.overlay;$HOLYBRO_DIR/nucleo_l496zg.overlay" \
 		KFSW_MCUBOOT_DTC_OVERLAY_FILE="$PROFILES/nucleo-mcuboot-flash.overlay" \
 		"$KFSW_TOOLS_DIR/build.sh" nucleo_l496zg >"$work_dir/build-$revision.log" 2>&1 || \
@@ -195,7 +195,8 @@ banner "Start ground on the radio"
 mkdir -p "$station_dir/nodes"
 cp "$KFSW_REPO_DIR/ground-station/nodes/kfsw-gnd-uhf.env" "$station_dir/nodes/"
 {
-	printf 'KFSW_EXTRA_KCONFIG=%s\n' "'CONFIG_KFSW_FWU=y
+	printf 'KFSW_EXTRA_KCONFIG=%s\n' "'CONFIG_KFSW_NODE_PIN=\"1234\"
+CONFIG_KFSW_FWU=y
 CONFIG_KFSW_FWU_MCUBOOT=n
 CONFIG_KFSW_FWU_LITE=y
 CONFIG_KFSW_FWU_LITE_CSP=y
@@ -274,11 +275,11 @@ wait_for_output "$work_dir/ground.log" "Stored image verified" "$ground_pid" 120
 	fail "the stored image did not validate"
 
 banner "Flash and reboot"
-printf '%s\n' "fwu_lite flash $FLIGHT_NODE" >&3
-wait_for_output "$work_dir/ground.log" "image ready; swap scheduled: yes" "$ground_pid" 120 || \
+printf '%s\n' "cmd $FLIGHT_NODE fwu_activate ${KFSW_REBOOT_PIN:-1234} application $after_size 0x$after_crc" >&3
+wait_for_output "$work_dir/ground.log" "outcome: completed" "$ground_pid" 120 || \
 	fail "the node did not schedule a swap"
 
-printf '%s\r' "reboot ${KFSW_REBOOT_PIN:-0000}" >"$debug_serial"
+printf '%s\r' "reboot ${KFSW_REBOOT_PIN:-1234}" >"$debug_serial"
 wait_for_output "$work_dir/nucleo.log" "@READY " "$debug_capture_pid" 180 || \
 	fail "the node did not come back after the swap"
 sleep 5

@@ -62,8 +62,9 @@ def main():
             assert node.parameter('cmd_invoked') == before + 2
 
             refused = node.parameter('cmd_auth_refused')
-            assert call(message(3, 4321, command=REBOOT))[2] == 3
-            assert node.parameter('cmd_auth_refused') == refused + 1
+            assert call(message(3, 4321, command=REBOOT))[2] == 0
+            # PREPARE reserves a ticket; missing PIN is refused only at execution.
+            assert node.parameter('cmd_auth_refused') == refused
 
             if not args.executable:
                 (node.output / 'result.json').write_text(json.dumps({'server_handler_delta': 1, 'legacy_call': 'passed'}) + '\n')
@@ -73,7 +74,7 @@ def main():
             node.send('param set cmd_timeout_ms 1000')
             node.command('param get cmd_timeout_ms', r'cmd_timeout_ms = 1000')
             # A reboot is the kind of request a retry must not run twice.
-            offset = node.send('csp reboot 2 0000 --retry')
+            offset = node.send('csp reboot 2 1234 --retry')
             prepared_requests = []
             executed_requests = []
             peer_invocations = 0
@@ -99,7 +100,7 @@ def main():
             assert len(executed_requests) == 1
             assert peer_invocations == 1
 
-            offset = node.send('csp reboot 2 0000 --retry')
+            offset = node.send('csp reboot 2 1234 --retry')
             requests = []
             for header, data in packets(port, 3):
                 if header['destination'] == 2 and header['dport'] == 11:

@@ -8,6 +8,22 @@
 #include <kfsw/services/fbo.h>
 
 #define PROCEDURE "/kfsw/ftp/procedures/test"
+
+static unsigned int forced_cooldowns;
+int __real_kfsw_command_invoke(const char *name, const struct kfsw_command_arg *args, size_t count,
+			       struct kfsw_command_result *result);
+int __wrap_kfsw_command_invoke(const char *name, const struct kfsw_command_arg *args, size_t count,
+			       struct kfsw_command_result *result)
+{
+	if (forced_cooldowns != 0U && strcmp(name, "protected") == 0) {
+		forced_cooldowns--;
+		memset(result, 0, sizeof(*result));
+		result->status = KFSW_COMMAND_BUSY;
+		strcpy(result->detail, "PIN cooldown");
+		return -EBUSY;
+	}
+	return __real_kfsw_command_invoke(name, args, count, result);
+}
 static atomic_t commands;
 static int fail_after = -1;
 static bool hide_size;
@@ -118,9 +134,27 @@ static void run_text(const char *text, int expected)
 	zassert_equal(completed(), expected);
 }
 
+static int accepted(const struct kfsw_command_arg *args, size_t count,
+		    const struct kfsw_command_source *source, struct kfsw_command_result *result)
+{
+	ARG_UNUSED(args);
+	ARG_UNUSED(count);
+	ARG_UNUSED(source);
+	result->status = KFSW_COMMAND_ACCEPTED;
+	return 0;
+}
+
 static void *setup(void)
 {
+	static const enum kfsw_command_type pin_args[] = {KFSW_COMMAND_TYPE_TEXT};
 	static const struct kfsw_command_definition definitions[] = {
+		{.id = 4,
+		 .name = "protected",
+		 .flags = KFSW_COMMAND_FLAG_PIN,
+		 .arg_count = 1U,
+		 .arg_types = pin_args,
+		 .handler = handler},
+		{.id = 3, .name = "accepted", .handler = accepted},
 		{.id = 1, .name = "count", .handler = handler},
 		{.id = 2, .name = "gate", .handler = gate},
 	};
@@ -156,6 +190,12 @@ static void before(void *fixture)
 	hide_size = false;
 	k_sem_reset(&entered);
 	k_sem_reset(&release_handler);
+}
+
+ZTEST(services_fbo, test_accepted_command_does_not_fail_procedure)
+{
+	run_text("accepted\ncount", 0);
+	zassert_equal(atomic_get(&commands), 1);
 }
 
 ZTEST(services_fbo, test_idle_stop_does_not_cancel_next_run)
@@ -324,3 +364,38 @@ ZTEST(services_fbo, test_stop_wakes_utc_wait_with_continue_policy)
 }
 
 ZTEST_SUITE(services_fbo, NULL, setup, before, NULL, NULL);
+
+ZTEST(services_fbo, test_procedure_retries_only_pin_cooldown)
+{
+	struct kfsw_command_arg wrong = {.type = KFSW_COMMAND_TYPE_TEXT, .value.text = "9999"};
+	struct kfsw_command_result result;
+	k_sleep(K_MSEC(1010));
+	zassert_equal(kfsw_command_invoke("protected", &wrong, 1, &result), -EACCES);
+	struct kfsw_fbo_status before, after;
+	zassert_ok(kfsw_fbo_get_status(&before));
+	const char text[] = "protected " CONFIG_KFSW_NODE_PIN "\ncount";
+	write_procedure(text, sizeof(text) - 1U);
+	zassert_ok(kfsw_fbo_run("test"));
+	k_sleep(K_MSEC(1100));
+	zassert_equal(completed(), 0);
+	zassert_ok(kfsw_fbo_get_status(&after));
+	zassert_equal(after.lines_failed, before.lines_failed);
+	zassert_equal(atomic_get(&commands), 2);
+}
+
+ZTEST(services_fbo, test_exhausted_cooldown_defers_without_failure_or_next_line)
+{
+	struct kfsw_fbo_status before, after;
+	zassert_ok(kfsw_fbo_get_status(&before));
+	forced_cooldowns = 3U;
+	const char text[] = "on-error continue\nprotected " CONFIG_KFSW_NODE_PIN "\ncount";
+	write_procedure(text, sizeof(text) - 1U);
+	zassert_ok(kfsw_fbo_run("test"));
+	k_sleep(K_MSEC(2100));
+	zassert_equal(completed(), -EAGAIN);
+	zassert_ok(kfsw_fbo_get_status(&after));
+	zassert_equal(after.lines_failed, before.lines_failed);
+	zassert_equal(atomic_get(&commands), 0);
+	zassert_equal(after.line, 2);
+	zassert_equal(forced_cooldowns, 0);
+}

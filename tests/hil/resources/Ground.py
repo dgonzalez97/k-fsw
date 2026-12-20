@@ -29,8 +29,15 @@ class Ground:
         self.flight_image = Path(flight_executable) if flight_executable else root / 'linux/zephyr/zephyr.exe'
         ground_root = Path(os.environ.get('KGROUND_BUILD_ROOT', root / 'k-ground'))
         self.ground_image = ground_root / 'kfsw-ops-node-19/zephyr/zephyr.exe'
+        station = self.output / 'station'
+        (station / 'nodes').mkdir(parents=True)
+        config = station / 'nodes/kfsw-ops.env'
+        shutil.copy2(REPO / 'ground-station/nodes/kfsw-ops.env', config)
+        with config.open('a') as stream:
+            stream.write('\nKFSW_EXTRA_KCONFIG=\'CONFIG_KFSW_NODE_PIN="1234"\'\n')
+        environment = dict(os.environ, KGROUND_STATION_DIR=str(station))
         subprocess.run([str(REPO / 'tools/k-ground'), 'build', 'kfsw-ops'], check=True,
-                       timeout=300)
+                       env=environment, timeout=300)
         flash = self.output / 'ground.bin'
         if procedure:
             subprocess.run([sys.executable, str(REPO / 'tools/ground/stage-file.py'),

@@ -17,6 +17,21 @@
 /* Long enough for several ticks of the queue, so a sweep has certainly run. */
 #define SWEEP_MS (4 * CONFIG_KFSW_FBO_SCHEDULE_TICK_MS)
 
+static unsigned int forced_cooldowns;
+int __real_kfsw_command_invoke(const char *name, const struct kfsw_command_arg *args, size_t count,
+			       struct kfsw_command_result *result);
+int __wrap_kfsw_command_invoke(const char *name, const struct kfsw_command_arg *args, size_t count,
+			       struct kfsw_command_result *result)
+{
+	if (forced_cooldowns != 0U && strcmp(name, "protected") == 0) {
+		forced_cooldowns--;
+		memset(result, 0, sizeof(*result));
+		result->status = KFSW_COMMAND_BUSY;
+		strcpy(result->detail, "PIN cooldown");
+		return -EBUSY;
+	}
+	return __real_kfsw_command_invoke(name, args, count, result);
+}
 static atomic_t handler_calls;
 static int64_t utc_now;
 static bool clock_set;
@@ -133,7 +148,15 @@ static int accepting_handler(const struct kfsw_command_arg *args, size_t count,
 	return 0;
 }
 
+static const enum kfsw_command_type pin_args[] = {KFSW_COMMAND_TYPE_TEXT, KFSW_COMMAND_TYPE_U32};
+
 static const struct kfsw_command_definition definitions[] = {
+	{.id = 3,
+	 .name = "protected",
+	 .flags = KFSW_COMMAND_FLAG_PIN | KFSW_COMMAND_FLAG_IRREVERSIBLE,
+	 .arg_count = 2,
+	 .arg_types = pin_args,
+	 .handler = accepting_handler},
 	{.id = 1, .name = "count", .handler = handler},
 	{.id = 2, .name = "accept", .handler = accepting_handler},
 };
@@ -194,6 +217,26 @@ static struct kfsw_fbo_schedule_status read_status(void)
 
 	zassert_ok(kfsw_fbo_schedule_get_status(&status), "the queue state could not be read");
 	return status;
+}
+
+ZTEST(fbo_schedule, test_pin_checked_at_release_and_hidden_in_listing)
+{
+	uint16_t index;
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0,
+					 "protected " CONFIG_KFSW_NODE_PIN " 42", &index));
+	struct kfsw_fbo_schedule_entry entry = read_entry(index);
+	zassert_str_equal(entry.line, "protected **** 42");
+	zassert_equal(atomic_get(&handler_calls), 0);
+	advance_ms(10000);
+	zassert_equal(atomic_get(&handler_calls), 1);
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_COMPLETED);
+	zassert_ok(
+		kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0, "protected 9999 42", &index));
+	advance_ms(10000);
+	zassert_equal(atomic_get(&handler_calls), 1);
+	entry = read_entry(index);
+	zassert_equal(entry.status, KFSW_FBO_ENTRY_FAILED);
+	zassert_equal(entry.command_status, KFSW_COMMAND_DENIED);
 }
 
 ZTEST(fbo_schedule, test_relative_entry_runs_once_its_deadline_passes)
@@ -495,3 +538,49 @@ ZTEST(fbo_schedule, test_procedure_refuses_to_run_without_initial_claim)
 }
 
 ZTEST_SUITE(fbo_schedule, NULL, setup, before, NULL, NULL);
+
+ZTEST(fbo_schedule, test_indented_commands_keep_distinct_identities)
+{
+	uint16_t first, second;
+
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 100, 0, " count", &first));
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 100, 0, " accept", &second));
+	zassert_not_equal(first, second);
+}
+
+ZTEST(fbo_schedule, test_pin_independent_identity_and_duplicates)
+{
+	uint16_t first, second;
+	zassert_ok(
+		kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 100, 0, "protected 1234 42", &first));
+	struct kfsw_fbo_schedule_status before, after;
+	zassert_ok(kfsw_fbo_schedule_get_status(&before));
+	zassert_equal(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 100, 0, " \tprotected 5678 42",
+					    &second),
+		      -EEXIST);
+	zassert_equal(first, second);
+	zassert_ok(kfsw_fbo_schedule_get_status(&after));
+	zassert_equal(before.hash, after.hash);
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 100, 0, "  protected 5678 43",
+					 &second));
+	zassert_not_equal(first, second);
+}
+
+ZTEST(fbo_schedule, test_exhausted_cooldown_is_visible_and_never_automatically_released)
+{
+	uint16_t index;
+	forced_cooldowns = 3U;
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 1, 0,
+					 "protected " CONFIG_KFSW_NODE_PIN " 42", &index));
+	advance_ms(1000);
+	k_sleep(K_MSEC(2100));
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_DEFERRED);
+	struct kfsw_fbo_schedule_status status;
+	zassert_ok(kfsw_fbo_schedule_get_status(&status));
+	zassert_equal(status.deferred, 1);
+	zassert_equal(status.failed, 0);
+	zassert_equal(atomic_get(&handler_calls), 0);
+	advance_ms(5000);
+	zassert_equal(atomic_get(&handler_calls), 0);
+	zassert_equal(forced_cooldowns, 0);
+}

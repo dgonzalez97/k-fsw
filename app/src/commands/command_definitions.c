@@ -1,4 +1,7 @@
 #include "commands/command_definitions.h"
+#if CONFIG_KFSW_FTP_PROTECTED_READ
+#include <kfsw/services/ftp.h>
+#endif
 
 #include <errno.h>
 #include <inttypes.h>
@@ -17,6 +20,12 @@
 #include <kfsw/services/boot.h>
 #endif
 #include <kfsw/services/golden.h>
+#if CONFIG_KFSW_FWU
+#include <kfsw/services/fwu.h>
+#endif
+#if CONFIG_KFSW_CSP
+#include <kfsw/comms/csp.h>
+#endif
 #include <kfsw/services/log.h>
 #if CONFIG_KFSW_JOURNAL
 #include <kfsw/services/journal.h>
@@ -56,6 +65,8 @@
 #define KFSW_COMMAND_ID_JOURNAL_TIME 11U
 #define KFSW_COMMAND_ID_JOURNAL_ADMISSION 12U
 #define KFSW_COMMAND_ID_JOURNAL_RETENTION 13U
+#define KFSW_COMMAND_ID_PARAM_WRITE 14U
+#define KFSW_COMMAND_ID_CLOCK_SET 15U
 
 /* Give the reply time to leave before the reset takes the link down. */
 #define KFSW_COMMAND_REBOOT_DELAY_MS 500U
@@ -125,16 +136,7 @@ static int command_golden_enter(const struct kfsw_command_arg *args, size_t arg_
 
 	ARG_UNUSED(arg_count);
 
-#if CONFIG_KFSW_PARAM
-	if (!kfsw_system_reboot_pin_matches(args[0].value.text)) {
-#else
-	if (strcmp(args[0].value.text, "0000") != 0) {
-#endif
-		kfsw_log_warning("Recovery refused: node %u quoted the wrong pin", source->node);
-		result->status = KFSW_COMMAND_DENIED;
-		(void)snprintf(result->detail, sizeof(result->detail), "wrong pin");
-		return -EACCES;
-	}
+	ARG_UNUSED(args);
 
 	outcome = kfsw_golden_enter(&reboot_work, KFSW_COMMAND_REBOOT_DELAY_MS);
 	if (outcome != 0) {
@@ -160,18 +162,7 @@ static int command_reboot(const struct kfsw_command_arg *args, size_t arg_count,
 {
 	ARG_UNUSED(arg_count);
 
-	/* The pin is checked on the node that restarts. */
-	/* Without the parameter service the compiled default is the pin. */
-#if CONFIG_KFSW_PARAM
-	if (!kfsw_system_reboot_pin_matches(args[0].value.text)) {
-#else
-	if (strcmp(args[0].value.text, "0000") != 0) {
-#endif
-		kfsw_log_warning("Reboot refused: node %u quoted the wrong pin", source->node);
-		result->status = KFSW_COMMAND_DENIED;
-		(void)snprintf(result->detail, sizeof(result->detail), "wrong pin");
-		return -EACCES;
-	}
+	ARG_UNUSED(args);
 
 	/* Reset after a short delay so the reply is sent first. */
 	if (k_work_schedule(&reboot_work, K_MSEC(KFSW_COMMAND_REBOOT_DELAY_MS)) < 0) {
@@ -506,7 +497,125 @@ static int command_journal_time(const struct kfsw_command_arg *args, size_t coun
 static const enum kfsw_command_type journal_age[] = {KFSW_COMMAND_TYPE_U32};
 #endif
 
+#if CONFIG_KFSW_PARAM
+static const enum kfsw_command_type param_write_args[] = {
+	KFSW_COMMAND_TYPE_TEXT, KFSW_COMMAND_TYPE_TEXT, KFSW_COMMAND_TYPE_TEXT};
+
+static int command_param_write(const struct kfsw_command_arg *args, size_t count,
+			       const struct kfsw_command_source *source,
+			       struct kfsw_command_result *result)
+{
+	ARG_UNUSED(count);
+	ARG_UNUSED(result);
+	struct kfsw_param_info info;
+	int outcome = kfsw_param_get_info(args[1].value.text, &info);
+	if (outcome != 0) {
+		return outcome;
+	}
+	outcome = kfsw_param_set_protected_text(args[1].value.text, args[2].value.text);
+	if (outcome == 0) {
+		kfsw_log_info("PARAM: %s set by node %u", info.name, source->node);
+	}
+	return outcome;
+}
+#endif
+#if CONFIG_KFSW_CSP
+static const enum kfsw_command_type clock_set_args[] = {KFSW_COMMAND_TYPE_TEXT,
+							KFSW_COMMAND_TYPE_U32};
+
+static int command_clock_set(const struct kfsw_command_arg *args, size_t count,
+			     const struct kfsw_command_source *source,
+			     struct kfsw_command_result *result)
+{
+	ARG_UNUSED(count);
+	ARG_UNUSED(source);
+	ARG_UNUSED(result);
+	if (args[1].value.u32 == 0U || args[1].value.u32 > INT32_MAX) {
+		return -ERANGE;
+	}
+	const struct kfsw_csp_clock clock = {.seconds = (int32_t)args[1].value.u32};
+	return kfsw_csp_clock_set(&clock);
+}
+#endif
+#if CONFIG_KFSW_FWU
+static const enum kfsw_command_type fwu_activate_args[] = {
+	KFSW_COMMAND_TYPE_TEXT, KFSW_COMMAND_TYPE_TEXT, KFSW_COMMAND_TYPE_U32,
+	KFSW_COMMAND_TYPE_U32};
+
+static int command_fwu_activate(const struct kfsw_command_arg *args, size_t count,
+				const struct kfsw_command_source *source,
+				struct kfsw_command_result *result)
+{
+	ARG_UNUSED(count);
+	ARG_UNUSED(source);
+	ARG_UNUSED(result);
+	if (strcmp(args[1].value.text, "discard") == 0) {
+		return args[2].value.u32 == 0U && args[3].value.u32 == 0U
+			       ? kfsw_fwu_discard_staged()
+			       : -EINVAL;
+	}
+	bool golden = strcmp(args[1].value.text, "Golden") == 0;
+	if (!golden && strcmp(args[1].value.text, "application") != 0) {
+		return -EINVAL;
+	}
+	return kfsw_fwu_activate_bound(golden, args[2].value.u32, args[3].value.u32);
+}
+#endif
+
+#if CONFIG_KFSW_FTP_PROTECTED_READ
+static const enum kfsw_command_type ftp_unlock_args[] = {KFSW_COMMAND_TYPE_TEXT};
+static int command_ftp_unlock(const struct kfsw_command_arg *args, size_t count,
+			      const struct kfsw_command_source *source,
+			      struct kfsw_command_result *result)
+{
+	ARG_UNUSED(args);
+	ARG_UNUSED(count);
+	ARG_UNUSED(result);
+	kfsw_ftp_unlock(source->node);
+	return 0;
+}
+#endif
+
 static const struct kfsw_command_definition app_commands[] = {
+#if CONFIG_KFSW_FTP_PROTECTED_READ
+	{.id = KFSW_COMMAND_ID_FTP_UNLOCK,
+	 .name = "ftp_unlock",
+	 .help = "Authorize sensitive downloads: ftp_unlock <pin>.",
+	 .flags = KFSW_COMMAND_FLAG_PIN,
+	 .arg_count = 1U,
+	 .arg_types = ftp_unlock_args,
+	 .handler = command_ftp_unlock},
+#endif
+#if CONFIG_KFSW_PARAM
+	{.id = KFSW_COMMAND_ID_PARAM_WRITE,
+	 .name = "param_write",
+	 .help = "Write a protected setting: param_write <pin> <name> <value>.",
+	 .flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE |
+		  KFSW_COMMAND_FLAG_PIN,
+	 .arg_count = 3U,
+	 .arg_types = param_write_args,
+	 .handler = command_param_write},
+#endif
+#if CONFIG_KFSW_CSP
+	{.id = KFSW_COMMAND_ID_CLOCK_SET,
+	 .name = "clock_set",
+	 .help = "Set UTC: clock_set <pin> <utc_seconds>.",
+	 .flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE |
+		  KFSW_COMMAND_FLAG_PIN,
+	 .arg_count = 2U,
+	 .arg_types = clock_set_args,
+	 .handler = command_clock_set},
+#endif
+#if CONFIG_KFSW_FWU
+	{.id = KFSW_COMMAND_ID_FWU_ACTIVATE,
+	 .name = "fwu_activate",
+	 .help = "Activate stage: fwu_activate <pin> <application|Golden|discard> <size> <crc32>.",
+	 .flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE |
+		  KFSW_COMMAND_FLAG_PIN,
+	 .arg_count = 4U,
+	 .arg_types = fwu_activate_args,
+	 .handler = command_fwu_activate},
+#endif
 #if CONFIG_KFSW_JOURNAL
 	{.id = KFSW_COMMAND_ID_JOURNAL_ADMISSION,
 	 .name = "journal_admission",
@@ -596,8 +705,8 @@ static const struct kfsw_command_definition app_commands[] = {
 		.id = KFSW_COMMAND_ID_GOLDEN_ENTER,
 		.name = "golden_enter",
 		.help = "Enter recovery in place and restart: golden_enter <pin>.",
-		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE,
-		.authority = KFSW_AUTHORITY_ACTIVATION,
+		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE |
+			 KFSW_COMMAND_FLAG_PIN,
 		.arg_count = 1U,
 		.arg_types = reboot_arg_types,
 		.handler = command_golden_enter,
@@ -608,8 +717,8 @@ static const struct kfsw_command_definition app_commands[] = {
 		.id = KFSW_COMMAND_ID_REBOOT,
 		.name = "reboot",
 		.help = "Reset this node after a short delay: reboot <pin>.",
-		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE,
-		.authority = KFSW_AUTHORITY_REBOOT,
+		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE |
+			 KFSW_COMMAND_FLAG_PIN,
 		.arg_count = 1U,
 		.arg_types = reboot_arg_types,
 		.handler = command_reboot,

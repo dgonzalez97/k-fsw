@@ -22,4 +22,19 @@ int kfsw_shell_run_command(const struct shell *sh, uint16_t node, const char *na
 /** Print "key=value ..." one field per line; anything else as one line. */
 void kfsw_shell_print_fields(const struct shell *sh, const char *text);
 
+/** Map a validated flash/golden invocation to [pin] target size crc32. */
+static inline size_t kfsw_shell_activation_args(char **out, const char *target, size_t argc,
+						char **argv)
+{
+	size_t n = 0U;
+
+	if (argc == 5U) {
+		out[n++] = argv[2];
+	}
+	out[n++] = (char *)target;
+	out[n++] = argv[argc - 2U];
+	out[n++] = argv[argc - 1U];
+	return n;
+}
+
 #endif

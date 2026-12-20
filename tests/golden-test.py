@@ -93,7 +93,7 @@ class GoldenComposition(unittest.TestCase):
 class GoldenWriterPolicy(unittest.TestCase):
     """golden-update.py must refuse the same builds with and without python -O."""
 
-    WRITER = ('kfsw_fwu_session_golden', 'kfsw_golden_validate', 'kfsw_golden_copy')
+    WRITER = ('kfsw_golden_validate', 'kfsw_golden_copy')
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='kfsw-golden-update-')

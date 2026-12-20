@@ -148,9 +148,9 @@ ZTEST(boot_budget, test_ground_parameter_refills_and_limits)
 	zassert_ok(kfsw_param_init(param_sets, ARRAY_SIZE(param_sets)));
 	struct kfsw_param_info info;
 	zassert_ok(kfsw_param_get_info("boot_attempts_left", &info));
-	zassert_true(info.flags & KFSW_PARAM_FLAG_ACTIVATION);
+	zassert_true(info.flags & KFSW_PARAM_FLAG_PIN);
 	zassert_ok(kfsw_param_get_info("boot_attempts_max", &info));
-	zassert_true(info.flags & KFSW_PARAM_FLAG_ACTIVATION);
+	zassert_true(info.flags & KFSW_PARAM_FLAG_PIN);
 	zassert_equal(remaining(), 2U);
 	zassert_ok(kfsw_param_set("boot_attempts_left", &value));
 	zassert_equal(remaining(), 3U);

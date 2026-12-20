@@ -405,18 +405,18 @@ class InterruptedEvidence(unittest.TestCase):
         path.write_bytes(bytes(32))
         idle = ('state: idle\ntransfer_id: 0\ngeneration: 0\ntotal_size: 0\nreceived: 0\n'
                 'committed: 0\nexpected_crc32: 00000000\nactual_crc32: 00000000\nswap_scheduled: no')
-        for outcome in ('Node 16 activation accepted; swap scheduled: no',
-                        'Image activation outcome-unknown; reconcile'):
+        for outcome in ('outcome: completed',
+                        'fwu_activate: outcome-unknown; reconcile'):
             with self.subTest(outcome=outcome):
                 source = Mock()
                 source.command.side_effect = [None, ['Upload complete'], None, None, [outcome]]
                 target = Mock()
-                target.command.side_effect = [[idle], [idle], ['', 'receiving', '32', '32'],
+                target.command.side_effect = [[idle], [idle], ['', 'verified', '32', '32'],
                                               None, None, None]
                 smoke.lite_transfer(source, target, path, 32, False)
                 commands = [call.args[0] for call in source.command.call_args_list]
-                self.assertEqual(commands[-3:], ['fwu_lite flash 16', 'fwu_lite validate 16',
-                                                 'fwu_lite flash 16'])
+                self.assertEqual(commands[-3:], ['cmd 16 fwu_activate 9999 application 1 0', 'fwu_lite validate 16',
+                                                 f'cmd 16 fwu_activate 1234 application 32 0x{smoke.zlib.crc32(bytes(32)):08x}'])
                 self.assertEqual(target.command.call_args_list[-1].args[0], 'fwu_lite status')
 
 

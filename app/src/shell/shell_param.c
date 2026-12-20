@@ -537,7 +537,7 @@ static int cmd_param_set(const struct shell *sh, size_t argc, char **argv)
 	else {
 		result = kfsw_param_remote_set(node, name, &value);
 		if (result == -EPERM) {
-			shell_error(sh, "param set: node %u refused write (activation authority)",
+			shell_error(sh, "param set: node %u refused write (PIN-protected command)",
 				    node);
 			return result;
 		}

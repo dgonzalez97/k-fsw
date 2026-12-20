@@ -91,10 +91,9 @@ static int cmd_fwu_finish(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argv);
 
 	const struct kfsw_command_source source = kfsw_shell_source(sh);
-	result = kfsw_authority_check(KFSW_AUTHORITY_ACTIVATION, 0U, &source);
-	if (result != 0) {
-		shell_error(sh, "ingress authority refused");
-		return result;
+	if (!source.shell || source.via_csp || source.node != 0U) {
+		shell_error(sh, "authorization refused");
+		return -EACCES;
 	}
 	result = kfsw_fwu_finish();
 	if (result != 0) {

@@ -366,10 +366,10 @@
         },
         {
           "kind": "software",
-          "test": "tests/unit/services_golden_update/src/main.c",
-          "scenario": "kfsw.services.golden_update",
-          "suite": "golden_update",
-          "case": "test_authority_owner_and_stale_handle"
+          "test": "tests/unit/services_fwu/src/main.c",
+          "scenario": "kfsw.services.fwu",
+          "suite": "services_fwu",
+          "case": "test_registered_golden_command_with_correct_pin_never_erases_when_disabled"
         },
         {
           "kind": "software",
@@ -408,10 +408,10 @@
         },
         {
           "kind": "software",
-          "test": "tests/unit/services_fwu_lite_client/src/main.c",
-          "scenario": "kfsw.services.fwu_lite_client",
-          "suite": "fwu_lite_client",
-          "case": "test_golden_disabled_receiver_refuses"
+          "test": "tests/unit/services_fwu_lite/src/main.c",
+          "scenario": "kfsw.services.fwu_lite",
+          "suite": "services_fwu_lite",
+          "case": "test_explicit_verify_never_allows_legacy_activation"
         },
         {
           "kind": "physical",

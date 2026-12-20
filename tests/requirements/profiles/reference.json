@@ -106,7 +106,7 @@
     "obc-hosted": {
       "CONFIG_KFSW_ROLE": "\"reference-obc\"",
       "CONFIG_KFSW_INSTANCE_NAME": "\"kfsw-reference-obc\"",
-      "CONFIG_KFSW_COMMAND_MAX_COMMANDS": "19",
+      "CONFIG_KFSW_COMMAND_MAX_COMMANDS": "22",
       "CONFIG_KFSW_TABLE": "y",
       "CONFIG_KFSW_EVENT": "y",
       "CONFIG_KFSW_JOURNAL": "y",
@@ -136,7 +136,7 @@
     "obc-l496": {
       "CONFIG_KFSW_ROLE": "\"reference-obc\"",
       "CONFIG_KFSW_INSTANCE_NAME": "\"kfsw-reference-obc\"",
-      "CONFIG_KFSW_COMMAND_MAX_COMMANDS": "19",
+      "CONFIG_KFSW_COMMAND_MAX_COMMANDS": "22",
       "CONFIG_KFSW_TABLE": "y",
       "CONFIG_KFSW_EVENT": "y",
       "CONFIG_KFSW_JOURNAL": "y",

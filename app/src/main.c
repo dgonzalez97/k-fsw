@@ -1,3 +1,4 @@
+#include <string.h>
 #include <errno.h>
 
 #include <zephyr/kernel.h>
@@ -439,14 +440,6 @@ static void stage_setup(struct startup *startup)
 	}
 #endif
 
-#if CONFIG_KFSW_FBO
-	result = kfsw_fbo_init();
-	if (result != 0) {
-		startup->failures++;
-		kfsw_log_error("Failed to initialize file based operations: %d", result);
-	}
-#endif
-
 #if CONFIG_KFSW_TEMP_EXAMPLE
 	result = kfsw_temp_example_init();
 	if (result != 0) {
@@ -464,6 +457,13 @@ static void stage_setup(struct startup *startup)
 		kfsw_log_error("Failed to initialize commands: %d", result);
 	} else {
 		kfsw_log_info("Command registry initialized");
+	}
+#endif
+#if CONFIG_KFSW_FBO
+	result = kfsw_fbo_init();
+	if (result != 0) {
+		startup->failures++;
+		kfsw_log_error("Failed to initialize file based operations: %d", result);
 	}
 #endif
 }
@@ -521,12 +521,6 @@ static void stage_csp(struct startup *startup)
 	}
 #endif
 
-	result = kfsw_csp_set_clock_authorizer(kfsw_authority_clock_write);
-	if (result != 0) {
-		startup->failures++;
-		kfsw_log_error("Failed to register CMP clock authority: %d", result);
-		return;
-	}
 	result = kfsw_csp_init();
 	if (result != 0) {
 		startup->failures++;
@@ -882,6 +876,9 @@ static void run(struct startup *startup)
  */
 int main(void)
 {
+	if (strcmp(CONFIG_KFSW_NODE_PIN, "0000") == 0) {
+		kfsw_log_warning("Default node PIN is in use");
+	}
 	struct startup startup = {0};
 
 	start_watchdog(&startup);

@@ -1,3 +1,4 @@
+#include <string.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,41 +25,10 @@
 static uint16_t system_boot_delay_ms;
 static uint16_t system_app_report_ms = KFSW_APP_REPORT_MS_DEFAULT;
 
-/* 0000 by default. */
-static char system_reboot_pin[KFSW_SYSTEM_REBOOT_PIN_SIZE] = "0000";
-
-/* Reject PIN characters the console cannot send. */
-static int validate_reboot_pin(const char *text)
+static char system_reboot_pin[KFSW_SYSTEM_REBOOT_PIN_SIZE];
+static void sample_pin_state(void *value)
 {
-	size_t length = strlen(text);
-
-	if ((length == 0U) || (length >= KFSW_SYSTEM_REBOOT_PIN_SIZE)) {
-		return -EINVAL;
-	}
-	for (size_t index = 0U; index < length; index++) {
-		if ((text[index] < '0') || (text[index] > '9')) {
-			return -EINVAL;
-		}
-	}
-	return 0;
-}
-
-bool kfsw_system_reboot_pin_matches(const char *pin)
-{
-	size_t index;
-	uint8_t difference = 0U;
-
-	if (pin == NULL) {
-		return false;
-	}
-	if (strlen(pin) != strlen(system_reboot_pin)) {
-		return false;
-	}
-	/* Compare every byte so the time taken doesn't depend on the match. */
-	for (index = 0U; index < strlen(system_reboot_pin); index++) {
-		difference |= (uint8_t)(pin[index] ^ system_reboot_pin[index]);
-	}
-	return difference == 0U;
+	strcpy(value, strcmp(CONFIG_KFSW_NODE_PIN, "0000") == 0 ? "default" : "set");
 }
 
 static int validate_app_report_ms(const union kfsw_param_scalar *value)
@@ -79,12 +49,11 @@ static const struct kfsw_param_definition system_param_definitions[] = {
 		.offset = 0x10U,
 		.type = KFSW_PARAM_STRING,
 		.capacity = KFSW_SYSTEM_REBOOT_PIN_SIZE,
-		.flags = KFSW_PARAM_FLAG_CONFIGURATION | KFSW_PARAM_FLAG_PERSISTENT,
+		.flags = KFSW_PARAM_FLAG_READ_ONLY,
 		.name = "reboot_pin",
-		.description = "Digits a remote reboot must quote, 1 to 8 of them",
+		.description = "Build PIN state: default or set",
 		.value = system_reboot_pin,
-		.default_text = "0000",
-		.validate_text = validate_reboot_pin,
+		.sample = sample_pin_state,
 	},
 	{
 		.offset = 0x00U,

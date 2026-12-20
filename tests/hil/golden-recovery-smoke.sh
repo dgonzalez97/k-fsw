@@ -15,7 +15,7 @@ set -a; . "$here/stm32/nucleo-l496zg/can-bench.env"; set +a
 interface="${KFSW_CAN_INTERFACE:-can0}"
 flight="${KFSW_CAN_FLIGHT_NODE:-2}"
 ground="${KFSW_CAN_GROUND_NODE:-17}"
-pin="${KFSW_REBOOT_PIN:-0000}"
+pin="${KFSW_REBOOT_PIN:-1234}"
 
 fail() { keep=1; echo "GOLDEN RECOVERY RESULT: FAIL - $*"; exit 1; }
 skip() { echo "GOLDEN RECOVERY RESULT: NOT RUN - $*"; exit 0; }
@@ -43,7 +43,7 @@ echo "GOLDEN RECOVERY: node $flight on $interface"
 
 KFSW_SYSBUILD=1 KFSW_PRISTINE=always KFSW_MCUBOOT_KEY="$key" \
 	KFSW_BUILD_DIR="$root/../build/hil/golden/flight" \
-	KFSW_EXTRA_CONF_FILE="$profiles/nucleo-mcuboot.conf;$profiles/nucleo-mcuboot-fwu.conf;$profiles/nucleo-can.conf" \
+	KFSW_EXTRA_CONF_FILE="$profiles/nucleo-mcuboot.conf;$profiles/nucleo-mcuboot-fwu.conf;$profiles/nucleo-can.conf;$root/tests/hil/fwu/node-pin.conf" \
 	KFSW_EXTRA_DTC_OVERLAY_FILE="$profiles/nucleo-mcuboot-flash.overlay;$profiles/nucleo-mcuboot.overlay;$profiles/nucleo-mcuboot-fwu.overlay;$profiles/nucleo-can.overlay" \
 	KFSW_MCUBOOT_DTC_OVERLAY_FILE="$profiles/nucleo-mcuboot-flash.overlay" \
 	"$root/tools/build.sh" nucleo_l496zg >"$work/flight-build.log" 2>&1 ||

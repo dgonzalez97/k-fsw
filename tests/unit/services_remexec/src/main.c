@@ -141,8 +141,8 @@ ZTEST(services_remexec, test_listing_an_unmarked_command_is_refused_by_name)
 {
 	kfsw_remexec_list_local("unmarked", &reply);
 	zassert_equal(reply.status, KFSW_REMEXEC_NOT_OFFERED);
-	zassert_not_null(strstr(reply.text, "'unmarked'"), "the reason omits the command: %s",
-			 reply.text);
+	zassert_is_null(strstr(reply.text, "unmarked"), "the reason leaks request text: %s",
+			reply.text);
 	zassert_not_null(strstr(reply.text, "not offered for remote execution"));
 }
 
@@ -157,7 +157,7 @@ ZTEST(services_remexec, test_an_unmarked_command_is_refused_with_its_reason)
 	kfsw_remexec_get_stats(&after);
 
 	zassert_equal(reply.status, KFSW_REMEXEC_NOT_OFFERED);
-	zassert_not_null(strstr(reply.text, "'unmarked' is not offered for remote execution"),
+	zassert_not_null(strstr(reply.text, "command is not offered for remote execution"),
 			 "reason was: %s", reply.text);
 	zassert_equal(after.refused, before.refused + 1U);
 	zassert_equal(after.accepted, before.accepted, "a refused command must not be run");
@@ -279,7 +279,29 @@ ZTEST(services_remexec, test_a_longer_name_sharing_a_marked_prefix_is_not_a_matc
 	/* "quietly" starts with "quiet" but is a different command. */
 	kfsw_remexec_run_local("quietly", &reply);
 	zassert_equal(reply.status, KFSW_REMEXEC_NOT_OFFERED);
-	zassert_not_null(strstr(reply.text, "'quietly'"));
+	zassert_is_null(strstr(reply.text, "quietly"));
+}
+
+ZTEST(services_remexec, test_request_arguments_never_enter_status_or_refusals)
+{
+	kfsw_remexec_run_local("unmarked 1234", &reply);
+	zassert_is_null(strstr(reply.text, "1234"));
+	zassert_is_null(strstr(kfsw_remexec_last_refusal(), "1234"));
+	kfsw_remexec_run_local("pad 1234", &reply);
+	zassert_equal(reply.status, KFSW_REMEXEC_OK);
+	zassert_str_equal(kfsw_remexec_last_command(), "pad");
 }
 
 ZTEST_SUITE(services_remexec, NULL, adopt_allowlist, NULL, NULL, NULL);
+#include "remexec_allowlist.h"
+
+ZTEST(services_remexec, test_application_allowlist_excludes_mutating_shell_groups)
+{
+	for (size_t i = 0; i < kfsw_app_remexec_allowlist.count; i++) {
+		const char *name = kfsw_app_remexec_allowlist.entries[i].command;
+		zassert_not_equal(strncmp(name, "mcuboot", 7), 0);
+		zassert_not_equal(strncmp(name, "fwu", 3), 0);
+		zassert_not_equal(strncmp(name, "cmd", 3), 0);
+		zassert_not_equal(strncmp(name, "fs ", 3), 0);
+	}
+}

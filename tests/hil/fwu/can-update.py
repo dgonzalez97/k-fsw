@@ -15,6 +15,7 @@ import subprocess
 import sys
 import termios
 import time
+import zlib
 
 import serial
 
@@ -62,7 +63,9 @@ class Console:
         return self.wait_for(self.prompt, timeout)
 
     def run(self, command, expected=None, timeout=30):
-        self.log.write(f"\n> {command}\n")
+        recorded = re.sub(r"(fwu_activate|param_write|clock_set|reboot|golden_enter)\s+\S+",
+                          r"\1 ****", command)
+        self.log.write(f"\n> {recorded}\n")
         self.write((command + "\r").encode())
         text = self.ready(timeout)
         if expected is not None:
@@ -175,8 +178,9 @@ def record_phase(output, phases, name, **observed):
     pending.replace(output / "phases.json")
 
 
-def activate(ground, board, timeout=60):
-    ground.run(f"fwu_lite flash {FLIGHT}", f"Node {FLIGHT} activation accepted;")
+def activate(ground, board, pin, size, crc32, timeout=60):
+    ground.run(f"cmd {FLIGHT} fwu_activate {pin} application {size} 0x{crc32:08x}",
+               "outcome: completed")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         status = board.run("fwu status", timeout=min(5, max(.1, deadline - time.monotonic())))
@@ -258,7 +262,9 @@ def run_test(arguments, output):
         print("CAN FWU: FTP upload and readback", flush=True)
         ground.run(f"ftp put {FLIGHT} /candidate.bin /firmware.bin", ": PASS",
                    timeout=600)
-        board.run("fwu status", "swap_scheduled: yes")
+        board.run("fwu status", "state: verified")
+        activate(ground, board, arguments.reboot_pin, image.stat().st_size,
+                 zlib.crc32(image.read_bytes()))
         read_slot(ground, 2, "/readback.bin")
         compare(ground, "/candidate.bin", "/readback.bin")
         board.reboot(arguments.reboot_pin)
@@ -282,7 +288,8 @@ def run_test(arguments, output):
         require(status, "swap_scheduled: no")
         read_slot(ground, 2, "/readback.bin")
         compare(ground, "/candidate.bin", "/readback.bin")
-        activate(ground, board)
+        activate(ground, board, arguments.reboot_pin, image.stat().st_size,
+                 zlib.crc32(image.read_bytes()))
         board.reboot(arguments.reboot_pin)
         check_trial(ground, board, arguments.revision)
         record_phase(output, phases, "lite-trial", confirmed=False, **candidate)
@@ -327,14 +334,14 @@ def main():
     parser.add_argument("--revision", required=True, help="Candidate CSP revision")
     parser.add_argument("--serial", required=True, help="ST-LINK /dev/serial/by-id path")
     parser.add_argument("--board-prompt", default="kfsw:~$ ")
-    parser.add_argument("--reboot-pin", default="0000", help="Board reboot PIN (default: 0000)")
+    parser.add_argument("--reboot-pin", default="1234", help="Test image node PIN")
     parser.add_argument("--stack-check", action="store_true", help="Read PARAM and stack margins on the confirmed candidate")
     parser.add_argument("--interface", default="can0")
     parser.add_argument("--output", type=Path, required=True, help="New directory for logs and readbacks")
     arguments = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupted)
-    if re.fullmatch(r"[0-9]{1,8}", arguments.reboot_pin) is None:
-        parser.error("--reboot-pin must contain 1 to 8 digits")
+    if re.fullmatch(r"[0-9]{4}", arguments.reboot_pin) is None:
+        parser.error("--reboot-pin must contain exactly four digits")
     if not arguments.serial.startswith("/dev/serial/by-id/"):
         parser.error("--serial must use /dev/serial/by-id/")
     output = arguments.output.resolve()

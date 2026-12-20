@@ -24,6 +24,8 @@ static const char *entry_status(uint8_t status)
 		return "overdue";
 	case KFSW_FBO_ENTRY_CANCELLED:
 		return "cancelled";
+	case KFSW_FBO_ENTRY_DEFERRED:
+		return "deferred";
 	case KFSW_FBO_ENTRY_DROPPED:
 		return "dropped";
 	default:
@@ -155,6 +157,7 @@ static int cmd_fbo_sched_status(const struct shell *sh, size_t argc, char **argv
 	shell_print(sh, "scheduled: %u", status.scheduled);
 	shell_print(sh, "running: %u", status.running);
 	shell_print(sh, "completed: %u", status.completed);
+	shell_print(sh, "deferred: %u", status.deferred);
 	shell_print(sh, "failed: %u", status.failed);
 	shell_print(sh, "overdue: %u", status.overdue);
 	shell_print(sh, "cancelled: %u", status.cancelled);
@@ -215,7 +218,8 @@ static int cmd_fbo_status(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "procedure: %s", (status.name[0] != '\0') ? status.name : "none");
 	shell_print(sh, "running: %s", status.running ? "yes" : "no");
 	shell_print(sh, "line: %u", status.line);
-	shell_print(sh, "last result: %d", status.last_result);
+	shell_print(sh, "last result: %d%s", status.last_result,
+		    status.deferred ? " (deferred; resubmit manually)" : "");
 	shell_print(sh, "runs: %u", status.runs);
 	shell_print(sh, "lines run: %u", status.lines_run);
 	shell_print(sh, "lines failed: %u", status.lines_failed);

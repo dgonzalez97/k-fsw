@@ -314,4 +314,38 @@ for index in "${!negative_commands[@]}"; do
     fi
 done
 
+python3 - "$executable" "$work_dir/prompt" "$KFSW_REPO_DIR/tests" "$KFSW_BUILD_DIR/zephyr/.config" <<'PYTHON'
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[3])
+from firmware_fixture import NativeNode
+
+config = Path(sys.argv[4]).read_text()
+pin = re.search(r'^CONFIG_KFSW_NODE_PIN="([0-9]{4})"$', config, re.M)[1]
+wrong = '8642' if pin != '8642' else '9753'
+with NativeNode(sys.argv[1], Path(sys.argv[2])) as node:
+    node.command('param set echo_enabled 1', r'echo_enabled = 1')
+    start = node.send('reboot')
+    node.wait('PIN: ', start)
+    node.send(wrong)
+    node.wait('authorization refused', start)
+    assert wrong not in node.log.read_text()[start:]
+    recall = node.send('\x1b[A\x15')
+    node.wait('reboot', recall)
+    assert wrong not in node.log.read_text()[start:]
+    start = node.send('reboot')
+    node.wait('PIN: ', start)
+    node.send('\x03')
+    time.sleep(0.1)
+    node.command('version', r'K-FSW')
+    start = node.send('reboot')
+    node.wait('PIN: ', start)
+    node.wait(r'kfsw:~\$', start, timeout=35)
+    node.command('version', r'K-FSW')
+print('Hidden console entry: PASS (native_sim)')
+PYTHON
+
 echo "SHELL RESULT: PASS"

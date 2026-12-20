@@ -68,6 +68,7 @@ wait_for()
 [[ -e "$debug_serial" ]] || { echo "ERROR: no board at $debug_serial" >&2; exit 2; }
 
 if [[ "$build_image" == yes ]]; then
+	KFSW_EXTRA_CONF_FILE="${KFSW_EXTRA_CONF_FILE:+$KFSW_EXTRA_CONF_FILE;}$KFSW_REPO_DIR/tests/hil/fwu/node-pin.conf" \
 	KFSW_PRISTINE=always "$KFSW_REPO_DIR/tools/build.sh" nucleo_l496zg \
 		>"$work_dir/build.log" 2>&1 || { cat "$work_dir/build.log" >&2; exit 1; }
 fi
@@ -102,7 +103,7 @@ printf '%s\r\n' "csp clock set $set_seconds" >"$debug_serial"
 wait_for "clock: " 20 || fail "the clock could not be set"
 sleep 2
 
-printf '%s\r\n' 'csp reboot 2 0000' >"$debug_serial"
+printf '%s\r\n' 'csp reboot 2 1234' >"$debug_serial"
 wait_for "reset_cause=software" 60 || fail "the board did not reset on command"
 wait_for "@READY " 60 || fail "the board did not come back"
 sleep 2

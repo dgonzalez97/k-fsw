@@ -97,6 +97,7 @@ history_first() {
 }
 
 if [[ "$build_image" == yes ]]; then
+	KFSW_EXTRA_CONF_FILE="${KFSW_EXTRA_CONF_FILE:+$KFSW_EXTRA_CONF_FILE;}$KFSW_REPO_DIR/tests/hil/fwu/node-pin.conf" \
 	KFSW_PRISTINE=always "$KFSW_REPO_DIR/tools/build.sh" nucleo_l496zg \
 		>"$work_dir/build.log" 2>&1 || {
 		cat "$work_dir/build.log" >&2
@@ -162,7 +163,7 @@ count_before="$(param_value boot_count)"
 # condition this checks instead of assuming the board arrived with it.
 say 'param save' 3
 
-say 'csp reboot 2 0000' 2
+say 'csp reboot 2 1234' 2
 wait_for "reset_cause=software" 60 || fail "the board did not reset on command"
 wait_for "@READY " 60 || fail "the board did not come back"
 sleep 2

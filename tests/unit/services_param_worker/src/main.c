@@ -133,8 +133,7 @@ static int apply_scalar(const union kfsw_param_scalar *value)
 static const struct kfsw_param_definition write_definitions[] = {
 	{.offset = 7,
 	 .type = KFSW_PARAM_U32,
-	 .flags = KFSW_PARAM_FLAG_ACTIVATION | KFSW_PARAM_FLAG_PERSISTENT |
-		  KFSW_PARAM_FLAG_OWNER_STORE,
+	 .flags = KFSW_PARAM_FLAG_PIN | KFSW_PARAM_FLAG_PERSISTENT | KFSW_PARAM_FLAG_OWNER_STORE,
 	 .name = "protected",
 	 .value = &protected_storage,
 	 .apply = protected_apply},
@@ -762,7 +761,8 @@ static void check_authority(void)
 	const uint8_t requests[] = {PARAM_PUSH_REQUEST, PARAM_PUSH_REQUEST_V2,
 				    PARAM_PUSH_REQUEST_V2_HWID};
 	for (size_t i = 0; i < ARRAY_SIZE(requests); i++) {
-		check_authority_push(16, "CAN", requests[i], 0, 0, true);
+		check_authority_push(16, "CAN", requests[i], 0, 0, false);
+		check_authority_push(1, "CAN", requests[i], 0, 0, false);
 		check_authority_push(42, "CAN", requests[i], 0, 0, false);
 		check_authority_push(16, "LOOP", requests[i], 0, 0, false);
 		check_authority_push(16, "UNKNOWN", requests[i], 0, 0, false);
@@ -770,7 +770,7 @@ static void check_authority(void)
 		check_authority_push(42, "CAN", requests[i], 0, 3, false);
 		check_authority_push(42, "CAN", requests[i], 0, 4, false);
 		check_authority_push(42, "CAN", requests[i], PARAM_FLAG_NOACK, 1, false);
-		check_authority_push(16, "CAN", requests[i], PARAM_FLAG_NOACK, 0, true);
+		check_authority_push(16, "CAN", requests[i], PARAM_FLAG_NOACK, 0, false);
 		check_authority_push(42, "CAN", requests[i], PARAM_FLAG_PULLWITHACK, 2, false);
 	}
 	check_authority_push(16, "CAN", PARAM_PULL_RESPONSE, 0, 0, false);
@@ -779,6 +779,10 @@ static void check_authority(void)
 	zassert_ok(kfsw_param_set("protected", &value));
 	zassert_equal(protected_storage, 77);
 	zassert_equal(protected_owner, 77);
+	zassert_ok(kfsw_param_set_protected_text("protected", "88"));
+	zassert_equal(protected_owner, 88);
+	zassert_equal(kfsw_param_set_protected_text("protected", "invalid"), -EINVAL);
+	zassert_equal(kfsw_param_set_protected_text("timeout", "88"), -EACCES);
 }
 
 static void inject(uint8_t port)

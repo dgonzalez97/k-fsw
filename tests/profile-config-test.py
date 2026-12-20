@@ -287,16 +287,12 @@ class ProfileConfig(unittest.TestCase):
 
 
 class AuthorityIsolation(unittest.TestCase):
-    def test_node_17_is_only_trusted_by_can_bench(self):
-        fragment = REPO / 'tests/hil/fwu/can-authority.conf'
-        self.assertEqual(fragment.read_text().strip(),
-                         'CONFIG_KFSW_AUTHORITY_ACTIVATION="shell,ground@CAN,ground@KISS,ground@ZMQ,obc@CAN,17@CAN"')
-        script = (REPO / 'tests/hil/fwu/can-images.sh').read_text()
-        self.assertIn('flight_conf="$flight_conf;$fixtures/can-authority.conf"', script)
-        for path in (REPO / 'config/profiles').glob('*.conf'):
-            self.assertNotIn('17@', path.read_text(), str(path))
+    def test_pin_replaces_activation_authority(self):
+        self.assertFalse((REPO / 'tests/hil/fwu/can-authority.conf').exists())
         kconfig = (REPO.parent / 'kfsw-services/Kconfig').read_text()
-        self.assertNotIn('17@', kconfig)
+        self.assertNotIn('config KFSW_AUTHORITY_ACTIVATION', kconfig)
+        self.assertIn('config KFSW_NODE_PIN', kconfig)
+
 
 
 if __name__ == '__main__':

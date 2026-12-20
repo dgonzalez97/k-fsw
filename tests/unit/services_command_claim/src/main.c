@@ -244,6 +244,10 @@ ZTEST(command_claim, test_blocked_handler_bounds_admission_and_recovers)
 
 	zassert_equal(k_sem_take(&handler_entered, K_SECONDS(1)), 0,
 		      "blocking handler did not start");
+	struct kfsw_command_arg malformed = {.type = KFSW_COMMAND_TYPE_U32};
+	zassert_equal(kfsw_command_invoke("open_cmd", &malformed, 1U, &result), -EINVAL);
+	zassert_equal(result.status, KFSW_COMMAND_INVALID_ARGUMENT);
+
 	zassert_equal(kfsw_command_get_stats(&before), 0);
 	int64_t started = k_uptime_get();
 	int outcome = kfsw_command_invoke("open_cmd", NULL, 0U, &result);

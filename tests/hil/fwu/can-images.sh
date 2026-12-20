@@ -19,8 +19,8 @@ out="${KFSW_FWU_CAN_DIR:-$KFSW_ROOT/build/fwu-can}"
 key="${KFSW_MCUBOOT_KEY:-$HOME/.config/kfsw/mcuboot-signing-key.pem}"
 
 flight_conf="$profiles/nucleo-mcuboot.conf;$profiles/nucleo-mcuboot-fwu.conf"
-flight_conf="$flight_conf;$profiles/nucleo-mcuboot-fwu-lite.conf;$profiles/nucleo-can.conf"
-flight_conf="$flight_conf;$fixtures/can-authority.conf"
+flight_conf="$flight_conf;$profiles/nucleo-mcuboot-fwu-lite.conf;$profiles/nucleo-can.conf;$fixtures/node-pin.conf"
+
 flight_overlay="$profiles/nucleo-mcuboot-flash.overlay;$profiles/nucleo-mcuboot.overlay"
 flight_overlay="$flight_overlay;$profiles/nucleo-mcuboot-fwu.overlay;$profiles/nucleo-can.overlay"
 

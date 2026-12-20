@@ -104,6 +104,15 @@ static void stage(const uint8_t *data, size_t size, bool verify)
 	}
 }
 
+static int activate(void)
+{
+	struct kfsw_fwu_status current;
+	zassert_ok(kfsw_fwu_get_status(&current));
+	int rc = kfsw_fwu_activate_bound(true, current.total_size, current.expected_crc32);
+	zassert_ok(kfsw_fwu_get_status(&snapshot));
+	return rc;
+}
+
 static void unchanged(void)
 {
 	const struct flash_area *area;
@@ -122,40 +131,21 @@ ZTEST(golden_update, test_confirmed_flight_and_no_pending_swap)
 {
 	stage(valid, sizeof(valid), true);
 	confirmed = false;
-	zassert_equal(kfsw_fwu_session_golden(&handle, &ground, &snapshot), -EBUSY);
+	zassert_equal(activate(), -EBUSY);
 	confirmed = true;
 	int swaps[] = {BOOT_SWAP_TYPE_REVERT, BOOT_SWAP_TYPE_TEST, BOOT_SWAP_TYPE_PERM,
 		       BOOT_SWAP_TYPE_FAIL};
 	for (size_t i = 0; i < ARRAY_SIZE(swaps); i++) {
 		swap_type = swaps[i];
-		zassert_equal(kfsw_fwu_session_golden(&handle, &ground, &snapshot), -EBUSY);
+		zassert_equal(activate(), -EBUSY);
 	}
-	unchanged();
-}
-
-ZTEST(golden_update, test_authority_owner_and_stale_handle)
-{
-	stage(valid, sizeof(valid), true);
-	struct kfsw_command_source denied = ground;
-	denied.interface = "CAN";
-	zassert_equal(kfsw_fwu_session_golden(&handle, &denied, &snapshot), -EACCES);
-	denied = ground;
-	denied.node = 16;
-	zassert_equal(kfsw_fwu_session_golden(&handle, &denied, &snapshot), -EACCES);
-	zassert_equal(kfsw_fwu_session_golden(&handle, NULL, &snapshot), -EACCES);
-	struct kfsw_fwu_handle other = handle;
-	other.owner.peer++;
-	zassert_equal(kfsw_fwu_session_golden(&other, &ground, &snapshot), -EACCES);
-	other = handle;
-	other.generation++;
-	zassert_equal(kfsw_fwu_session_golden(&other, &ground, &snapshot), -ESTALE);
 	unchanged();
 }
 
 ZTEST(golden_update, test_incomplete_or_unverified_stage)
 {
 	stage(valid, sizeof(valid), false);
-	zassert_equal(kfsw_fwu_session_golden(&handle, &ground, &snapshot), -EBUSY);
+	zassert_equal(activate(), -EINVAL);
 	unchanged();
 }
 
@@ -166,7 +156,7 @@ ZTEST(golden_update, test_reader_refuses_replacement)
 {
 	stage(valid, sizeof(valid), true);
 	zassert_ok(kfsw_fwu_secondary_acquire());
-	zassert_equal(kfsw_fwu_session_golden(&handle, &ground, &snapshot), -EBUSY);
+	zassert_equal(activate(), -EBUSY);
 	unchanged();
 	kfsw_fwu_secondary_release();
 }
@@ -190,15 +180,10 @@ ZTEST(golden_update, test_lite_endpoint_uses_ingress_and_returns_completion)
 	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER);
 	unchanged();
 	zassert_ok(kfsw_fwu_lite_handle_source(&ground, &request, &reply, receipt));
-	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OK);
-	zassert_ok(kfsw_fwu_lite_receipt(&reply, &snapshot));
-	zassert_equal(snapshot.state, KFSW_FWU_GOLDEN_READY);
-	zassert_equal(erases, 1U);
-	zassert_ok(kfsw_fwu_lite_handle_source(&ground, &request, &reply, receipt));
-	zassert_equal(erases, 1U);
+	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER);
+	unchanged();
 }
 
-/* Refused before any erase, so the reply is definite and a campaign can retry. */
 ZTEST(golden_update, test_lite_stale_generation_is_definite_and_never_erases)
 {
 	stage(valid, sizeof(valid), true);
@@ -214,7 +199,7 @@ ZTEST(golden_update, test_lite_stale_generation_is_definite_and_never_erases)
 	uint8_t receipt[KFSW_FWU_LITE_RECEIPT_SIZE];
 
 	zassert_ok(kfsw_fwu_lite_handle_source(&ground, &request, &reply, receipt));
-	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_STALE,
+	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER,
 		      "a refusal before erase was reported as outcome-unknown");
 	zassert_equal(erases, 0U);
 	unchanged();
@@ -226,7 +211,7 @@ ZTEST(golden_update, test_signed_wrong_link_or_reset_outside_body)
 	size_t sizes[] = {sizeof(flight_link), sizeof(tail_vector), sizeof(arm_vector)};
 	for (size_t i = 0; i < ARRAY_SIZE(images); i++) {
 		stage(images[i], sizes[i], true);
-		zassert_equal(kfsw_fwu_session_golden(&handle, &ground, &snapshot), -ENOEXEC);
+		zassert_equal(activate(), -ENOEXEC);
 		unchanged();
 		zassert_ok(kfsw_fwu_session_abort(&handle, &snapshot));
 	}
@@ -241,7 +226,7 @@ ZTEST(golden_update, test_bad_signature_hash_header_and_tlv_never_erase)
 		memcpy(image, valid, sizeof(image));
 		image[positions[i]] ^= 0x40;
 		stage(image, sizeof(image), true);
-		zassert_not_equal(kfsw_fwu_session_golden(&handle, &ground, &snapshot), 0);
+		zassert_not_equal(activate(), 0);
 		unchanged();
 		zassert_ok(kfsw_fwu_session_abort(&handle, &snapshot));
 	}
@@ -253,7 +238,7 @@ ZTEST(golden_update, test_oversize_never_erases)
 	memset(large, 0, sizeof(large));
 	memcpy(large, valid, sizeof(valid));
 	stage(large, sizeof(large), true);
-	zassert_equal(kfsw_fwu_session_golden(&handle, &ground, &snapshot), -EFBIG);
+	zassert_equal(activate(), -EFBIG);
 	unchanged();
 }
 
@@ -262,7 +247,7 @@ ZTEST(golden_update, test_success_real_signature_copy_and_idempotence)
 	struct kfsw_golden_update_status before_status, after;
 	kfsw_golden_update_get_status(&before_status);
 	stage(valid, sizeof(valid), true);
-	zassert_ok(kfsw_fwu_session_golden(&handle, &ground, &snapshot));
+	zassert_ok(activate());
 	zassert_equal(snapshot.state, KFSW_FWU_GOLDEN_READY);
 	zassert_false(snapshot.swap_scheduled);
 	zassert_equal(erases, 1);
@@ -272,7 +257,7 @@ ZTEST(golden_update, test_success_real_signature_copy_and_idempotence)
 	zassert_ok(flash_area_read(area, 0, bytes, sizeof(bytes)));
 	zassert_mem_equal(bytes, valid, sizeof(valid));
 	flash_area_close(area);
-	zassert_ok(kfsw_fwu_session_golden(&handle, &ground, &snapshot));
+	zassert_equal(activate(), -EINVAL);
 	zassert_equal(erases, 1);
 	zassert_equal(kfsw_fwu_session_activate(&handle, &snapshot), -EINVAL);
 	kfsw_golden_update_get_status(&after);
@@ -296,7 +281,7 @@ ZTEST(golden_update, test_erase_write_and_readback_failures_reported)
 		fail_erase = i == 0;
 		fail_write = i == 1;
 		fail_readback = i == 2;
-		zassert_not_equal(kfsw_fwu_session_golden(&handle, &ground, &snapshot), 0);
+		zassert_not_equal(activate(), 0);
 		zassert_equal(snapshot.state, KFSW_FWU_FAILED);
 		struct kfsw_golden_update_status status;
 		kfsw_golden_update_get_status(&status);

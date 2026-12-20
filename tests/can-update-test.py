@@ -22,15 +22,16 @@ class Activation(unittest.TestCase):
         board.run.side_effect = ['state: activating\nswap_scheduled: no',
                                  'state: ready\nswap_scheduled: yes']
         with patch.object(update.time, 'sleep'):
-            update.activate(ground, board)
-        ground.run.assert_called_once_with('fwu_lite flash 2', 'Node 2 activation accepted;')
+            update.activate(ground, board, "1234", 32, 0x12345678)
+        ground.run.assert_called_once_with(
+            'cmd 2 fwu_activate 1234 application 32 0x12345678', 'outcome: completed')
         self.assertEqual(board.run.call_count, 2)
 
     def test_unknown_activation_outcome_is_not_retried(self):
         ground, board = MagicMock(), MagicMock()
         ground.run.side_effect = RuntimeError('outcome-unknown; reconcile')
         with self.assertRaisesRegex(RuntimeError, 'outcome-unknown'):
-            update.activate(ground, board)
+            update.activate(ground, board, "1234", 32, 0x12345678)
         board.run.assert_not_called()
         self.assertEqual(ground.run.call_count, 1)
 
@@ -40,7 +41,7 @@ class Activation(unittest.TestCase):
         with patch.object(update.time, 'monotonic', side_effect=[0, 0, 0, 2]), \
                 patch.object(update.time, 'sleep'):
             with self.assertRaisesRegex(RuntimeError, 'reconcile'):
-                update.activate(ground, board, timeout=1)
+                update.activate(ground, board, "1234", 32, 0x12345678, timeout=1)
         board.reboot.assert_not_called()
 
 

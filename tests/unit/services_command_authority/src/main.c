@@ -27,12 +27,12 @@ static void *setup(void)
 		{.id = 1,
 		 .name = "reboot",
 		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE,
-		 .authority = KFSW_AUTHORITY_REBOOT,
+		 .authority = KFSW_AUTHORITY_TABLE,
 		 .handler = handler},
 		{.id = 2,
 		 .name = "activate",
 		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE,
-		 .authority = KFSW_AUTHORITY_ACTIVATION,
+		 .authority = KFSW_AUTHORITY_TABLE,
 		 .handler = handler},
 		{.id = 3,
 		 .name = "adopt",
@@ -42,6 +42,7 @@ static void *setup(void)
 		{.id = 4,
 		 .name = "other",
 		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		 .authority = KFSW_AUTHORITY_TABLE,
 		 .handler = handler},
 	};
 	static const struct kfsw_command_definition_set definitions = {commands,
@@ -192,7 +193,7 @@ ZTEST(command_authority, test_refusal_event_and_log_preserve_ingress_facts)
 	zassert_equal(event.id, KFSW_EVENT_COMMAND_AUTHORITY_REFUSED);
 	zassert_equal(sys_get_be16(event.payload), 1U);
 	zassert_equal(sys_get_be16(event.payload + 2), 16U);
-	zassert_equal(event.payload[5], KFSW_AUTHORITY_REBOOT);
+	zassert_equal(event.payload[5], KFSW_AUTHORITY_TABLE);
 	zassert_equal(event.payload[6], 3U);
 	zassert_mem_equal(event.payload + 7, "LOOP", 4U);
 	struct kfsw_log_history_window window;
@@ -201,7 +202,7 @@ ZTEST(command_authority, test_refusal_event_and_log_preserve_ingress_facts)
 	zassert_equal(window.count, 1U);
 	zassert_ok(kfsw_log_history_get(window.sequences[0], &log));
 	zassert_not_null(
-		strstr(log.text, "Authority refused class 1 command 1 node 16 ingress LOOP"));
+		strstr(log.text, "Authority refused class 3 command 1 node 16 ingress LOOP"));
 	zassert_equal(log.module, KFSW_LOG_MODULE_COMMAND);
 	zassert_equal(calls, 0U);
 }

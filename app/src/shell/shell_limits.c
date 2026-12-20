@@ -6,6 +6,7 @@
 #include <zephyr/shell/shell.h>
 
 #include <kfsw/services/limits.h>
+#include <kfsw/services/command.h>
 
 static int cmd_limits_status(const struct shell *sh, size_t argc, char **argv)
 {
@@ -44,6 +45,8 @@ static int cmd_limits_status(const struct shell *sh, size_t argc, char **argv)
 static bool print_rule(const struct kfsw_limits_rule *rule, void *context)
 {
 	const struct shell *sh = context;
+	char masked[KFSW_FBO_SCHEDULE_LINE_MAX + 5U];
+	(void)kfsw_command_mask_line(rule->action, masked, sizeof(masked));
 	char parameter[KFSW_PARAM_NAME_MAX + 7U];
 
 	if (rule->read_node != 0U) {
@@ -54,7 +57,7 @@ static bool print_rule(const struct kfsw_limits_rule *rule, void *context)
 	}
 	shell_print(sh, "%3u  %-24s %-2s %-12s %5u %5u  %-7s %s", rule->index, parameter,
 		    kfsw_limits_cmp_text(rule->cmp), rule->bound_text, rule->dwell, rule->node,
-		    rule->latched ? "fired" : "armed", rule->action);
+		    rule->latched ? "fired" : "armed", masked);
 	return true;
 }
 

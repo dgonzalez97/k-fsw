@@ -62,6 +62,7 @@ def build_nodes(work, protocol, version, env, default_ground, interrupted=False)
     station = work / 'ground-station'
     (station / 'nodes').mkdir(parents=True)
     common = '\n'.join((
+        'CONFIG_KFSW_NODE_PIN="1234"',
         'CONFIG_KFSW_FWU=y',
         'CONFIG_KFSW_FWU_STANDARD=' + ('y' if protocol == 'ftp' else 'n'),
         'CONFIG_KFSW_FWU_MCUBOOT=n',
@@ -77,13 +78,11 @@ def build_nodes(work, protocol, version, env, default_ground, interrupted=False)
     for name, peer in (('kfsw-gnd-uhf', 19), ('kfsw-ops', 16)):
         config = station / 'nodes' / (name + '.env')
         shutil.copy2(REPO / 'ground-station/nodes' / config.name, config)
-        settings = dict(KFSW_CSP_ROUTES=f'{peer} KISS', KFSW_CSP_VERSION=str(version))
+        settings = dict(KFSW_CSP_ROUTES=f'{peer} KISS', KFSW_CSP_VERSION=str(version),
+                        KFSW_EXTRA_KCONFIG='CONFIG_KFSW_NODE_PIN="1234"')
         if name != 'kfsw-ops' or not default_ground:
             settings.update(KFSW_EXTRA_KCONFIG=common,
                             KFSW_EXTRA_OVERLAY=str(REPO / 'tests/support/fwu-native.overlay'))
-        if name == 'kfsw-gnd-uhf':
-            # This fixture uploads from node 19 through the target's KISS ingress.
-            settings['KFSW_EXTRA_KCONFIG'] += '\nCONFIG_KFSW_AUTHORITY_ACTIVATION="19@KISS"'
         if interrupted and name == 'kfsw-gnd-uhf':
             probes = (REPO / 'tests/hil/fwu/probes.conf').read_text()
             settings['KFSW_EXTRA_KCONFIG'] += '\n' + probes + '\nCONFIG_KFSW_FWU_STREAM_BUFFER_SIZE=512'
@@ -332,14 +331,15 @@ def lite_transfer(source, target, path, size, contacts, interruption=None):
         time.sleep(2.1 if contacts else .25)
     else:
         raise AssertionError('Upload did not finish within the bounded contact attempts')
-    require(state[1] == 'receiving' and accepted == size, 'Upload implicitly verified or activated')
-    source.command('fwu_lite flash 16', r'Image activation (?:failed|outcome-unknown)')
-    target.command('fwu_lite status', r'state: receiving')
+    require(state[1] == 'verified' and accepted == size, 'Upload did not stop at verified')
+    source.command('cmd 16 fwu_activate 9999 application 1 0', r'fwu_activate: denied')
+    time.sleep(1.05)
+    target.command('fwu_lite status', r'state: verified')
     source.command('fwu_lite validate 16', r'Stored image verified; activation not requested', timeout=30)
     target.command('fwu_lite status', r'state: verified')
     source.command(
-        'fwu_lite flash 16',
-        r'Node 16 activation accepted; swap scheduled: no|Image activation outcome-unknown',
+        f'cmd 16 fwu_activate 1234 application {size} 0x{zlib.crc32(path.read_bytes()):08x}',
+        r'outcome: completed|fwu_activate: outcome-unknown',
         timeout=30)
     wait_state(target, 'fwu_lite status', 'ready')
     if contacts:
@@ -496,6 +496,10 @@ def main():
                 source.command('ftp put 16 /build/image.bin firmware.bin',
                                r'FTP put 16 /build/image.bin -> firmware.bin: PASS', timeout=600)
                 completed_ftp = completed_ftp_request(source, len(image))
+                target.command('fwu status', r'state: verified')
+                source.command(
+                    f'cmd 16 fwu_activate 1234 application {len(image)} 0x{zlib.crc32(image):08x}',
+                    r'outcome: completed', timeout=30)
                 target.command('fwu status', r'state: ready')
                 target.command('ftp stat firmware.bin', r'not found')
             recovery_comparison = None

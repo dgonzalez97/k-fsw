@@ -360,9 +360,9 @@ static int cmd_reboot(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 
-	return kfsw_shell_run_command(sh, KFSW_SHELL_THIS_NODE, "reboot", 1U, &argv[1]);
+	return kfsw_shell_run_command(sh, KFSW_SHELL_THIS_NODE, "reboot", argc - 1U, &argv[1]);
 }
 
 SHELL_CMD_ARG_REGISTER(reboot, NULL, "Restart this node; csp reboot for another: reboot <pin>",
-		       cmd_reboot, 2, 0);
+		       cmd_reboot, 1, 1);
 #endif

@@ -699,4 +699,53 @@ ZTEST(app_param_tables, test_looking_a_parameter_up_by_name)
 	zassert_equal(kfsw_param_get_info("no_such_parameter", &info), -ENOENT);
 }
 
+ZTEST(app_param_tables, test_reboot_pin_is_read_only_masked_and_not_persistent)
+{
+	struct kfsw_param_value value;
+	zassert_ok(kfsw_param_get("reboot_pin", &value));
+	zassert_str_equal(value.text,
+			  strcmp(CONFIG_KFSW_NODE_PIN, "0000") == 0 ? "default" : "set");
+	struct kfsw_param_value replacement = {.type = KFSW_PARAM_STRING, .size = 5};
+	strcpy(replacement.text, "1234");
+	zassert_equal(kfsw_param_set("reboot_pin", &replacement), -EACCES);
+	for (size_t i = 0; i < kfsw_system_param_definitions.count; i++) {
+		const struct kfsw_param_definition *definition =
+			&kfsw_system_param_definitions.definitions[i];
+		if (strcmp(definition->name, "reboot_pin") == 0) {
+			zassert_equal(definition->offset, 0x10);
+			zassert_equal(definition->capacity, 9);
+			zassert_equal(definition->flags & KFSW_PARAM_FLAG_PERSISTENT, 0);
+		}
+	}
+}
+
 ZTEST_SUITE(app_param_tables, NULL, tables_setup, NULL, NULL, NULL);
+
+#include "commands/command_definitions.h"
+#include <kfsw/services/log_history.h>
+ZTEST(app_param_tables, test_protected_write_logs_resolved_name_and_source_without_value)
+{
+	const struct kfsw_command_definition_set *sets[] = {&kfsw_app_command_definitions};
+	zassert_ok(kfsw_command_init(sets, ARRAY_SIZE(sets)));
+	const struct kfsw_command_source source = {.node = 42U, .via_csp = true};
+	struct kfsw_command_arg args[] = {
+		{.type = KFSW_COMMAND_TYPE_TEXT, .value.text = CONFIG_KFSW_NODE_PIN},
+		{.type = KFSW_COMMAND_TYPE_TEXT, .value.text = "boot_confirmed"},
+		{.type = KFSW_COMMAND_TYPE_TEXT, .value.text = "0"}};
+	struct kfsw_command_result result;
+	zassert_ok(kfsw_command_invoke_id(14U, args, ARRAY_SIZE(args), &source, &result));
+	struct kfsw_log_history_window window;
+	struct kfsw_log_record record;
+	zassert_ok(kfsw_log_history_window(KFSW_LOG_HISTORY_MAX_READ, &window));
+	bool found = false;
+	for (size_t i = 0; i < window.count; i++) {
+		zassert_ok(kfsw_log_history_get(window.sequences[i], &record));
+		if (strstr(record.text, "PARAM: boot_confirmed") != NULL) {
+			zassert_str_equal(record.text, "PARAM: boot_confirmed set by node 42");
+			found = true;
+		}
+	}
+	zassert_true(found);
+	const struct kfsw_command_definition_set *original[] = {&test_command_set};
+	zassert_ok(kfsw_command_init(original, ARRAY_SIZE(original)));
+}

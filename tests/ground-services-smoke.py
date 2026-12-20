@@ -22,9 +22,15 @@ def check(pair):
     print('  [ok] remote PARAM write and fresh read agree with the serving node')
 
     ground('param set 1 ground_wtd_timeout 8000',
-           'param set: node 1 refused write (activation authority)')
+           'param set: node 1 refused write (PIN-protected command)')
     flight('param get ground_wtd_timeout', 'ground_wtd_timeout = 86400')
-    print('  [ok] node 19 has no activation authority, so the watchdog timeout stays')
+    print('  [ok] node 19 has no PIN-protected command, so the watchdog timeout stays')
+
+    ground('cmd 1 param_write 1234 ground_wtd_timeout 8000', 'outcome: completed')
+    flight('param get ground_wtd_timeout', 'ground_wtd_timeout = 8000')
+    ground('cmd 1 clock_set 1234 1900000000', 'outcome: completed')
+    ground('cmd 1 param_write 9999 ground_wtd_timeout 9000', 'param_write: denied')
+    flight('param get ground_wtd_timeout', 'ground_wtd_timeout = 8000')
 
     ground('param get 1 board_node_id', '1:board_node_id = 1')
     ground('param set 1 board_node_id 7', "set: parameter 'board_node_id' is read-only")
@@ -59,6 +65,23 @@ def check(pair):
     ground('hk period 1 0 1000', 'hk_period: failed, period for report 0: -2')
     ground('csp ping 1', 'CSP ping 1: success')
     print('  [ok] absent report refused with ENOENT; the link still answers')
+
+    flight('fbo sched add +1 19 "clock_set 1234 1900000100"', 'index=')
+    listing = flight('fbo sched list', 'clock_set ****')
+    assert 'clock_set 1234' not in listing
+    time.sleep(1.2)
+    observed = ground('csp clock', 'clock:')
+    assert re.search(r'190000010[0-5]\.', observed), observed
+    flight('fbo sched add +1 19 "clock_set 9999 2000000000"', 'index=')
+    time.sleep(1.2)
+    listing = flight('fbo sched list', 'failed')
+    assert '9999' not in listing
+    observed = ground('csp clock', 'clock:')
+    assert '2000000000' not in observed
+    print('  [ok] OBC forwarding checks the target PIN at release and masks schedule arguments')
+    ground('csp clock 1 sync 1234', 'outcome: completed')
+
+
 
 
 def main():

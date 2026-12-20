@@ -331,8 +331,8 @@ static void send_image(void)
 	struct kfsw_fwu_status status;
 	zassert_ok(kfsw_fwu_get_status(&status));
 	zassert_equal(status.received, sizeof(image));
-	zassert_equal(status.state, KFSW_FWU_RECEIVING);
-	zassert_equal(sends[KFSW_FWU_LITE_OP_VERIFY], 0U);
+	zassert_equal(status.state, KFSW_FWU_VERIFIED);
+	zassert_equal(sends[KFSW_FWU_LITE_OP_VERIFY], 1U);
 	zassert_equal(sends[KFSW_FWU_LITE_OP_START_FLASHING], 0U);
 }
 
@@ -340,7 +340,7 @@ ZTEST(fwu_lite_client, test_receipt_only)
 {
 	send_image();
 	zassert_equal(sends[KFSW_FWU_LITE_OP_STATUS], 1U);
-	zassert_equal(writes, 3U);
+	zassert_equal(writes, 4U);
 }
 
 ZTEST(fwu_lite_client, test_lost_begin)
@@ -349,7 +349,7 @@ ZTEST(fwu_lite_client, test_lost_begin)
 	send_image();
 	zassert_equal(retries_seen, 1U);
 	zassert_equal(sends[KFSW_FWU_LITE_OP_BEGIN], 2U);
-	zassert_equal(writes, 3U);
+	zassert_equal(writes, 4U);
 }
 
 ZTEST(fwu_lite_client, test_lost_full_block)
@@ -357,7 +357,7 @@ ZTEST(fwu_lite_client, test_lost_full_block)
 	lose_opcode = KFSW_FWU_LITE_OP_BLOCK;
 	send_image();
 	zassert_equal(retries_seen, 1U);
-	zassert_equal(writes, 3U);
+	zassert_equal(writes, 4U);
 }
 
 ZTEST(fwu_lite_client, test_lost_short_tail)
@@ -366,7 +366,7 @@ ZTEST(fwu_lite_client, test_lost_short_tail)
 	lose_offset = 2U * BLOCK;
 	send_image();
 	zassert_equal(retries_seen, 1U);
-	zassert_equal(writes, 3U);
+	zassert_equal(writes, 4U);
 }
 
 ZTEST(fwu_lite_client, test_exhaustion_then_later_invocation_resume)
@@ -384,7 +384,7 @@ ZTEST(fwu_lite_client, test_exhaustion_then_later_invocation_resume)
 	zassert_ok(kfsw_fwu_get_status(&status));
 	zassert_equal(status.handle.generation, generation);
 	zassert_equal(sends[KFSW_FWU_LITE_OP_BEGIN], 1U);
-	zassert_equal(writes, 3U);
+	zassert_equal(writes, 4U);
 }
 
 ZTEST(fwu_lite_client, test_begin_exhaustion_then_status_reconciles)
@@ -401,7 +401,7 @@ ZTEST(fwu_lite_client, test_complete_reconnect_no_writes)
 {
 	send_image();
 	send_image();
-	zassert_equal(writes, 3U);
+	zassert_equal(writes, 4U);
 }
 
 ZTEST(fwu_lite_client, test_different_image_rejected)
@@ -409,7 +409,7 @@ ZTEST(fwu_lite_client, test_different_image_rejected)
 	send_image();
 	image[0] ^= 1U;
 	zassert_equal(kfsw_fwu_lite_send_file(2U, SOURCE, NULL, NULL), -ESTALE);
-	zassert_equal(writes, 3U);
+	zassert_equal(writes, 4U);
 }
 
 ZTEST(fwu_lite_client, test_different_peer_rejected)
@@ -417,7 +417,7 @@ ZTEST(fwu_lite_client, test_different_peer_rejected)
 	send_image();
 	peer = 17U;
 	zassert_equal(kfsw_fwu_lite_send_file(2U, SOURCE, NULL, NULL), -EACCES);
-	zassert_equal(writes, 3U);
+	zassert_equal(writes, 4U);
 }
 
 ZTEST(fwu_lite_client, test_changed_source)
@@ -524,17 +524,10 @@ ZTEST(fwu_lite_client, test_explicit_verify_activate_and_repeated_start)
 	target_opcode = KFSW_FWU_LITE_OP_VERIFY;
 	zassert_ok(kfsw_fwu_lite_remote_verify(2U, &handle, &status));
 	zassert_equal(status.state, KFSW_FWU_VERIFIED);
-	zassert_ok(kfsw_fwu_lite_remote_activate(2U, &handle, &status));
-	zassert_equal(status.state, KFSW_FWU_READY);
-	zassert_ok(kfsw_fwu_lite_start_flashing(2U));
+	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_equal(status.state, KFSW_FWU_VERIFIED);
 	zassert_ok(kfsw_fwu_lite_remote_abort(2U, &handle, &status));
 	zassert_true(status.aborted);
-}
-
-ZTEST(fwu_lite_client, test_start_cannot_activate_unverified)
-{
-	send_image();
-	zassert_equal(kfsw_fwu_lite_start_flashing(2U), -EINVAL);
 }
 
 ZTEST(fwu_lite_client, test_invalid_path_and_node)
@@ -552,7 +545,7 @@ ZTEST(fwu_lite_client, test_receipt_and_retry_count)
 	zassert_ok(kfsw_fwu_lite_send_file(2U, SOURCE, &receipt, &resent));
 	zassert_equal(receipt.received, sizeof(image));
 	zassert_not_equal(receipt.handle.generation, 0U);
-	zassert_equal(receipt.state, KFSW_FWU_RECEIVING);
+	zassert_equal(receipt.state, KFSW_FWU_VERIFIED);
 	zassert_equal(resent, 1U);
 }
 
@@ -581,7 +574,6 @@ ZTEST(fwu_lite_client, test_start_bound_to_resolved_generation)
 {
 	send_image();
 	replace_on_start = true;
-	zassert_equal(kfsw_fwu_lite_start_flashing(2U), -EINPROGRESS);
 	struct kfsw_fwu_status status;
 	zassert_ok(kfsw_fwu_get_status(&status));
 	zassert_equal(status.state, KFSW_FWU_VERIFIED);
@@ -637,44 +629,6 @@ ZTEST(fwu_lite_client, test_partial_flash_failure_status_and_owned_abort)
 	zassert_true(status.aborted);
 	zassert_equal(status.state, KFSW_FWU_IDLE);
 	zassert_equal(status.committed, 0U);
-}
-
-ZTEST(fwu_lite_client, test_lost_activation_reply_reports_unknown_without_retry)
-{
-	send_image();
-	struct kfsw_fwu_status status;
-	zassert_ok(kfsw_fwu_lite_remote_status(2U, NULL, &status));
-	struct kfsw_fwu_handle handle = status.handle;
-	zassert_ok(kfsw_fwu_lite_remote_verify(2U, &handle, &status));
-	lose_opcode = KFSW_FWU_LITE_OP_START_FLASHING;
-	lose_offset = 0U;
-	zassert_equal(kfsw_fwu_lite_remote_activate(2U, &handle, &status), -EINPROGRESS);
-	zassert_equal(sends[KFSW_FWU_LITE_OP_START_FLASHING], 1U);
-	zassert_ok(kfsw_fwu_get_status(&status));
-	zassert_equal(status.state, KFSW_FWU_READY);
-}
-
-ZTEST(fwu_lite_client, test_golden_disabled_receiver_refuses)
-{
-	send_image();
-	struct kfsw_fwu_status status;
-	zassert_ok(kfsw_fwu_lite_remote_status(2U, NULL, &status));
-	const struct kfsw_fwu_handle handle = status.handle;
-	zassert_equal(kfsw_fwu_lite_remote_golden(2U, &handle, &status), -EINVAL);
-	zassert_equal(sends[KFSW_FWU_LITE_OP_GOLDEN], 1U);
-	zassert_ok(kfsw_fwu_get_status(&status));
-	zassert_equal(status.state, KFSW_FWU_RECEIVING);
-}
-
-ZTEST(fwu_lite_client, test_lost_golden_reply_reports_unknown_without_retry)
-{
-	send_image();
-	struct kfsw_fwu_status status;
-	zassert_ok(kfsw_fwu_lite_remote_status(2U, NULL, &status));
-	const struct kfsw_fwu_handle handle = status.handle;
-	lose_opcode = KFSW_FWU_LITE_OP_GOLDEN;
-	zassert_equal(kfsw_fwu_lite_remote_golden(2U, &handle, &status), -EINPROGRESS);
-	zassert_equal(sends[KFSW_FWU_LITE_OP_GOLDEN], 1U);
 }
 
 ZTEST_SUITE(fwu_lite_client, NULL, NULL, before, after, NULL);

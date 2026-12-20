@@ -124,7 +124,7 @@ ZTEST(services_remexec_empty, test_an_empty_allowlist_refuses_a_command_that_exi
 	/* The command is registered with the shell; it is simply not offered. */
 	kfsw_remexec_run_local("quiet", &reply);
 	zassert_equal(reply.status, KFSW_REMEXEC_NOT_OFFERED);
-	zassert_not_null(strstr(reply.text, "'quiet' is not offered for remote execution"),
+	zassert_not_null(strstr(reply.text, "command is not offered for remote execution"),
 			 "reason was: %s", reply.text);
 
 	kfsw_remexec_list_local("quiet", &reply);

@@ -47,7 +47,7 @@ def main():
             if lite:
                 node.command('fwu_lite status 65536', 'Node must be')
                 node.command('fwu_lite send 0 /missing.bin', 'Node must be')
-                node.command('fwu_lite flash 4294967296', 'Node must be')
+                node.command('fwu_lite flash 4294967296 1234 1 0', 'Node must be')
             if standard:
                 node.command('fwu begin -1 0', 'Invalid size')
                 node.command('fwu begin 4294967296 0', 'Invalid size')

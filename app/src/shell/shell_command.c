@@ -17,8 +17,7 @@
 
 /*
  * Shell side of the command registry. Each shell group that reaches a command,
- * here or on another node, goes through kfsw_shell_run_command(); there is no
- * generic "cmd" front end.
+ * here or on another node, goes through kfsw_shell_run_command().
  */
 
 static bool all_fields(const char *text)
@@ -85,7 +84,7 @@ static int parse_argument(const struct shell *sh, const char *text, enum kfsw_co
 		shell_error(sh, "argument type %d is not supported here", (int)type);
 		break;
 	default:
-		shell_error(sh, "invalid argument '%s'", text);
+		shell_error(sh, "invalid argument");
 		break;
 	}
 	return outcome;
@@ -118,12 +117,45 @@ static int invoke_remote(const struct shell *sh, uint16_t node, const char *name
 #endif
 }
 
+static void clear_pin(char *pin, size_t size)
+{
+	volatile char *cursor = pin;
+	while (size-- != 0U) {
+		*cursor++ = 0;
+	}
+}
+
+static int read_pin(const struct shell *sh, char pin[5])
+{
+	int echo = shell_echo_set(sh, false);
+	if (echo < 0) {
+		return echo;
+	}
+	shell_fprintf(sh, SHELL_NORMAL, "PIN: ");
+	int length = shell_readline(sh, (uint8_t *)pin, 5U, K_SECONDS(30));
+	(void)shell_echo_set(sh, echo != 0);
+	shell_print(sh, "");
+	if (length != 4) {
+		clear_pin(pin, 5U);
+		return length < 0 ? length : -EINVAL;
+	}
+	for (size_t i = 0; i < 4U; i++) {
+		if (pin[i] < '0' || pin[i] > '9') {
+			clear_pin(pin, 5U);
+			return -EINVAL;
+		}
+	}
+	return 0;
+}
+
 int kfsw_shell_run_command(const struct shell *sh, uint16_t node, const char *name, size_t argc,
 			   char **argv)
 {
 	struct kfsw_command_arg args[KFSW_COMMAND_MAX_ARGS];
 	struct kfsw_command_result result = {0};
 	struct kfsw_command_info info;
+	char pin[5] = {0};
+	bool prompted = false;
 	bool retry = false;
 	int outcome;
 
@@ -138,25 +170,48 @@ int kfsw_shell_run_command(const struct shell *sh, uint16_t node, const char *na
 	}
 	/* Both ends use the IDs of this build, so the name must be known here. */
 	if (kfsw_command_find(name, &info) != 0) {
-		shell_error(sh, "%s is not in this build", name);
+		shell_error(sh, "command is not in this build");
 		return -ENOENT;
 	}
 	const struct kfsw_command_source source = kfsw_shell_source(sh);
 	if (node != KFSW_SHELL_THIS_NODE && !source.shell &&
-	    (info.flags & KFSW_COMMAND_FLAG_IRREVERSIBLE) != 0U) {
+	    (info.flags & KFSW_COMMAND_FLAG_IRREVERSIBLE) != 0U &&
+	    (info.flags & KFSW_COMMAND_FLAG_PIN) == 0U) {
 		(void)kfsw_authority_check(info.authority, info.id, &source);
 		shell_error(sh, "ingress authority refused");
 		return -EACCES;
+	}
+	if ((info.flags & KFSW_COMMAND_FLAG_PIN) != 0U && argc + 1U == info.arg_count &&
+	    source.shell && k_current_get() == sh->ctx->tid) {
+		/* Parse public arguments before asking for a secret. */
+		for (size_t index = 0U; index < argc; index++) {
+			outcome = parse_argument(sh, argv[index], info.arg_types[index + 1U],
+						 &args[index + 1U]);
+			if (outcome != 0) {
+				return outcome;
+			}
+		}
+		outcome = read_pin(sh, pin);
+		if (outcome != 0) {
+			return outcome;
+		}
+		args[0].type = KFSW_COMMAND_TYPE_TEXT;
+		args[0].value.text = pin;
+		argc++;
+		prompted = true;
 	}
 	if (argc != info.arg_count) {
 		shell_error(sh, "%s takes %u argument(s), got %u", name, info.arg_count,
 			    (unsigned int)argc);
 		return -EINVAL;
 	}
-	for (size_t index = 0U; index < argc; index++) {
-		outcome = parse_argument(sh, argv[index], info.arg_types[index], &args[index]);
-		if (outcome != 0) {
-			return outcome;
+	if (!prompted) {
+		for (size_t index = 0U; index < argc; index++) {
+			outcome = parse_argument(sh, argv[index], info.arg_types[index],
+						 &args[index]);
+			if (outcome != 0) {
+				return outcome;
+			}
 		}
 	}
 
@@ -165,10 +220,12 @@ int kfsw_shell_run_command(const struct shell *sh, uint16_t node, const char *na
 		(void)kfsw_command_invoke_id(info.id, args, argc, &source, &result);
 	} else {
 		outcome = invoke_remote(sh, node, name, args, argc, retry, &result);
+		clear_pin(pin, sizeof(pin));
 		if (outcome != 0) {
 			return outcome;
 		}
 	}
+	clear_pin(pin, sizeof(pin));
 	if (node != KFSW_SHELL_THIS_NODE && (info.flags & KFSW_COMMAND_FLAG_IRREVERSIBLE) != 0U) {
 		shell_print(sh, "request: %u ticket: %016llx", result.request_id,
 			    (unsigned long long)result.ticket);

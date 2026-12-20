@@ -17,6 +17,7 @@
 #include "shell_command.h"
 #endif
 #include "shell_remote.h"
+#include "shell_source.h"
 
 /* libcsp's own timeout code, as the ping and identity exchanges return it. */
 static int as_errno(int csp_result)
@@ -345,6 +346,10 @@ static int cmd_csp_clock(const struct shell *sh, size_t argc, char **argv)
 
 	/* set first: a node needs the time before it can pass it on. */
 	if (strcmp(argv[1], "set") == 0) {
+		const struct kfsw_command_source source = kfsw_shell_source(sh);
+		if (!source.shell || source.via_csp || source.node != 0U) {
+			return -EACCES;
+		}
 		long long seconds;
 
 		if (argc < 3U) {
@@ -384,15 +389,19 @@ static int cmd_csp_clock(const struct shell *sh, size_t argc, char **argv)
 			shell_error(sh, "This node's clock is not set; nothing to hand over");
 			return -EINVAL;
 		}
-		clock = mine;
-		result = kfsw_csp_clock_write((uint16_t)node, KFSW_CSP_PING_TIMEOUT_MS, &clock);
-		if (result != 0) {
-			shell_error(sh, "clock node=%lu: %d", node, result);
-			return result;
+		if (argc != 3U && argc != 4U) {
+			shell_error(sh, "Usage: csp clock <node> sync <pin>");
+			return -EINVAL;
 		}
-		/* Print what the node read back after the write. */
-		print_clock(sh, "clock", &clock);
-		return 0;
+#if CONFIG_KFSW_COMMAND
+		char seconds[12];
+		(void)snprintf(seconds, sizeof(seconds), "%d", mine.seconds);
+		char *arguments[] = {argc == 4U ? argv[3] : seconds, seconds};
+		return kfsw_shell_run_command(sh, (uint16_t)node, "clock_set", argc - 2U,
+					      arguments);
+#else
+		return -ENOTSUP;
+#endif
 	}
 
 	result = kfsw_csp_clock_read((uint16_t)node, KFSW_CSP_PING_TIMEOUT_MS, &clock);
@@ -408,8 +417,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(csp_commands,
 	SHELL_CMD_ARG(ifstat, NULL, "Read remote counters: ifstat <node> <interface>",
 		      cmd_csp_ifstat, 3, 0),
 	SHELL_CMD_ARG(clock, NULL,
-		      "Time: clock [set <utc>|<node> [sync]]",
-		      cmd_csp_clock, 1, 2),
+		      "Time: clock [set <utc>|<node> [sync <pin>]]",
+		      cmd_csp_clock, 1, 3),
 	SHELL_CMD_ARG(counters, NULL, "Show libcsp error counters: counters [clear]",
 		      cmd_csp_counters, 1, 1),
 	SHELL_CMD_ARG(debug, NULL, "Trace packets in and out: debug [on|off]", cmd_csp_debug, 1,
@@ -423,7 +432,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(csp_commands,
 		      1, 1),
 #if CONFIG_KFSW_COMMAND && CONFIG_REBOOT
 	SHELL_CMD_ARG(reboot, NULL, "Restart a node: reboot <node> <pin> [--retry]",
-		      cmd_csp_reboot, 3, 1),
+		      cmd_csp_reboot, 2, 2),
 #endif
 	SHELL_CMD_ARG(rdp, NULL, "Reliable transport detail: rdp [0..2]", cmd_csp_rdp, 1, 1),
 	SHELL_CMD_ARG(routes, NULL, "Show the CSP static routing table", cmd_csp_routes, 1, 0),

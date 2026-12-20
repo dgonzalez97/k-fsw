@@ -21,6 +21,7 @@ target_link_libraries(app PRIVATE kfsw::services kfsw::comms)
 
 # Wrap ftp_link.h calls to test timeouts, repeated offsets and failed sends.
 zephyr_link_libraries(
+    -Wl,--wrap=kfsw_time_monotonic_ms
     -Wl,--wrap=kfsw_ftp_link_send
     -Wl,--wrap=kfsw_ftp_link_receive
     -Wl,--wrap=kfsw_ftp_link_release

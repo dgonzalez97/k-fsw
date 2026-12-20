@@ -13,6 +13,7 @@
 #include <zephyr/ztest.h>
 
 #include <kfsw/services/fwu.h>
+#include "commands/command_definitions.h"
 
 /* Runs on native_sim with simulated flash. The bootloader handshake is tested on hardware. */
 
@@ -1061,6 +1062,53 @@ ZTEST(services_fwu, test_crc_only_abort_tombstone_rejects_explicit_id_replay)
 	zassert_ok(kfsw_fwu_session_abort(&handle, &status));
 }
 
+ZTEST(services_fwu, test_bound_activation_rechecks_metadata_and_bytes)
+{
+	uint32_t crc = crc32_ieee(test_image, sizeof(test_image));
+	zassert_ok(kfsw_fwu_begin(sizeof(test_image), crc));
+	for (uint32_t offset = 0; offset < sizeof(test_image);) {
+		size_t size = MIN(192U, sizeof(test_image) - offset);
+		zassert_ok(kfsw_fwu_write(offset, test_image + offset, size));
+		offset += size;
+	}
+	zassert_ok(kfsw_fwu_verify());
+	zassert_equal(kfsw_fwu_activate_bound(false, sizeof(test_image) - 1, crc), -EILSEQ);
+	zassert_equal(kfsw_fwu_activate_bound(false, sizeof(test_image), crc ^ 1), -EILSEQ);
+	corrupt_read = true;
+	zassert_equal(kfsw_fwu_activate_bound(false, sizeof(test_image), crc), -EILSEQ);
+	struct kfsw_fwu_status status;
+	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_equal(status.state, KFSW_FWU_VERIFIED);
+	zassert_false(status.swap_scheduled);
+	corrupt_read = false;
+	zassert_ok(kfsw_fwu_activate_bound(false, sizeof(test_image), crc));
+}
+
+ZTEST(services_fwu, test_bound_activation_rejects_modified_flash)
+{
+	const uint8_t bytes[] = {7, 8, 9, 10};
+	const uint8_t modified[] = {0, 0, 0, 0};
+	struct kfsw_fwu_status before;
+	zassert_ok(kfsw_fwu_get_status(&before));
+	uint32_t crc = crc32_ieee(bytes, sizeof(bytes));
+	const struct flash_area *area;
+	zassert_ok(kfsw_fwu_begin(sizeof(bytes), crc));
+	zassert_ok(kfsw_fwu_write(0, bytes, sizeof(bytes)));
+	zassert_ok(kfsw_fwu_verify());
+	zassert_ok(flash_area_open(FWU_PARTITION_ID, &area));
+	size_t memory_size;
+	uint8_t *memory = flash_simulator_get_memory(flash_area_get_device(area), &memory_size);
+	size_t offset = area->fa_off + kfsw_fwu_slot_write_offset();
+	zassert_true(offset + sizeof(modified) <= memory_size);
+	memcpy(memory + offset, modified, sizeof(modified));
+	flash_area_close(area);
+	zassert_equal(kfsw_fwu_activate_bound(false, sizeof(bytes), crc), -EILSEQ);
+	struct kfsw_fwu_status status;
+	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_equal(status.completed, before.completed);
+	zassert_false(status.swap_scheduled);
+}
+
 ZTEST_SUITE(services_fwu, NULL, fwu_setup, fwu_before, NULL, NULL);
 
 ZTEST(services_fwu_restart, test_restart_is_idle_with_partial_image)
@@ -1082,3 +1130,76 @@ ZTEST(services_fwu_restart, test_restart_is_idle_with_partial_image)
 }
 
 ZTEST_SUITE(services_fwu_restart, NULL, NULL, NULL, NULL, NULL);
+
+ZTEST(services_fwu, test_operator_discard_invalidates_foreign_stage)
+{
+	const struct kfsw_fwu_owner owner = {.kind = KFSW_FWU_OWNER_FTP, .peer = 30U};
+	const struct kfsw_fwu_image image = {.size = 8U};
+	struct kfsw_fwu_handle handle;
+	struct kfsw_fwu_status snapshot;
+	zassert_ok(kfsw_fwu_session_begin(&owner, &image, 1234U, &handle, &snapshot));
+	zassert_ok(kfsw_fwu_discard_staged());
+	zassert_ok(kfsw_fwu_discard_staged());
+	zassert_equal(kfsw_fwu_session_abort(&handle, &snapshot), -EACCES);
+}
+
+ZTEST(services_fwu, test_registered_golden_command_with_correct_pin_never_erases_when_disabled)
+{
+	const struct kfsw_command_definition_set *sets[] = {&kfsw_app_command_definitions};
+	zassert_ok(kfsw_command_init(sets, ARRAY_SIZE(sets)));
+	uint32_t crc = crc32_ieee(test_image, sizeof(test_image));
+	zassert_ok(kfsw_fwu_begin(sizeof(test_image), crc));
+	zassert_ok(kfsw_fwu_write(0, test_image, sizeof(test_image)));
+	zassert_ok(kfsw_fwu_verify());
+	struct kfsw_fwu_status before, after;
+	zassert_ok(kfsw_fwu_get_status(&before));
+	unsigned int erases = erase_calls;
+	struct kfsw_command_arg args[] = {
+		{.type = KFSW_COMMAND_TYPE_TEXT, .value.text = CONFIG_KFSW_NODE_PIN},
+		{.type = KFSW_COMMAND_TYPE_TEXT, .value.text = "Golden"},
+		{.type = KFSW_COMMAND_TYPE_U32, .value.u32 = sizeof(test_image)},
+		{.type = KFSW_COMMAND_TYPE_U32, .value.u32 = crc}};
+	struct kfsw_command_result result;
+	zassert_equal(kfsw_command_invoke("fwu_activate", args, ARRAY_SIZE(args), &result),
+		      -ENOTSUP);
+	zassert_equal(erase_calls, erases);
+	zassert_ok(kfsw_fwu_get_status(&after));
+	zassert_equal(before.state, after.state);
+	zassert_false(after.swap_scheduled);
+	zassert_equal(before.handle.generation, after.handle.generation);
+	zassert_equal(before.actual_crc32, after.actual_crc32);
+}
+
+extern int kfsw_fwu_secondary_acquire(void);
+extern void kfsw_fwu_secondary_release(void);
+ZTEST(services_fwu, test_discard_refuses_reader_and_preserves_erase_failure)
+{
+	zassert_ok(kfsw_fwu_begin(sizeof(test_image), crc32_ieee(test_image, sizeof(test_image))));
+	zassert_ok(kfsw_fwu_write(0, test_image, sizeof(test_image)));
+	zassert_ok(kfsw_fwu_verify());
+	zassert_ok(kfsw_fwu_secondary_acquire());
+	unsigned int erases = erase_calls;
+	zassert_equal(kfsw_fwu_discard_staged(), -EBUSY);
+	zassert_equal(erase_calls, erases);
+	kfsw_fwu_secondary_release();
+	erase_error = -EIO;
+	zassert_equal(kfsw_fwu_discard_staged(), -EIO);
+	struct kfsw_fwu_status status;
+	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_equal(status.state, KFSW_FWU_FAILED);
+	zassert_equal(status.total_size, sizeof(test_image));
+	erase_error = 0;
+	zassert_ok(kfsw_fwu_discard_staged());
+}
+
+ZTEST(services_fwu, test_discard_refuses_activated_image)
+{
+	uint32_t crc = crc32_ieee(test_image, sizeof(test_image));
+	zassert_ok(kfsw_fwu_begin(sizeof(test_image), crc));
+	zassert_ok(kfsw_fwu_write(0, test_image, sizeof(test_image)));
+	zassert_ok(kfsw_fwu_verify());
+	zassert_ok(kfsw_fwu_activate_bound(false, sizeof(test_image), crc));
+	unsigned int erases = erase_calls;
+	zassert_equal(kfsw_fwu_discard_staged(), -EBUSY);
+	zassert_equal(erase_calls, erases);
+}

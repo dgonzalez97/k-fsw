@@ -4,7 +4,7 @@ ICD version 2 (`KFSW_ICD_VERSION`, readable on a node as `param_icd_version`). A
 
 Every shell command, remote command and parameter the sources define. Read from the sources and not from a running image, so an interface a particular configuration switches off is still described. The `Built when` column names the condition that has to hold for it to be in an image.
 
-Mode letters: `r` read only, `w` writable, `p` kept across a reset, `b` write applied at next boot (without `b`, applied immediately), `c` operator configuration, `i` system identity, `d` diagnostic, `o` owner persists it, `l` applied live, `n` local writes only, `a` remote writes require activation authority.
+Mode letters: `r` read only, `w` writable, `p` kept across a reset, `b` write applied at next boot (without `b`, applied immediately), `c` operator configuration, `i` system identity, `d` diagnostic, `o` owner persists it, `l` applied live, `n` local writes only, `k` plain remote writes refused; use a PIN-protected command.
 
 ## Shell commands
 
@@ -14,7 +14,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | --- | --- | --- | --- | --- |
 | `button_test` | - | Button example diagnostics. | always | `kfsw-modules/button-test/src/button_test_shell.c` |
 | `button_test status` | 0 | Show debounced button status. | always | `kfsw-modules/button-test/src/button_test_shell.c` |
-| `cmd` | - | Read the command registry; each command runs from its own group. | always | `k-fsw/app/src/shell/shell_registry.c` |
+| `cmd` | - | Command registry or invocation: cmd &lt;node&gt; &lt;command&gt; [arguments]. | always | `k-fsw/app/src/shell/shell_registry.c` |
 | `cmd list` | 0 | Every command this node carries | always | `k-fsw/app/src/shell/shell_registry.c` |
 | `cmd describe` | 0 | Every command with its arguments and its help | always | `k-fsw/app/src/shell/shell_registry.c` |
 | `cmd show` | 1 | One command with its arguments: show &lt;name&gt; | always | `k-fsw/app/src/shell/shell_registry.c` |
@@ -30,14 +30,14 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `comms uhf status` | 0 | Show configured UHF radio identity and status. | always | `kfsw-modules/radio-uhf/src/radio_uhf.c` |
 | `csp` | - | CSP commands. | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp ifstat` | 2 | Read remote counters: ifstat &lt;node&gt; &lt;interface&gt; | always | `k-fsw/app/src/shell/shell_csp.c` |
-| `csp clock` | 0-2 | Time: clock [set &lt;utc&gt;\|&lt;node&gt; [sync]] | always | `k-fsw/app/src/shell/shell_csp.c` |
+| `csp clock` | 0-3 | Time: clock [set &lt;utc&gt;\|&lt;node&gt; [sync &lt;pin&gt;]] | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp counters` | 0-1 | Show libcsp error counters: counters [clear] | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp debug` | 0-1 | Trace packets in and out: debug [on\|off] | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp ident` | 0-1 | Identify a node, or this one when no node is given: ident [node] | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp info` | 0 | Show local CSP identity and router state | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp interfaces` | 0 | Show registered CSP interfaces | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp ping` | 0-1 | Ping a node, or this one when no node is given: ping [node] | always | `k-fsw/app/src/shell/shell_csp.c` |
-| `csp reboot` | 2-3 | Restart a node: reboot &lt;node&gt; &lt;pin&gt; [--retry] | always | `k-fsw/app/src/shell/shell_csp.c` |
+| `csp reboot` | 1-3 | Restart a node: reboot &lt;node&gt; &lt;pin&gt; [--retry] | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp rdp` | 0-1 | Reliable transport detail: rdp [0..2] | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp routes` | 0 | Show the CSP static routing table | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `event` | - | Event record. | always | `k-fsw/app/src/shell/shell_event.c` |
@@ -71,9 +71,9 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `fwu finish` | 0 | Verify the image and offer it to the bootloader | always | `k-fsw/app/src/shell/shell_fwu.c` |
 | `fwu status` | 0 | Show update state and slot geometry | always | `k-fsw/app/src/shell/shell_fwu.c` |
 | `fwu_lite` | - | Resumable firmware upload. | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
-| `fwu_lite golden` | 1 | Replace Golden from verified stage: golden &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
+| `fwu_lite golden` | 3-4 | Replace Golden: golden &lt;node&gt; &lt;pin&gt; &lt;size&gt; &lt;crc32&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite abort` | 1 | Erase this sender's transfer: abort &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
-| `fwu_lite flash` | 1 | Activate a validated image: flash &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
+| `fwu_lite flash` | 3-4 | Activate: flash &lt;node&gt; &lt;pin&gt; &lt;size&gt; &lt;crc32&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite send` | 2 | Upload or resume: send &lt;node&gt; &lt;path&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite status` | 0-1 | Show local or owned remote progress: status [node] | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite validate` | 1 | Validate stored bytes: validate &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
@@ -85,7 +85,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `gndwdt timeout` | 1 | Set the silence allowed: timeout &lt;seconds&gt; | always | `k-fsw/app/src/shell/shell_gndwdt.c` |
 | `golden` | - | Recovery image and the startups left before it. | always | `k-fsw/app/src/shell/shell_golden.c` |
 | `golden status` | 0 | Whether the golden partition holds an image | always | `k-fsw/app/src/shell/shell_golden.c` |
-| `golden enter` | 1-2 | Enter recovery and restart: enter [node] &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_golden.c` |
+| `golden enter` | 0-2 | Enter recovery and restart: enter [node] &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_golden.c` |
 | `golden attempts` | 0-1 | Startups left before recovery: attempts [count] | always | `k-fsw/app/src/shell/shell_golden.c` |
 | `health` | - | Health monitoring. | always | `k-fsw/app/src/shell/shell_health.c` |
 | `health block-workqueue` | 0-1 | Block the system workqueue until reset: block-workqueue confirm | always | `k-fsw/app/src/shell/shell_health.c` |
@@ -135,7 +135,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `param set` | 2-3 | Set local or remote value: set [node] &lt;name&gt; &lt;value&gt; | always | `k-fsw/app/src/shell/shell_param.c` |
 | `param table` | 1-2 | The parameters of one table, with values: table [node] &lt;id&gt; | always | `k-fsw/app/src/shell/shell_param.c` |
 | `param whichtables` | 0-1 | The tables a node carries, without values: whichtables [node] | always | `k-fsw/app/src/shell/shell_param.c` |
-| `reboot` | 1 | Restart this node; csp reboot for another: reboot &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_system.c` |
+| `reboot` | 0-1 | Restart this node; csp reboot for another: reboot &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_system.c` |
 | `remexec` | - | What another node offers: remexec &lt;node&gt; get [command] \| &lt;node&gt; run "&lt;command&gt;" | always | `k-fsw/app/src/shell/shell_remexec.c` |
 | `resmon` | - | Resource monitor. | always | `k-fsw/app/src/shell/shell_resmon.c` |
 | `resmon alert` | 1 | Set the stack use that raises an event: alert &lt;percent&gt; | always | `k-fsw/app/src/shell/shell_resmon.c` |
@@ -168,13 +168,13 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 
 ## Command registry
 
-What a ground station or another node can ask this one to run over CSP. `Claim` marks a command that changes something and may only be sent by a caller that already holds the right to. `Authority` names the configured ingress policy for an irreversible effect. See [command authority](services/index.md#authority-for-irreversible-commands) for defaults, refusal telemetry and outcome reconciliation.
+What a ground station or another node can ask this one to run over CSP. `Claim` marks a command that changes something and may only be sent by a caller that already holds the right to. `Authority` names the ingress policy or PIN gate for an irreversible effect. See [command authority](services/index.md#authority-for-irreversible-commands) for defaults, refusal telemetry and outcome reconciliation.
 
 | ID | Command | Args | Claim | Authority | What it does | Built when | Defined in |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `noop` | 0 | - | - | Round trip with no effect. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 2 | `info` | 0 | - | - | Report uptime and storage state. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 3 | `reboot` | 1 | yes | reboot | Reset this node after a short delay: reboot &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 3 | `reboot` | 1 | yes | PIN | Reset this node after a short delay: reboot &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 4 | `event_stats` | 0 | - | - | Report event record counters. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 5 | `event_tail` | 1 | - | - | Read one recorded event by age, newest is 0. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 6 | `hk_define` | 2 | yes | - | Name what a report collects: &lt;report&gt; "[class=N] [node:]table:offset ...". | always | `k-fsw/app/src/commands/command_definitions.c` |
@@ -185,12 +185,16 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 11 | `journal_time` | 1 | - | - | Read a journal event's sequence and time by age. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 12 | `journal_admission` | 0 | - | - | Read journal admission losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 13 | `journal_retention` | 0 | - | - | Read journal rotation losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 14 | `param_write` | 3 | yes | PIN | Write a protected setting: param_write &lt;pin&gt; &lt;name&gt; &lt;value&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 15 | `clock_set` | 2 | yes | PIN | Set UTC: clock_set &lt;pin&gt; &lt;utc_seconds&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 16 | `ground_wtd` | 1 | yes | - | Ground watchdog: get, or KFSWWSFK to feed over CSP. | always | `kfsw-services/src/gndwdt/gndwdt.c` |
+| 17 | `ftp_unlock` | 1 | - | PIN | Authorize sensitive downloads: ftp_unlock &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 20 | `fbo_run` | 1 | yes | - | Carry out a procedure: fbo_run &lt;name&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 21 | `fbo_sched_add` | 3 | yes | - | Release a command later: fbo_sched_add &lt;+s\|&#64;utc&gt; &lt;node&gt; "&lt;command&gt;". | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 22 | `fbo_sched_cancel` | 1 | yes | - | Cancel a scheduled entry: fbo_sched_cancel &lt;index&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 23 | `fbo_sched_clear` | 0 | yes | - | Empty the queue; a release in flight finishes. | always | `kfsw-services/src/fbo/fbo_commands.c` |
-| 24 | `golden_enter` | 1 | yes | activation | Enter recovery in place and restart: golden_enter &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 24 | `golden_enter` | 1 | yes | PIN | Enter recovery in place and restart: golden_enter &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 25 | `fwu_activate` | 4 | yes | PIN | Activate stage: fwu_activate &lt;pin&gt; &lt;application\|Golden\|discard&gt; &lt;size&gt; &lt;crc32&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 40 | `gpredict_select` | 1 | yes | - | Judge the next bearing by a profile: gpredict_select &lt;index&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 41 | `gpredict_enable` | 2 | yes | - | Allow or forbid selecting a profile: gpredict_enable &lt;index&gt; &lt;1\|0&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 42 | `gpredict_park` | 0 | yes | - | Send the antenna to its park position now. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
@@ -244,7 +248,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `board` | 0x04 | `board_reset_cause` (was `reset_cause`) | KFSW_PARAM_X32 | ri | - | Reset cause latched at boot |
 | `board` | 0x08 | `board_shell_enabled` (was `shell_enabled`) | u8 | ri | - | Whether the debug shell is composed |
 | `board` | 0x09 | `board_storage_enabled` (was `storage_enabled`) | u8 | ri | - | Whether persistent storage is composed |
-| `system` | 0x10 | `reboot_pin` | str | wpbc | - | Digits a remote reboot must quote, 1 to 8 of them |
+| `system` | 0x10 | `reboot_pin` | str | r | - | Build PIN state: default or set |
 | `system` | 0x00 | `boot_delay_ms` | u16 | wpbc | ms | Delay before services start on the next boot |
 | `system` | 0x02 | `app_report_ms` | u16 | wpcl | ms | How often the application thread reports it is running |
 | `telemetry` | 0x00 | `tm_uptime_s` (was `uptime_s`) | u32 | r | s | Seconds since boot |
@@ -360,8 +364,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `health` | 0x44 | `health_sys_workq_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
 | `boot` | 0x3f | `boot_golden_reason` | u8 | r | - | PROVISIONAL: 0 primary, 1 budget, 2 invalid, 255 unavailable |
 | `boot` | 0xb0 | `boot_golden_entries` | u16 | r | - | PROVISIONAL: Golden entries; 65535 saturated or unavailable |
-| `boot` | 0x2b | `boot_attempts_left` | u8 | wpola | - | Attempts remaining; ground writes persist in early flash |
-| `boot` | 0x3c | `boot_attempts_max` | u8 | wpola | - | Boot attempt limit: 3, 5 or 10; raising never refills |
+| `boot` | 0x2b | `boot_attempts_left` | u8 | wpolk | - | Attempts remaining; ground writes persist in early flash |
+| `boot` | 0x3c | `boot_attempts_max` | u8 | wpolk | - | Boot attempt limit: 3, 5 or 10; raising never refills |
 | `boot` | 0x2c | `boot_attempts` | u32 | r | - | Persisted unconfirmed boots of this image; UINT32_MAX invalid |
 | `boot` | 0x29 | `boot_revert_reason` | u8 | r | - | 0 none, 1 missed confirmation, 2 replaced unknown, 255 invalid |
 | `boot` | 0x2a | `boot_trial_valid` | u8 | r | - | Trial diagnostics were recovered and saved successfully |
@@ -373,7 +377,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `boot` | 0x30 | `last_reason` | u8 | r | - | 0 quiet, 1 commanded, 2 brownout, 3 fatal, 4 starved, 5 unknown |
 | `boot` | 0x34 | `last_detail` | KFSW_PARAM_X32 | r | - | Meaningful with the reason: the faulting address for a fatal |
 | `boot` | 0x38 | `last_uptime_ms` | u32 | r | ms | How long the previous run had been up when it went away |
-| `boot` | 0x28 | `boot_confirmed` | u8 | wcla | - | Mark the running image good; can only be set, never cleared |
+| `boot` | 0x28 | `boot_confirmed` | u8 | wclk | - | Mark the running image good; can only be set, never cleared |
 | `hk` | 0x30 | `hk_classes` | data | r | - | Definition classes by report; 255 undefined; define to change |
 | `hk` | 0x00 | `hk_reports` | u8 | r | - | Reports currently defined |
 | `hk` | 0x01 | `hk_enabled` | u8 | wcl | - | Collect periodic reports |
@@ -407,8 +411,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `fbo` | 0x69 | `fbo_sched_hash` | u32 | rl | - | CRC32 over the queue, to compare against what was uploaded |
 | `fbo` | 0x6d | `fbo_sched_latency_s` | u32 | wcl | s | An entry later than this reports overdue instead of running |
 | `fbo` | 0x71 | `fbo_sched_next_due_utc` | i64 | rl | - | UTC second of the earliest absolute entry, 0 for none |
-| `gndwdt` | 0x00 | `gndwdt_enabled` | u8 | wla | - | Whether the countdown is armed |
-| `gndwdt` | 0x04 | `ground_wtd_timeout` | u32 | wla | s | Timeout in seconds, 7200 to 432000 |
+| `gndwdt` | 0x00 | `gndwdt_enabled` | u8 | wlk | - | Whether the countdown is armed |
+| `gndwdt` | 0x04 | `ground_wtd_timeout` | u32 | wlk | s | Timeout in seconds, 7200 to 432000 |
 | `gndwdt` | 0x08 | `gndwdt_since_s` | u32 | r | s | Seconds since the last contact |
 | `gndwdt` | 0x0c | `gndwdt_contacts` | u32 | r | - | Valid ground_wtd feeds since boot |
 | `gndwdt` | 0x10 | `gndwdt_expiries` | u32 | r | - | Times the timeout passed since start |
@@ -460,7 +464,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `scrub` | 0x3d | `scrub_running` | u8 | r | - | Whether the periodic sweep is running |
 | `limits` | 0x00 | `limits_rules` | u8 | r | - | Rules in force |
 | `limits` | 0x01 | `limits_running` | u8 | r | - | Whether the periodic sweep is scheduled |
-| `limits` | 0x02 | `limits_enabled` | u8 | wpla | - | 0 stops the sweeps and keeps the loaded rules |
+| `limits` | 0x02 | `limits_enabled` | u8 | wplk | - | 0 stops the sweeps and keeps the loaded rules |
 | `limits` | 0x04 | `limits_interval_ms` | u32 | wpl | ms | Between periodic sweeps; 0 or 100 to 3600000 |
 | `limits` | 0x08 | `limits_sweeps` | u32 | r | - | Sweeps completed while enabled |
 | `limits` | 0x0c | `limits_fires` | u32 | r | - | Actions released |

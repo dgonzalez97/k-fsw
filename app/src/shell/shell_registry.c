@@ -7,13 +7,8 @@
 #include <zephyr/sys/util.h>
 
 #include <kfsw/services/command.h>
-
-/*
- * Reading the command registry, not running anything in it. Running stays with
- * each service's own shell group, as shell_command.c explains. This exists
- * because a node could not be asked what commands it carries, which is what
- * the interface control document is generated from.
- */
+#include "shell_command.h"
+#include "shell_remote.h"
 
 struct listing {
 	const struct shell *sh;
@@ -110,7 +105,7 @@ static int cmd_registry_show(const struct shell *sh, size_t argc, char **argv)
 
 	kfsw_command_visit(print_one, &listing);
 	if (listing.shown == 0U) {
-		shell_error(sh, "no command named %s", argv[1]);
+		shell_error(sh, "command not found");
 		return -ENOENT;
 	}
 	return 0;
@@ -125,6 +120,17 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 		      cmd_registry_show, 2, 0),
 	SHELL_SUBCMD_SET_END);
 
+static int cmd_invoke(const struct shell *sh, size_t argc, char **argv)
+{
+	uint16_t node;
+	if (argc < 3U) {
+		shell_error(sh, "Usage: cmd <node> <command> [arguments]");
+		return -EINVAL;
+	}
+	int result = kfsw_shell_parse_node(sh, argv[1], &node);
+	return result != 0 ? result
+			   : kfsw_shell_run_command(sh, node, argv[2], argc - 3U, &argv[3]);
+}
+
 SHELL_CMD_REGISTER(cmd, &registry_commands,
-		   "Read the command registry; each command runs from its own group.",
-		   NULL);
+		   "Command registry or invocation: cmd <node> <command> [arguments].", cmd_invoke);

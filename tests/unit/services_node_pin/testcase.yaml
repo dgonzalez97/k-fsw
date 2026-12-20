@@ -1,0 +1,14 @@
+tests:
+  kfsw.services.node_pin.default:
+    tags: [unit, services, command]
+    platform_allow: [native_sim/native/64]
+  kfsw.services.node_pin.configured:
+    tags: [unit, services, command]
+    platform_allow: [native_sim/native/64]
+    extra_configs:
+      - CONFIG_KFSW_NODE_PIN="1234"
+  kfsw.services.node_pin.leading_zero:
+    tags: [unit, services, command]
+    platform_allow: [native_sim/native/64]
+    extra_configs:
+      - CONFIG_KFSW_NODE_PIN="0007"

@@ -233,7 +233,7 @@ ZTEST(zz_boot_confirmation, test_golden_never_confirms_primary)
 		const struct kfsw_param_definition *definition =
 			&kfsw_boot_param_definitions.definitions[i];
 		if (strcmp(definition->name, "boot_confirmed") == 0) {
-			protected = (definition->flags & KFSW_PARAM_FLAG_ACTIVATION) != 0U;
+			protected = (definition->flags & KFSW_PARAM_FLAG_PIN) != 0U;
 		}
 	}
 	zassert_true(protected);

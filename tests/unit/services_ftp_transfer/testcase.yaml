@@ -9,3 +9,10 @@ tests:
       - native_sim/native/64
     integration_platforms:
       - native_sim/native/64
+
+  kfsw.services.ftp_transfer.protected:
+    tags: [unit, services, ftp]
+    platform_allow: [native_sim/native/64]
+    extra_configs:
+      - CONFIG_KFSW_COMMAND=y
+      - CONFIG_KFSW_FTP_PROTECTED_READ=y

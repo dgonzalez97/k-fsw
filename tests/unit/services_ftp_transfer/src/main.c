@@ -154,14 +154,16 @@ static void reset_transfer(void *fixture)
 	(void)fs_unlink(TEST_NOTE_PATH);
 }
 
-ZTEST(services_ftp_transfer, test_firmware_refuses_untrusted_ingress_before_open)
+ZTEST(services_ftp_transfer, test_firmware_staging_accepts_any_ingress)
 {
 	link_stub.peer = 16U;
 	link_stub.source = (struct kfsw_command_source){
 		.node = 16U, .via_csp = true, .interface = "LOOP", .authenticated = true};
 	transfer.total_size = 64U;
-	zassert_equal(kfsw_ftp_transfer_open_firmware_sink(&transfer), -EACCES);
-	zassert_false(transfer.firmware);
+	zassert_ok(kfsw_ftp_transfer_open_firmware_sink(&transfer));
+	zassert_true(transfer.firmware);
+	struct kfsw_fwu_status status;
+	zassert_ok(kfsw_fwu_session_abort(&transfer.firmware_handle, &status));
 }
 
 ZTEST(services_ftp_transfer, test_changed_ingress_cannot_activate_open_firmware)
@@ -170,7 +172,7 @@ ZTEST(services_ftp_transfer, test_changed_ingress_cannot_activate_open_firmware)
 	zassert_ok(kfsw_ftp_transfer_open_firmware_sink(&transfer));
 	link_stub.source.interface = "LOOP";
 	zassert_equal(kfsw_ftp_transfer_finish(&transfer, TEST_TARGET_PATH, TEST_SINK_PATH, 0),
-		      -EACCES);
+		      -EAGAIN);
 	struct kfsw_fwu_status status;
 	zassert_ok(kfsw_fwu_get_status(&status));
 	zassert_equal(status.state, KFSW_FWU_IDLE);
@@ -523,7 +525,7 @@ ZTEST(services_ftp_transfer, test_firmware_uses_peer_owner_and_preserves_normal_
 	zassert_ok(kfsw_ftp_transfer_receive(&transfer));
 	zassert_ok(kfsw_ftp_transfer_finish(&transfer, TEST_TARGET_PATH, TEST_SINK_PATH, 0));
 	zassert_ok(kfsw_fwu_session_status(&transfer.firmware_handle, &status));
-	zassert_equal(status.state, KFSW_FWU_READY);
+	zassert_equal(status.state, KFSW_FWU_VERIFIED);
 	zassert_false(status.image.digest_present);
 	zassert_ok(flash_area_open(DT_FIXED_PARTITION_ID(DT_CHOSEN(kfsw_fwu_partition)), &area));
 	zassert_ok(flash_area_read(area, kfsw_fwu_slot_write_offset(), readback, sizeof(readback)));
@@ -718,3 +720,41 @@ ZTEST(services_ftp_transfer, test_pacing_applies_each_block_and_range_stops_exac
 	kfsw_ftp_status_end(false, 0);
 	zassert_ok(kfsw_ftp_set_chunk_size(KFSW_FTP_CHUNK_SIZE));
 }
+
+static uint64_t time_offset;
+uint64_t __real_kfsw_time_monotonic_ms(void);
+uint64_t __wrap_kfsw_time_monotonic_ms(void)
+{
+	return __real_kfsw_time_monotonic_ms() + time_offset;
+}
+#if CONFIG_KFSW_FTP_PROTECTED_READ
+static int expire_after_first_block(struct kfsw_ftp_link *link,
+				    const struct kfsw_ftp_message *message)
+{
+	ARG_UNUSED(link);
+	ARG_UNUSED(message);
+	time_offset = 300001U;
+	return 0;
+}
+ZTEST(services_ftp_transfer, test_protected_download_stops_after_grant_expires_during_transfer)
+{
+	struct fs_file_t file;
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, TEST_SOURCE_PATH, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC));
+	zassert_equal(fs_write(&file, "01234567", 8), 8);
+	zassert_ok(fs_close(&file));
+	strcpy(workspace.path, "/kfsw/boot/firmware_1.bin");
+	transfer.protected_read = true;
+	transfer.total_size = 8U;
+	transfer.gap_ms = 20U;
+	zassert_ok(kfsw_ftp_set_chunk_size(4U));
+	kfsw_ftp_unlock(link_stub.peer);
+	__wrap_kfsw_ftp_link_send_fake.custom_fake = expire_after_first_block;
+	zassert_ok(kfsw_ftp_transfer_open_source(&transfer, TEST_SOURCE_PATH));
+	zassert_equal(kfsw_ftp_transfer_send(&transfer), -EACCES);
+	zassert_equal(__wrap_kfsw_ftp_link_send_fake.call_count, 1U);
+	zassert_equal(transfer.offset, 4U);
+	time_offset = 0U;
+	zassert_ok(kfsw_ftp_set_chunk_size(KFSW_FTP_CHUNK_SIZE));
+}
+#endif

@@ -379,7 +379,7 @@ def main():
             " `b` write applied at next boot (without `b`, applied immediately),"
             " `c` operator configuration, `i` system identity, `d` diagnostic,"
             " `o` owner persists it, `l` applied live, `n` local writes only,"
-            " `a` remote writes require activation authority.",
+            " `k` plain remote writes refused; use a PIN-protected command.",
             "",
             render(rows),
             render_commands(registry),
@@ -676,7 +676,7 @@ FLAG_LETTERS = {
     "OWNER_STORE": "o",
     "LIVE": "l",
     "LOCAL_ONLY": "n",
-    "ACTIVATION": "a",
+    "PIN": "k",
 }
 
 
@@ -811,7 +811,8 @@ def collect_commands(workspace):
                             "args": (fields.get("arg_count") or "0").rstrip("U"),
                             "mutating": "MUTATING" in (fields.get("flags") or ""),
                             "authority": (
-                                fields.get("authority", "KFSW_AUTHORITY_IRREVERSIBLE")
+                                "PIN" if "KFSW_COMMAND_FLAG_PIN" in (fields.get("flags") or "") else
+                                fields.get("authority", "KFSW_AUTHORITY_NONE")
                                 .strip().removeprefix("KFSW_AUTHORITY_").lower()
                                 if "IRREVERSIBLE" in (fields.get("flags") or "") else "-"
                             ),
@@ -828,7 +829,7 @@ def render_commands(rows):
         "What a ground station or another node can ask this one to run over CSP. "
         "`Claim` marks a command that changes something and may only be sent by a "
         "caller that already holds the right to. "
-        "`Authority` names the configured ingress policy for an irreversible effect. "
+        "`Authority` names the ingress policy or PIN gate for an irreversible effect. "
         "See [command authority](services/index.md#authority-for-irreversible-commands) "
         "for defaults, refusal telemetry and outcome reconciliation."
     )

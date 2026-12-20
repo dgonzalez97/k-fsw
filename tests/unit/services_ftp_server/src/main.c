@@ -98,8 +98,12 @@ static void erase_storage_partition(void)
 }
 
 /* Builds the request the fake link will deliver on the next serve. */
+static uint64_t time_offset;
+static uint16_t source_node;
+
 static void given_request(uint8_t opcode, const char *path)
 {
+	time_offset = 0U;
 	memset(&link_fake, 0, sizeof(link_fake));
 	link_fake.request.opcode = opcode;
 	link_fake.request.request_id = 0x1234U;
@@ -125,7 +129,7 @@ static void serve(void)
 			legacy_ftp_encode(old_wire, sizeof(old_wire), &link_fake.request, &size));
 		zassert_ok(kfsw_ftp_protocol_decode(old_wire, size, &link_fake.request));
 	}
-	struct kfsw_ftp_link link = {.connection = NULL};
+	struct kfsw_ftp_link link = {.connection = NULL, .peer = source_node};
 
 	kfsw_ftp_serve_connection(&link);
 }
@@ -153,9 +157,19 @@ static void *ftp_setup(void)
 	return NULL;
 }
 
+uint64_t __real_kfsw_time_monotonic_ms(void);
+uint64_t __wrap_kfsw_time_monotonic_ms(void)
+{
+	return __real_kfsw_time_monotonic_ms() + time_offset;
+}
+
 static void ftp_before(void *fixture)
 {
 	ARG_UNUSED(fixture);
+#if CONFIG_KFSW_FTP_PROTECTED_READ
+	kfsw_ftp_unlock(UINT16_MAX);
+#endif
+	source_node = 0U;
 	memset(&link_fake, 0, sizeof(link_fake));
 }
 
@@ -754,3 +768,92 @@ ZTEST(kfsw_ftp_server, test_busy_acceptor_answers_status_while_worker_is_active)
 	zassert_equal(status.request_id, 54321);
 	kfsw_ftp_status_end(true, 0);
 }
+
+#if CONFIG_KFSW_FTP_PROTECTED_READ
+ZTEST(kfsw_ftp_server, test_sensitive_paths_require_node_grant)
+{
+	const char *paths[] = {
+		"/kfsw/boot/firmware_1.bin",     "/kfsw/boot/firmware_2.bin",
+		"/kfsw/ftp/procedures/test.txt", "/kfsw/ftp/procedures/test.txt.part",
+		"/kfsw/ftp/limits/limits.txt",   "/kfsw/ftp/limits/limits.txt.tmp",
+		"/kfsw/ftp/limits/alternate.txt"};
+	for (size_t i = 0; i < ARRAY_SIZE(paths); i++) {
+		zassert_false(kfsw_ftp_read_allowed(42U, paths[i]));
+	}
+	kfsw_ftp_unlock(42U);
+	for (size_t i = 0; i < ARRAY_SIZE(paths); i++) {
+		zassert_true(kfsw_ftp_read_allowed(42U, paths[i]));
+		zassert_false(kfsw_ftp_read_allowed(43U, paths[i]));
+	}
+	zassert_true(kfsw_ftp_read_allowed(43U, "/kfsw/ftp/limits-other/open.txt"));
+	zassert_true(kfsw_ftp_read_allowed(43U, "/kfsw/ftp/open.txt"));
+	zassert_true(kfsw_ftp_read_allowed(43U, "/kfsw/ftp/procedures-other/test.txt"));
+	time_offset = 300001U;
+	zassert_false(kfsw_ftp_read_allowed(42U, paths[0]));
+	time_offset = 0U;
+	kfsw_ftp_unlock(43U);
+	zassert_false(kfsw_ftp_read_allowed(42U, paths[0]));
+}
+#endif
+
+#if CONFIG_KFSW_FTP_PROTECTED_READ
+ZTEST(kfsw_ftp_server, test_sensitive_get_and_stat_refused_before_file_access)
+{
+	const uint8_t operations[] = {KFSW_FTP_OP_GET_REQUEST, KFSW_FTP_OP_STAT_REQUEST};
+	for (size_t i = 0; i < ARRAY_SIZE(operations); i++) {
+		given_request(operations[i], "/procedures/missing");
+		serve();
+		zassert_equal(link_fake.response[0].status, kfsw_ftp_errno_to_wire_status(-EACCES));
+		zassert_equal(link_fake.response[0].crc32, 0U);
+	}
+}
+#endif
+
+#if CONFIG_KFSW_FTP_PROTECTED_READ
+#include "commands/command_definitions.h"
+ZTEST(kfsw_ftp_server, test_registered_unlock_gates_full_resume_range_and_stat)
+{
+	const struct kfsw_command_definition_set *sets[] = {&kfsw_app_command_definitions};
+	zassert_ok(kfsw_command_init(sets, ARRAY_SIZE(sets)));
+	int rc = fs_mkdir(KFSW_FTP_STORAGE_ROOT "/procedures");
+	zassert_true(rc == 0 || rc == -EEXIST);
+	write_file(KFSW_FTP_STORAGE_ROOT "/procedures/protected", "sensitive-data");
+	const struct kfsw_command_source source = {.node = 42U, .via_csp = true};
+	struct kfsw_command_arg pin = {.type = KFSW_COMMAND_TYPE_TEXT,
+				       .value.text = CONFIG_KFSW_NODE_PIN};
+	struct kfsw_command_result result;
+	for (int mode = 0; mode < 4; mode++) {
+		for (int granted = 0; granted < 3; granted++) {
+			/* A replacement grant revokes the preceding loop's grant. */
+			kfsw_ftp_unlock(99U);
+			if (granted != 0) {
+				zassert_ok(kfsw_command_invoke_id(KFSW_COMMAND_ID_FTP_UNLOCK, &pin,
+								  1U, &source, &result));
+			}
+			given_request(mode == 3   ? KFSW_FTP_OP_STAT_REQUEST
+				      : mode == 2 ? KFSW_FTP_OP_GET_EXT_REQUEST
+						  : KFSW_FTP_OP_GET_REQUEST,
+				      "/procedures/protected");
+			source_node = granted == 2 ? 43U : 42U;
+			if (mode == 1) {
+				link_fake.request.flags = KFSW_FTP_FLAG_RESUME;
+			}
+			if (mode == 2) {
+				link_fake.request.flags = KFSW_FTP_FLAG_RANGE;
+				memset(link_fake.data, 0, KFSW_FTP_OPTIONS_SIZE);
+				sys_put_be32(4U, link_fake.data + 8U);
+				link_fake.request.data = link_fake.data;
+				link_fake.request.data_size = KFSW_FTP_OPTIONS_SIZE;
+			}
+			serve();
+			zassert_equal(link_fake.response[0].status,
+				      granted == 1 ? KFSW_FTP_STATUS_OK
+						   : kfsw_ftp_errno_to_wire_status(-EACCES));
+			if (granted != 1) {
+				zassert_equal(link_fake.sends, 1U);
+				zassert_equal(link_fake.response[0].crc32, 0U);
+			}
+		}
+	}
+}
+#endif

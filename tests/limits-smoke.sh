@@ -121,4 +121,15 @@ expect "$work_dir/out.log" 'last_error: line 3' "the refusal did not name the ba
 [[ "$(count_of "$work_dir/out.log" 'rules: 1')" -ge 3 ]] ||
 	fail "a refused file changed the rules in force"
 
+printf '%s\n' 'boot_delay_ms > 60000 1 0 reboot 8642' >"$work_dir/pin-rules.txt"
+"$python" "$KFSW_REPO_DIR/tools/ground/stage-file.py" \
+	--flash "$flash_image" --offset 0xfc000 --size 0x40000 \
+	"$work_dir/pin-rules.txt" /ftp/limits/limits.txt >/dev/null
+{ sleep 3; printf 'limits list\n'; } | "$executable" --uart_stdinout --stop_at=5.0 --no-color \
+	-flash="$flash_image" >"$work_dir/masked.log" 2>&1
+expect "$work_dir/masked.log" 'reboot ****' "the limits listing did not mask the PIN"
+if grep -Fq '8642' "$work_dir/masked.log"; then
+	fail "the limits listing exposed the PIN"
+fi
+
 echo "LIMITS RESULT: PASS one crossing, one release, re-armed and the broken file refused"
