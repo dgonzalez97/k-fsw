@@ -9,3 +9,9 @@ tests:
     integration_platforms: [native_sim/native/64]
     extra_configs:
       - CONFIG_KFSW_FBO_SCHEDULE_PERSIST=n
+  kfsw.services.fbo.schedule.burst:
+    tags: [unit, services, fbo]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_configs:
+      - CONFIG_KFSW_FBO_SCHEDULE_BURST=2
