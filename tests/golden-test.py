@@ -2,7 +2,10 @@
 """Exercise the Golden gate against resolved configuration fixtures."""
 
 import importlib.util
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -85,6 +88,73 @@ class GoldenComposition(unittest.TestCase):
                 self.assertEqual(env['KFSW_EXTRA_DTC_OVERLAY_FILE'].split(';'),
                                  [str(GOLDEN.PROFILES / name) for name in recipe['overlays']])
                 check.assert_called_once_with(build, recipe['partition'], board)
+
+
+class GoldenWriterPolicy(unittest.TestCase):
+    """golden-update.py must refuse the same builds with and without python -O."""
+
+    WRITER = ('kfsw_fwu_session_golden', 'kfsw_golden_validate', 'kfsw_golden_copy')
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='kfsw-golden-update-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        nm = self.root / 'bin/nm'
+        nm.parent.mkdir()
+        nm.write_text('#!/bin/sh\nexec cat "$1"\n')
+        nm.chmod(0o755)
+        for name, config, symbols in (
+                ('off', '# CONFIG_KFSW_GOLDEN_UPDATE is not set\n', ()),
+                ('on', 'CONFIG_KFSW_GOLDEN_UPDATE=y\n', self.WRITER),
+                ('golden', 'CONFIG_KFSW_GOLDEN_IMAGE=y\n', ())):
+            self.write(name, 'app/zephyr/.config', config)
+            self.write(name, 'app/zephyr/zephyr.elf',
+                       ''.join(f'08000000 T {symbol}\n' for symbol in ('main', *symbols)))
+            self.write(name, 'mcuboot/zephyr/.config', 'CONFIG_KFSW_MCUBOOT_HOOK=y\n')
+
+    def write(self, build, name, text):
+        path = self.root / build / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def run_check(self, *flags):
+        return subprocess.run(
+            [sys.executable, *flags, str(REPO / 'tools/ci/golden-update.py'),
+             *(str(self.root / name) for name in ('off', 'on', 'golden'))],
+            env=dict(os.environ, PATH=f'{self.root / "bin"}:{os.environ["PATH"]}'),
+            capture_output=True, text=True, check=False)
+
+    def test_valid_builds_pass(self):
+        for flags in ((), ('-O',)):
+            with self.subTest(flags=flags):
+                result = self.run_check(*flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('Golden composition cannot contain', result.stdout)
+
+    def test_policy_violations_fail(self):
+        config, elf, boot = 'app/zephyr/.config', 'app/zephyr/zephyr.elf', 'mcuboot/zephyr/.config'
+        hook = 'CONFIG_KFSW_MCUBOOT_HOOK=y\n'
+        cases = [('off', config, 'CONFIG_KFSW_GOLDEN_UPDATE=y\n', 'CONFIG_KFSW_GOLDEN_UPDATE must be n'),
+                 ('on', config, '', 'CONFIG_KFSW_GOLDEN_UPDATE must be y'),
+                 ('golden', config, '', 'CONFIG_KFSW_GOLDEN_IMAGE must be y'),
+                 ('on', boot, '', 'must set CONFIG_KFSW_MCUBOOT_HOOK')]
+        cases += [('off', elf, f'08000000 T {symbol}\n', f'{symbol} must be absent')
+                  for symbol in self.WRITER]
+        cases += [('on', elf, ''.join(f'08000000 T {other}\n' for other in self.WRITER
+                                      if other != symbol), f'{symbol} must be present')
+                  for symbol in self.WRITER]
+        cases += [('off', boot, hook + f'CONFIG_{symbol}=y\n', f'must not set CONFIG_{symbol}')
+                  for symbol in ('MCUBOOT_DOWNGRADE_PREVENTION', 'MCUBOOT_HW_DOWNGRADE_PREVENTION')]
+        for build, name, text, expected in cases:
+            path = self.root / build / name
+            original = path.read_text()
+            path.write_text(text)
+            for flags in ((), ('-O',)):
+                with self.subTest(expected=expected, flags=flags):
+                    result = self.run_check(*flags)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(expected, result.stderr)
+            path.write_text(original)
 
 
 if __name__ == '__main__':

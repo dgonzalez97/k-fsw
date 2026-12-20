@@ -19,7 +19,10 @@ A capture is the console output of a CONFIG_KFSW_HEALTH_TIMING image after
 Every capture in one run must share fingerprint, profile and clock; a capture
 that is incomplete, truncated (overflow) or mismatched is rejected, not
 averaged in. The output records observed maxima and a candidate limit per
-stage (maximum x margin, rounded up). Observed maxima are not worst-case
+stage (maximum x margin, rounded up). Each sample is judged against its own
+budget. A stage whose samples had different budgets reports budget_ms and
+candidate_ms as null. boot_delay never gets a candidate: its budget follows
+the configured delay. Observed maxima are not worst-case
 guarantees, and host captures say nothing about MCU flash latency or the
 physical watchdog bounds: the candidates are proposals for owner approval.
 """
@@ -115,12 +118,15 @@ def summarise(captures, margin=2.0, step_ms=100):
         for stage in capture["stages"]:
             entry = stages.setdefault(stage["name"], {
                 "id": stage["id"], "budget_ms": stage["budget_ms"], "samples": 0,
-                "max_ms": 0})
+                "max_ms": 0, "candidate_ms": None, "over_budget": False})
             entry["samples"] += 1
             entry["max_ms"] = max(entry["max_ms"], stage["duration_ms"])
-    for entry in stages.values():
-        entry["candidate_ms"] = candidate(entry["max_ms"], margin, step_ms)
-        entry["over_budget"] = entry["max_ms"] > entry["budget_ms"]
+            entry["over_budget"] |= stage["duration_ms"] > stage["budget_ms"]
+            if stage["budget_ms"] != entry["budget_ms"]:
+                entry["budget_ms"] = None
+    for name, entry in stages.items():
+        if entry["budget_ms"] is not None and name != "boot_delay":
+            entry["candidate_ms"] = candidate(entry["max_ms"], margin, step_ms)
 
     seen = sorted({stage for capture in captures for stage in
                    (s["name"] for s in capture["stages"])})

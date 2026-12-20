@@ -101,7 +101,7 @@ grep -q "confirmed: 1" "$work/confirm.log" ||
 	fail "the running image is not confirmed, so a revert would mask the budget; see $work/confirm.log"
 
 board "golden status" >"$work/golden.log" 2>&1 || true
-grep -qiE "image|present|bytes" "$work/golden.log" ||
+grep -qE "recovery image: present([^[:alnum:]]|$)" "$work/golden.log" ||
 	fail "no recovery image reported in the golden partition; see $work/golden.log"
 
 board "golden attempts 1" >"$work/attempts.log" 2>&1 || true

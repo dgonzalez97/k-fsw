@@ -188,6 +188,14 @@ exit 99
         self.assertNotIn("--outputdir", result.stdout)
 
 
+BANNER = "*** Booting Zephyr OS build v4.4.0 ***"
+ARMED = "[INFO] Watchdog armed with a 8000 ms timeout"
+MOUNTED = "[INFO] Storage mounted at /lfs"
+BOOT = "[INFO] @BOOT sw=test board=nucleo_l496zg/stm32l496xx image=application unit=1"
+READY = "[INFO] @READY uptime_ms=100"
+STARTUP = (BANNER, ARMED, MOUNTED, BOOT, READY)
+
+
 class BootSelection(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.TemporaryDirectory(prefix="kfsw-hil-test-")
@@ -200,7 +208,10 @@ class BootSelection(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.serial = self.root / "console"
-        self.serial.write_text("@BOOT board=nucleo_l496zg\n@READY uptime_ms=100\n")
+        self.console(*STARTUP)
+        self.config = self.root / "config"
+        self.config.write_text('CONFIG_BOARD_TARGET="nucleo_l496zg/stm32l496xx"\n'
+                               'CONFIG_KFSW_WATCHDOG_AUTO_START=y\nCONFIG_KFSW_STORAGE=y\n')
         self.calls = self.root / "calls"
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
                         FIXTURE_ROOT=str(self.root), BOOT_KIND="plain")
@@ -208,7 +219,7 @@ class BootSelection(unittest.TestCase):
         (self.repo / "tools/_common.sh").write_text('''
 KFSW_ROOT="$FIXTURE_ROOT"
 KFSW_REPO_DIR="$KFSW_ROOT/k-fsw"
-KFSW_BUILD_DIR="$KFSW_ROOT/build"
+export KFSW_BUILD_DIR="${KFSW_BUILD_DIR:-$KFSW_ROOT/build}"
 ZEPHYR_BASE="$KFSW_ROOT/zephyr"
 ZEPHYR_BOARD=nucleo_l496zg
 KFSW_SERIAL="$KFSW_ROOT/console"
@@ -221,6 +232,10 @@ kfsw_west_flash() { echo "flash $*" >>"$FIXTURE_ROOT/calls"; }
 printf 'build %s sysbuild=%s conf=%s overlays=%s key=%s\n' "$*" \\
     "${KFSW_SYSBUILD:-}" "${KFSW_EXTRA_CONF_FILE:-}" \\
     "${KFSW_EXTRA_DTC_OVERLAY_FILE:-}" "${KFSW_MCUBOOT_KEY:+set}" >>"$FIXTURE_ROOT/calls"
+image="$KFSW_BUILD_DIR/zephyr"
+[[ -z "${KFSW_SYSBUILD:-}" ]] || image="$KFSW_BUILD_DIR/app/zephyr"
+mkdir -p "$image"
+[[ ! -f "$FIXTURE_ROOT/config" ]] || cp "$FIXTURE_ROOT/config" "$image/.config"
 ''')
         self.tool(self.bin / "lsusb", "echo 0483:374b")
         self.tool(self.bin / "stty", "exit 0")
@@ -246,10 +261,23 @@ exit 0
         path.write_text("#!/usr/bin/env bash\nset -eu\n" + body + "\n")
         path.chmod(0o755)
 
+    def console(self, *lines):
+        # The board colours each log line and ends it with a carriage return.
+        self.serial.write_bytes(b"\xff\x00" + "".join(
+            f"\033[37m{line}\033[0m\r\n" for line in lines).encode())
+
+    def assert_refused(self, expected, *lines):
+        self.console(*lines)
+        result, _ = self.run_smoke()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("HIL RESULT: FAIL", result.stdout)
+        self.assertNotIn("HIL RESULT: PASS", result.stdout)
+        self.assertIn(expected, result.stdout)
+
     def run_smoke(self):
         result = subprocess.run([str(self.repo / "tests/hil-smoke.sh")],
-                                env=self.env, text=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, timeout=10)
+                                env=self.env, text=True, errors="replace",
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
         calls = self.calls.read_text() if self.calls.exists() else ""
         return result, calls
 
@@ -289,6 +317,73 @@ exit 0
                 result, calls = self.run_smoke()
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertNotIn("build ", calls)
+                self.assertNotIn("flash ", calls)
+
+    def test_startup_evidence_is_complete_and_from_one_boot(self):
+        cases = {
+            "no output": ((), "nothing answered"),
+            "no banner": (STARTUP[1:], "Zephyr banner: seen 0 times"),
+            "no watchdog": ((BANNER, MOUNTED, BOOT, READY), "watchdog armed: seen 0 times"),
+            "no storage": ((BANNER, ARMED, BOOT, READY), "storage mounted: seen 0 times"),
+            "no ready": (STARTUP[:-1], "@READY: seen 0 times"),
+            "late watchdog": ((BANNER, MOUNTED, ARMED, BOOT, READY),
+                              "storage mounted came before watchdog armed"),
+            "ready before boot": ((BANNER, ARMED, MOUNTED, READY, BOOT),
+                                  "@READY came before @BOOT"),
+            "two boots": (STARTUP * 2, "@READY: seen 2 times"),
+            "repeated ready": ((*STARTUP, READY), "@READY: seen 2 times"),
+            "restart after storage": ((BANNER, ARMED, MOUNTED, BANNER, BOOT, READY),
+                                      "Zephyr banner: seen 2 times"),
+            "restart after ready": ((*STARTUP, BANNER), "Zephyr banner: seen 2 times"),
+            "wrong board": ((BANNER, ARMED, MOUNTED, BOOT.replace("l496", "f746"), READY),
+                            "nucleo_f746zg/stm32f746xx answered"),
+            "longer board name": ((BANNER, ARMED, MOUNTED, BOOT.replace("l496xx", "l496xx_other"),
+                                   READY), "l496xx_other answered"),
+        }
+        for name, (lines, expected) in cases.items():
+            with self.subTest(name):
+                self.assert_refused(expected, *lines)
+
+    def test_uptime_is_numeric_and_within_the_ceiling(self):
+        for uptime, expected in (("", "no valid uptime_ms"), (" uptime_ms=", "no valid uptime_ms"),
+                                 (" uptime_ms=-5", "no valid uptime_ms"),
+                                 (" uptime_ms=12x", "no valid uptime_ms"),
+                                 (" uptime_ms=99999999999999999999", "no valid uptime_ms"),
+                                 (" uptime_ms=2001", "over the 2000 ms ceiling")):
+            with self.subTest(uptime=uptime):
+                self.assert_refused(expected, *STARTUP[:-1], "[INFO] @READY" + uptime)
+        self.console(*STARTUP[:-1], "[INFO] @READY uptime_ms=2000")
+        result, _ = self.run_smoke()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ready in 2000 ms, ceiling 2000 ms", result.stdout)
+
+    def test_invalid_ceiling_stops_before_hardware(self):
+        for ceiling in ("0", "-1", "2s", "08", "99999999999999999999"):
+            with self.subTest(ceiling=ceiling):
+                self.env["KFSW_BOOT_CEILING_MS"] = ceiling
+                result, calls = self.run_smoke()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("KFSW_BOOT_CEILING_MS", result.stdout)
+                self.assertEqual(calls, "")
+
+    def test_configuration_selects_the_required_lines(self):
+        self.config.write_text('CONFIG_BOARD_TARGET="nucleo_l496zg/stm32l496xx"\n'
+                               '# CONFIG_KFSW_STORAGE is not set\n')
+        self.console(BANNER, BOOT, READY)
+        result, _ = self.run_smoke()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("arms no watchdog", result.stdout)
+        self.assertIn("mounts no storage", result.stdout)
+        self.assert_refused("watchdog armed: seen 1 times, expected 0", *STARTUP)
+
+    def test_missing_configuration_does_not_flash(self):
+        for text in (None, "CONFIG_KFSW_STORAGE=y\n"):
+            with self.subTest(text=text):
+                self.calls.unlink(missing_ok=True)
+                self.config.unlink() if text is None else self.config.write_text(text)
+                result, calls = self.run_smoke()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("no CONFIG_BOARD_TARGET", result.stdout)
                 self.assertNotIn("flash ", calls)
 
     def test_uart_target_build_and_storage_selection(self):
@@ -349,6 +444,64 @@ fi
                 else:
                     self.assertIn("build nucleo_l496zg", calls)
                     self.assertNotIn("SKIP: storage info", result.stdout)
+
+
+class GoldenAuto(unittest.TestCase):
+    """Run the whole script with every board, build and flash command replaced."""
+
+    def setUp(self):
+        self.work = tempfile.TemporaryDirectory(prefix="kfsw-golden-auto-")
+        self.addCleanup(self.work.cleanup)
+        self.root = Path(self.work.name)
+        hil = self.root / "k-fsw/tests/hil"
+        tools = self.root / "k-fsw/tools"
+        key = self.root / "home/.config/kfsw/mcuboot-signing-key.pem"
+        binary = self.root / "bin"
+        for directory in (hil / "stm32/nucleo-l496zg", tools, key.parent, binary):
+            directory.mkdir(parents=True)
+        key.touch()
+        self.script = hil / "golden-auto-smoke.sh"
+        shutil.copy(REPO / "tests/hil/golden-auto-smoke.sh", self.script)
+        (hil / "stm32/nucleo-l496zg/can-bench.env").touch()
+        for tool in (tools / "build.sh", tools / "golden.sh", binary / "west", binary / "openocd"):
+            BootSelection.tool(tool, "exit 0")
+        BootSelection.tool(binary / "ls", "echo fixture-console")
+        # Called as "-c ..." for the pyserial check, "- console commands wait" for
+        # an exchange and "- console wait" for a boot capture.
+        BootSelection.tool(binary / "python3", r'''
+[[ "$1" != -c ]] || exit 0
+case "$#:$3" in
+    4:mcuboot*) echo "confirmed: 1" ;;
+    4:"golden status") printf "$GOLDEN_REPLY" ;;
+    4:"golden attempts 1") echo "attempts left: 1 of 3" ;;
+    3:*) echo "@READY left=0 image=golden reason=1" ;;
+    *) exit 99 ;;
+esac
+''')
+        self.env = {name: value for name, value in os.environ.items()
+                    if not name.startswith("KFSW_")}
+        self.env.update(PATH=f"{binary}:{os.environ['PATH']}", HOME=str(self.root / "home"),
+                        KFSW_STLINK_SERIAL="fixture-probe")
+
+    def run_script(self, reply):
+        self.env["GOLDEN_REPLY"] = "golden status\\r\\nreason=0 entries=0\\r\\n" + reply
+        return subprocess.run([str(self.script), str(self.root / "evidence")], env=self.env,
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              timeout=10)
+
+    def test_only_a_present_recovery_image_is_accepted(self):
+        for reply in (r"recovery image: present\r\nkfsw:~$ ", r"\033[mrecovery image: present\033[0m\r\n"):
+            with self.subTest(reply=reply):
+                result = self.run_script(reply)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn("GOLDEN AUTO RESULT: PASS", result.stdout)
+        for reply in (r"recovery image: absent\r\n", r"recovery image: \r\n", "",
+                      r"recovery image: presentation\r\n", r"golden: 4096 bytes present\r\n"):
+            with self.subTest(reply=reply):
+                result = self.run_script(reply)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("no recovery image reported", result.stdout)
+                self.assertNotIn("PASS", result.stdout)
 
 
 class Preflight(unittest.TestCase):
