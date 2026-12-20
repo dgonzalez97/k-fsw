@@ -32,3 +32,11 @@ tests:
     integration_platforms:
       - native_sim/native
       - native_sim/native/64
+  kfsw.services.gndwdt.reset:
+    tags: [unit, services, gndwdt]
+    extra_args: RESET_ONLY=ON
+    extra_configs:
+      - CONFIG_KFSW_PARAM=y
+      - CONFIG_KFSW_EVENT=y
+    platform_allow: [native_sim/native, native_sim/native/64]
+    integration_platforms: [native_sim/native, native_sim/native/64]
