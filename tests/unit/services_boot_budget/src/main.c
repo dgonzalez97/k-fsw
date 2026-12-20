@@ -57,12 +57,16 @@ static atomic_t fail_write;
 #if CONFIG_KFSW_BOOT_BUDGET_STABLE_S > 0
 static struct k_work_delayable *scheduled_refill;
 static atomic_t refill_enabled;
+static bool fail_refill_schedule;
 static K_SEM_DEFINE(refill_checked, 0, 1);
 
 int __real_k_work_schedule(struct k_work_delayable *work, k_timeout_t delay);
 int __wrap_k_work_schedule(struct k_work_delayable *work, k_timeout_t delay)
 {
-	/* Hold the startup timer until the test has installed its faults. */
+	if (fail_refill_schedule) {
+		return -EIO;
+	}
+	/* Hold the runtime timer until the test has installed its faults. */
 	if (!atomic_get(&refill_enabled)) {
 		scheduled_refill = work;
 		return 0;
@@ -123,10 +127,13 @@ static uint8_t remaining(void)
 	return left;
 }
 
+static bool recovery_requested;
+
 static void before(void *fixture)
 {
 	ARG_UNUSED(fixture);
-	if (hosted) {
+	/* A pending recovery lasts until reset, so nothing can refill after it. */
+	if (hosted || recovery_requested) {
 		return;
 	}
 	atomic_set(&fail_write, 0);
@@ -139,6 +146,11 @@ ZTEST(boot_budget, test_ground_parameter_refills_and_limits)
 	struct kfsw_param_value value = {.type = KFSW_PARAM_U8, .size = 1U, .scalar.u8 = 3U};
 	zassert_ok(kfsw_boot_budget_set_left(remaining() - 1U));
 	zassert_ok(kfsw_param_init(param_sets, ARRAY_SIZE(param_sets)));
+	struct kfsw_param_info info;
+	zassert_ok(kfsw_param_get_info("boot_attempts_left", &info));
+	zassert_true(info.flags & KFSW_PARAM_FLAG_ACTIVATION);
+	zassert_ok(kfsw_param_get_info("boot_attempts_max", &info));
+	zassert_true(info.flags & KFSW_PARAM_FLAG_ACTIVATION);
 	zassert_equal(remaining(), 2U);
 	zassert_ok(kfsw_param_set("boot_attempts_left", &value));
 	zassert_equal(remaining(), 3U);
@@ -233,6 +245,9 @@ ZTEST(boot_budget, test_maximum_changes_never_refill)
 
 ZTEST(boot_budget, test_stable_run_refills_a_spent_budget)
 {
+	if (recovery_requested) {
+		ztest_test_skip();
+	}
 	zassert_ok(kfsw_boot_budget_set_left(remaining() - 1U));
 	zassert_ok(kfsw_boot_budget_set_left(remaining() - 1U));
 	zassert_equal(remaining(), 1U);
@@ -285,24 +300,77 @@ static void next_window(void)
 
 static void start_windows(void)
 {
+	zassert_is_null(scheduled_refill, "qualification was scheduled before readiness");
+	fail_refill_schedule = true;
+	zassert_equal(kfsw_boot_budget_runtime_start(), -EIO);
+	fail_refill_schedule = false;
+	zassert_ok(kfsw_boot_budget_runtime_start());
 	zassert_not_null(scheduled_refill);
+	zassert_equal(kfsw_boot_budget_runtime_start(), -EALREADY);
 	k_sem_reset(&refill_checked);
 	atomic_set(&refill_enabled, 1);
 	zassert_equal(
 		k_work_schedule(scheduled_refill, K_SECONDS(CONFIG_KFSW_BOOT_BUDGET_STABLE_S)), 1);
+	zassert_equal(k_sem_take(&refill_checked, K_MSEC(500)), -EAGAIN,
+		      "qualification did not wait for a full window");
 }
+#endif
+
+#if defined(BOOT_BUDGET_RECOVERY)
+static void recovery_reboot(struct k_work *work)
+{
+	ARG_UNUSED(work);
+}
+static K_WORK_DELAYABLE_DEFINE(recovery_work, recovery_reboot);
 #endif
 
 /* One test: the work stops for good once a refill succeeds. */
 ZTEST(boot_budget, test_scheduled_stable_refill)
 {
-#if CONFIG_KFSW_HEALTH
+#if defined(BOOT_BUDGET_UNHEALTHY) || defined(BOOT_BUDGET_RECOVERY)
 	zassert_ok(kfsw_boot_budget_set_left(0U));
 	k_mutex_lock(&health_lock, K_FOREVER);
-	health_result = -EAGAIN;
+	health_result = 0;
+	health = (struct kfsw_health_status){.state = KFSW_HEALTH_FAULTED, .faults = 7U};
+	k_mutex_unlock(&health_lock);
+	start_windows();
+	next_window();
+	zassert_equal(remaining(), 0U, "an unhealthy window must not refill");
+#if defined(BOOT_BUDGET_RECOVERY)
+	zassert_ok(kfsw_boot_budget_request_recovery(&recovery_work, 60000U));
+	recovery_requested = true;
+#endif
+	k_mutex_lock(&health_lock, K_FOREVER);
+	health.state = KFSW_HEALTH_OK;
+	k_mutex_unlock(&health_lock);
+	next_window();
+#if defined(BOOT_BUDGET_RECOVERY)
+	zassert_equal(remaining(), 0U, "pending Golden recovery must win over stability");
+	zassert_equal(kfsw_boot_budget_mark_stable(), -EBUSY);
+#else
+	zassert_equal(remaining(), 3U, "a healthy runtime after startup faults must refill");
+#endif
+	zassert_equal(k_work_delayable_busy_get(scheduled_refill), 0);
+#elif defined(BOOT_BUDGET_BASELINE)
+	zassert_ok(kfsw_boot_budget_set_left(0U));
+	k_mutex_lock(&health_lock, K_FOREVER);
+	health_result = 0;
+	health = (struct kfsw_health_status){.state = KFSW_HEALTH_OK, .faults = 7U};
+	k_mutex_unlock(&health_lock);
+	start_windows();
+	next_window();
+	zassert_equal(remaining(), 3U, "old startup faults extended the runtime window");
+	zassert_equal(k_work_delayable_busy_get(scheduled_refill), 0);
+#elif CONFIG_KFSW_HEALTH
+	zassert_ok(kfsw_boot_budget_set_left(0U));
+	k_mutex_lock(&health_lock, K_FOREVER);
+	health_result = 0;
 	health = (struct kfsw_health_status){.state = KFSW_HEALTH_OK};
 	k_mutex_unlock(&health_lock);
 	start_windows();
+	k_mutex_lock(&health_lock, K_FOREVER);
+	health_result = -EAGAIN;
+	k_mutex_unlock(&health_lock);
 	next_window();
 	zassert_equal(remaining(), 0U);
 	k_mutex_lock(&health_lock, K_FOREVER);

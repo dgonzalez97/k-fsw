@@ -45,3 +45,33 @@ tests:
       - CONFIG_KFSW_FWU=n
       - CONFIG_KFSW_PARAM=n
       - CONFIG_KFSW_PARAM_PERSISTENCE=n
+  kfsw.services.boot_budget.runtime_fault_baseline:
+    tags: [unit, services, boot]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_args: BOOT_BUDGET_BASELINE=ON
+    extra_configs:
+      - CONFIG_KFSW_BOOT_BUDGET_STABLE_S=1
+      - CONFIG_WATCHDOG=y
+      - CONFIG_KFSW_WATCHDOG=y
+      - CONFIG_KFSW_HEALTH=y
+  kfsw.services.boot_budget.runtime_unhealthy:
+    tags: [unit, services, boot]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_configs:
+      - CONFIG_KFSW_BOOT_BUDGET_STABLE_S=1
+      - CONFIG_WATCHDOG=y
+      - CONFIG_KFSW_WATCHDOG=y
+      - CONFIG_KFSW_HEALTH=y
+    extra_args: BOOT_BUDGET_UNHEALTHY=ON
+  kfsw.services.boot_budget.runtime_recovery:
+    tags: [unit, services, boot]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_configs:
+      - CONFIG_KFSW_BOOT_BUDGET_STABLE_S=1
+      - CONFIG_WATCHDOG=y
+      - CONFIG_KFSW_WATCHDOG=y
+      - CONFIG_KFSW_HEALTH=y
+    extra_args: BOOT_BUDGET_RECOVERY=ON
