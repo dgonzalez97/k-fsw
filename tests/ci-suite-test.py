@@ -431,6 +431,7 @@ echo '[]' > "$2/compile_commands.json"''')
     def test_shellcheck_selection_and_failures(self):
         for name, body in (('tools/entrypoint', '#!/usr/bin/env bash\necho ok\n'),
                            ('tests/sample.sh', '#!/bin/sh\necho ok\n'),
+                           ('testbench/radio-uhf/sample.sh', '#!/bin/sh\necho ok\n'),
                            ('tools/not-shell', '#!/usr/bin/env python3\npass\n'),
                            ('tools/third_party/ignored.sh', '#!/bin/sh\nexit 0\n')):
             path = self.repo / name
@@ -455,6 +456,7 @@ echo '[]' > "$2/compile_commands.json"''')
         self.assertIn('--severity=warning', arguments)
         self.assertIn('tools/entrypoint', arguments)
         self.assertIn('tests/sample.sh', arguments)
+        self.assertIn('testbench/radio-uhf/sample.sh', arguments)
         self.assertNotIn('tools/not-shell', arguments)
         self.assertNotIn('tools/untracked.sh', arguments)
         self.assertNotIn('tools/third_party/ignored.sh', arguments)

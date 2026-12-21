@@ -17,7 +17,8 @@ import re
 import subprocess
 import sys
 
-tracked = subprocess.run(['git', 'ls-files', '--stage', '-z', '--', 'tools/', 'tests/'],
+tracked = subprocess.run(['git', 'ls-files', '--stage', '-z', '--',
+                          'tools/', 'tests/', 'testbench/'],
                          check=True, stdout=subprocess.PIPE).stdout
 for entry in tracked.decode().split('\0'):
     if not entry:
