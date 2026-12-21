@@ -58,6 +58,23 @@ class GoldenComposition(unittest.TestCase):
                         self.settings[key] = wrong
                     self.assertTrue(any(key in failure for failure in self.check()))
 
+    def test_nucleo_golden_requires_linked_fwu_csp_consumer(self):
+        elf = self.config.with_name('zephyr.elf')
+        symbol = 'kfsw_fwu_lite_server_start'
+        for line, linked in ((f'{symbol} T 8001000 20', True),
+                             (f'{symbol} t 8001000 20', True),
+                             (f'{symbol} U', False),
+                             (f'{symbol} D 20001000 4', False),
+                             (f'{symbol}_stub T 8001000 20', False)):
+            with self.subTest(line=line), patch.object(
+                    GOLDEN.subprocess, 'check_output', return_value=line) as nm:
+                failures = GOLDEN.check_fwu_linkage(elf)
+                self.assertEqual(failures == [], linked)
+                if failures:
+                    self.assertIn(symbol, failures[0])
+                nm.assert_called_once_with(
+                    ['nm', '--defined-only', '--format=posix', str(elf)], text=True)
+
     def test_f746_requires_both_front_ends_and_preserves_recovery_guards(self):
         self.settings = {f"CONFIG_{symbol}": "y"
                          for symbol in GOLDEN.REQUIRED | GOLDEN.BOARD_REQUIRED["nucleo_f746zg"]}

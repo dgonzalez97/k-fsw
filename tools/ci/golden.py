@@ -58,6 +58,17 @@ def check_config(path, board=None):
     return failures
 
 
+def check_fwu_linkage(elf):
+    symbol = "kfsw_fwu_lite_server_start"
+    symbols = subprocess.check_output(
+        ["nm", "--defined-only", "--format=posix", str(elf)], text=True
+    )
+    if not any(line.split()[:2] in ([symbol, "T"], [symbol, "t"])
+               for line in symbols.splitlines()):
+        return [f"{symbol} must be linked into the Golden image as executable code"]
+    return []
+
+
 def check(build, partition_label, board=None):
     zephyr = build / "app/zephyr"
     failures = check_config(zephyr / ".config", board)
@@ -77,6 +88,8 @@ def check(build, partition_label, board=None):
         )
     if board == "nucleo_l496zg":
         import struct
+
+        failures.extend(check_fwu_linkage(zephyr / "zephyr.elf"))
         image = (zephyr / "zephyr.signed.bin").read_bytes()
         header_size = struct.unpack_from("<H", image, 8)[0]
         body_size = struct.unpack_from("<I", image, 12)[0]
