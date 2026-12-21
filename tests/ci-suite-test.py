@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise CI selection and board accounting without hardware."""
 
+import fcntl
 import fnmatch
 import hashlib
 import json
@@ -30,10 +31,13 @@ class Suites(unittest.TestCase):
         self.env['TRACE'] = str(self.root / 'trace')
         self.env['HOME'] = str(self.root / 'home')
         Path(self.env['HOME']).mkdir()
+        self.lock_file = self.root / 'fixture.lock'
+        self.env['KFSW_HIL_LOCK_FILE'] = str(self.lock_file)
         self.binary = self.root / 'bin'
         self.binary.mkdir()
         for command in ('bash', 'env', 'python3', 'readlink', 'dirname', 'mktemp',
-                        'rm', 'tr', 'cat', 'grep', 'sed', 'mkdir', 'date', 'find'):
+                        'rm', 'tr', 'cat', 'grep', 'sed', 'mkdir', 'date', 'find',
+                        'flock'):
             (self.binary / command).symlink_to(shutil.which(command))
         self.env['PATH'] = str(self.binary)
         self.stub_paths = set()
@@ -148,6 +152,20 @@ printf '<robot><suite><test name="case"><status status="%s">fixture reason</stat
                      'pico-shell', 'button-acceptance'):
             self.assertIn(f'BOARD: {name} NOT RUN:', result.stdout)
 
+    def test_busy_fixture_stops_before_preflight(self):
+        self.board_fixture()
+        with self.lock_file.open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.run_script('board.sh')
+            self.assertEqual(result.returncode, 75, result.stdout)
+            self.assertIn('BOARD: fixture busy', result.stdout)
+            self.assertEqual(self.trace(), [])
+
+        result = self.run_script('board.sh')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('BOARD RESULT: NOT RUN', result.stdout)
+        self.assertTrue(self.trace())
+
     def test_robot_results(self):
         self.board_fixture()
         self.env['ATTACHED'] = '1'
@@ -247,6 +265,8 @@ printf '<robot><suite><test name="case"><status status="%s">fixture reason</stat
         result = self.run_script('board.sh')
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('f746-proof (exit 7)', result.stdout)
+        with self.lock_file.open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 class StaticAnalysis(unittest.TestCase):
