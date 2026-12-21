@@ -196,6 +196,46 @@ READY = "[INFO] @READY uptime_ms=100"
 STARTUP = (BANNER, ARMED, MOUNTED, BOOT, READY)
 
 
+class BoardComposition(unittest.TestCase):
+    def test_can_profiles_and_unsupported_compositions(self):
+        with tempfile.TemporaryDirectory(prefix="kfsw-board-selection-") as work:
+            repo = Path(work)
+            resources = repo / "tests/hil/resources"
+            resources.mkdir(parents=True)
+            shutil.copy(REPO / "tests/hil/resources/board.sh", resources)
+            (repo / "tools").mkdir()
+            (repo / "tools/_common.sh").write_text(
+                'KFSW_REPO_DIR="$FIXTURE_REPO"\n'
+                'KFSW_STLINK_SERIAL=fixture-probe\n')
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith("KFSW_")}
+            env["FIXTURE_REPO"] = str(repo)
+            for board, composition, reason in (
+                ("nucleo_l496zg", "limits-can", "debug serial must name"),
+                ("nucleo_f746zg", "limits-can", "no filesystem composition"),
+                ("nucleo_f746zg", "scrub", "no scrub MCUboot layout"),
+            ):
+                with self.subTest(board=board, composition=composition):
+                    result = subprocess.run(
+                        ["bash", "-c", 'source "$1"; hil_board "$2" "$3"; '
+                         'status=$?; printf "%s\\n" "$status" "$hil_board_reason" '
+                         '"$hil_board_conf" "$hil_board_overlay"',
+                         "selection", str(resources / "board.sh"), board, composition],
+                        env=env, capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    lines = result.stdout.splitlines()
+                    self.assertEqual(lines[0], "1")
+                    self.assertIn(reason, lines[1])
+                    if board == "nucleo_l496zg":
+                        profiles = repo / "config/profiles"
+                        self.assertEqual(lines[2],
+                                         f"{profiles}/nucleo-can.conf;"
+                                         f"{profiles}/nucleo-limits-can.conf")
+                        self.assertEqual(lines[3], f"{profiles}/nucleo-can.overlay")
+                    else:
+                        self.assertEqual(lines[2:], ["", ""])
+
+
 class BootSelection(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.TemporaryDirectory(prefix="kfsw-hil-test-")
