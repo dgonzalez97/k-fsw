@@ -2,6 +2,7 @@
 """Measure a loaded CAN node and reset interrupted secondary-slot updates."""
 
 import argparse
+import contextlib
 from contextlib import ExitStack
 from datetime import datetime, timezone
 import importlib.util
@@ -10,8 +11,11 @@ import os
 import json
 import re
 from pathlib import Path
+import socket
+import struct
 import subprocess
 import sys
+import threading
 import time
 
 import serial
@@ -38,7 +42,7 @@ def hk_counters(text):
     return result
 
 
-def soak(board, ground, seconds, output, profile, probes=False):
+def soak(board, ground, seconds, output, profile, probes=False, interface=None):
     if seconds <= 0 or profile not in ("minimal", "obc") or (probes and profile != "obc"):
         raise ValueError("Load needs positive seconds and an explicit minimal/obc profile")
     started = time.monotonic()
@@ -109,7 +113,7 @@ def soak(board, ground, seconds, output, profile, probes=False):
             hk_before = hk_counters(before)
             hk_changed = True
             board.run("hk define 0 1:0 5:0 5:4 5:8", "defines 4 values")
-            board.run(f"hk define 1 {bench.GROUND}:1:0 {bench.GROUND}:5:0", "defines 2 values")
+            result["remote_define_attempts"] = define_remote_report(board, interface)
             board.run("hk period 0 1000", "every 1000 ms")
             board.run("hk period 1 1000", "every 1000 ms")
             board.run(f"hk beacon 0 {bench.GROUND} {BEACON_INTERVAL_MS}",
@@ -159,7 +163,10 @@ def soak(board, ground, seconds, output, profile, probes=False):
             cleanup.extend((("hk-after", "hk show", "collections:"),
                             (None, "hk period 0 0", "every 0 ms"),
                             (None, "hk period 1 0", "every 0 ms"),
-                            (None, f"hk beacon 0 {bench.GROUND} 0", "stops beaconing")))
+                            (None, f"hk beacon 0 {bench.GROUND} 0", "stops beaconing"),
+                            # Definitions are saved; leave none for the next boot.
+                            (None, "hk clear 0", "report 0 cleared"),
+                            (None, "hk clear 1", "report 1 cleared")))
         for name, command, expected in cleanup:
             try:
                 text = board.run(command, expected)
@@ -207,6 +214,50 @@ def boot_attempts_max(board):
     return int(match[1])
 
 
+@contextlib.contextmanager
+def other_traffic(interface):
+    """Send a frame no node listens to every 2 ms, at the lowest priority."""
+    if interface is None:
+        yield
+        return
+    stop = threading.Event()
+    frame = struct.pack("=IB3x8s", 0x7FF, 1, bytes(8))
+
+    def send():
+        with socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW) as link:
+            link.bind((interface,))
+            while not stop.wait(0.002):
+                with contextlib.suppress(OSError):
+                    link.send(frame)
+
+    thread = threading.Thread(target=send, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+
+
+def define_remote_report(board, interface=None, attempts=3):
+    """Define a report on the ground node; return how many tries it took.
+
+    The board first reads the ground node's whole parameter list and gives up
+    after 10 s. The ground sends one frame per echo from the host's adapter. A
+    PCAN-USB holds that echo for 10 ms on a quiet bus, so the list would take
+    about as long; with other traffic it takes 2 ms.
+    """
+    command = f"hk define 1 {bench.GROUND}:1:0 {bench.GROUND}:5:0"
+    with other_traffic(interface):
+        for attempt in range(1, attempts + 1):
+            reply = board.run(command)
+            if "defines 2 values" in reply:
+                return attempt
+            if "define report 1: -116" not in reply:
+                break
+    raise RuntimeError(f"Expected 'defines 2 values', received:\n{reply}")
+
+
 def interruptions(board, ground, image, output):
     revision = bench.remote_revision(ground)
     bench.read_slot(ground, 1, "/original.bin")
@@ -235,6 +286,10 @@ def interruptions(board, ground, image, output):
                 raise RuntimeError(f"Cut reset did not spend one attempt: {spent[:120]}")
             bench.read_slot(ground, 1, "/readback.bin")
             bench.compare(ground, "/original.bin", "/readback.bin")
+            if "Upload complete" in reply:
+                # The sender resumed after the reset. An identical send would
+                # reuse that upload and never reach the next cut.
+                ground.run(f"fwu_lite abort {bench.FLIGHT}", "Owned transfer aborted", timeout=60)
             results.append({"protocol": protocol, "operation": operation, "after": count,
                             "sender_recovered": ": PASS" in reply or "Upload complete" in reply,
                             "result": "PASS", "reset_marker": boot.splitlines()[0]})
@@ -411,7 +466,8 @@ def main():
             bench.check_link(ground, board)
             record["revision_before"] = bench.remote_revision(ground)
             if args.seconds:
-                soak(board, ground, args.seconds, output, args.profile, args.probes)
+                soak(board, ground, args.seconds, output, args.profile, args.probes,
+                     args.interface)
                 record["revision_after_load"] = bench.remote_revision(ground)
                 if record["revision_after_load"] != record["revision_before"]:
                     raise RuntimeError("Running revision changed during load")
