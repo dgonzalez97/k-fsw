@@ -50,6 +50,9 @@ readonly VERSION_B=2.0.0
 
 cleanup()
 {
+	# Leave no snapshot: the next image would boot with this one's routes.
+	[[ -n "$debug_stty" && -e "$debug_serial" ]] &&
+		printf 'param clear\r\n' >"$debug_serial" && sleep 1 || true
 	[[ -n "$capture_pid" ]] && kill "$capture_pid" 2>/dev/null || true
 	[[ -n "$debug_stty" && -e "$debug_serial" ]] &&
 		stty -F "$debug_serial" "$debug_stty" 2>/dev/null || true

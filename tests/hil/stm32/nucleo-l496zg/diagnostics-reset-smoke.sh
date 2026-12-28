@@ -24,6 +24,8 @@ failures=0
 build_image=yes
 
 cleanup() {
+	# Leave no snapshot: the next image would boot with this one's routes.
+	[[ -n "$serial_stty" ]] && printf 'param clear\r\n' >"$debug_serial" && sleep 1 || true
 	[[ -n "$capture_pid" ]] && kill "$capture_pid" 2>/dev/null || true
 	wait 2>/dev/null || true
 	[[ -n "$serial_stty" ]] && stty -F "$debug_serial" "$serial_stty" 2>/dev/null || true
@@ -162,7 +164,8 @@ count_before="$(param_value boot_count)"
 # condition this checks instead of assuming the board arrived with it.
 say 'param save' 3
 
-say 'csp reboot 2 0000' 2
+# The local command: the node refuses a reboot it sends to itself over CSP.
+say "reboot ${KFSW_REBOOT_PIN:-0000}" 2
 wait_for "reset_cause=software" 60 || fail "the board did not reset on command"
 wait_for "@READY " 60 || fail "the board did not come back"
 sleep 2

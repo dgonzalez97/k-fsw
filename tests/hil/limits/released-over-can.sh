@@ -134,17 +134,18 @@ board 'limits list' "0 +boot_delay_ms +> +1000 +2 +$ground_node +armed +noop" ||
 	fail 'the rule is not in force'
 board 'param set boot_delay_ms 0' 'boot_delay_ms = 0' || fail 'cannot set the watched parameter'
 
+# A release is queued for a second later, so ask again until it has arrived.
 invoked() {
 	local expected="$1" start
-	start="$(wc -c <"$work/ground.log")"
-	printf '%s\n' 'param get cmd_invoked' 'param get cmd_failed' >&3
-	for _ in {1..120}; do
+	for _ in {1..12}; do
+		start="$(wc -c <"$work/ground.log")"
+		printf '%s\n' 'param get cmd_invoked' 'param get cmd_failed' >&3
+		sleep 1
 		tail -c "+$((start + 1))" "$work/ground.log" >"$work/invoked.log"
 		if grep -Eq "cmd_invoked = $expected([^0-9]|$)" "$work/invoked.log" &&
 			grep -Eq 'cmd_failed = 0([^0-9]|$)' "$work/invoked.log"; then
 			return 0
 		fi
-		sleep 0.1
 	done
 	cat "$work/invoked.log"
 	fail "the ground node did not receive exactly $expected commands"

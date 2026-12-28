@@ -222,6 +222,7 @@ def interruptions(board, ground, image, output):
             reply = ground.run(command, timeout=600)
             board.wait_for("@HIL_CUT ", timeout=30)
             boot = board.wait_for("@READY ", timeout=60)
+            board.settle()
             if not boot.startswith(operation):
                 raise RuntimeError(f"Wrong reset boundary: {boot[:120]}")
             board.run("")

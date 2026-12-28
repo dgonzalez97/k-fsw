@@ -45,13 +45,12 @@ fi
 # The bus has to be away for this case to mean anything. Put it back the way it
 # was found, because a later case that needs it up should not have to know this
 # one ran.
-restore=""
 if ip link show "$interface" >/dev/null 2>&1; then
 	state="$(ip -details link show "$interface" | awk '/can state/ {print $3; exit}')"
 	if [[ "$state" == "ERROR-ACTIVE" ]]; then
-		if sudo -n /usr/local/sbin/kfsw-can "${KFSW_CAN_BITRATE:-500000}" down >/dev/null 2>&1; then
-			restore="${KFSW_CAN_BITRATE:-500000}"
-			trap 'sudo -n /usr/local/sbin/kfsw-can "$restore" normal >/dev/null 2>&1 || true' EXIT
+		# Down and up keep the bitrate and the other settings of the link.
+		if sudo -n /usr/sbin/ip link set "$interface" down >/dev/null 2>&1; then
+			trap 'sudo -n /usr/sbin/ip link set "$interface" up >/dev/null 2>&1 || true' EXIT
 		else
 			skip "$interface is acknowledging and it cannot be taken down here"
 		fi

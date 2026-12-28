@@ -206,7 +206,12 @@ for case_name in watchdog health mcuboot golden-auto golden-hang-trial \
 	can-mesh) script="$hil/can-mesh-smoke.sh" ;;
 	esac
 	tools=(openocd python3)
-	[[ "$shape" == board-can ]] && tools+=(ip)
+	if [[ "$shape" == board-can ]]; then
+		tools+=(ip)
+		# Saved serial routes would outrank the CAN image's own.
+		"$hil/resources/clear-parameters.sh" ||
+			echo "BOARD: $case_name: the saved parameters were not cleared"
+	fi
 	need "$case_name" "$script" "${tools[@]}" || continue
 	run_case "$case_name" 'reflashes L496 firmware; MCUboot and Golden cases rewrite bootloader or recovery slots' \
 		"$script" ${args[@]+"${args[@]}"}

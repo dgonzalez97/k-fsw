@@ -58,6 +58,12 @@ if [[ $# -gt 0 && "$1" != -* ]]; then
 			fi
 		done < <("$KFSW_HIL_DIR/preflight.sh" --export)
 	fi
+	if [[ "$shape" == board || "$shape" == board-can ]]; then
+		# A board that is not running a flight image has no snapshot to delete
+		# through its console, and the first case flashes it.
+		"$KFSW_HIL_DIR/resources/clear-parameters.sh" ||
+			echo "ROBOT: the saved parameters were not cleared"
+	fi
 elif [[ $# -eq 0 ]]; then
 	# Running every suite on a desk that cannot serve them wastes bench time,
 	# so say what this one can do instead of trying everything.

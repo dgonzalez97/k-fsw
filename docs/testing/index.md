@@ -548,9 +548,10 @@ derived from those manifests. Script IDs must exactly equal the IDs from
 verification records naming that catalogued script path; missing and unbacked
 IDs are rejected. A `test: none` gap stays a gap.
 
-Discovery excludes six shell helpers, relative to `tests/hil`: `run.sh`,
+Discovery excludes seven shell helpers, relative to `tests/hil`: `run.sh`,
 `preflight.sh`, `shapes.sh`, `resources/board.sh`,
-`stm32/nucleo-l496zg/can-up.sh` and `fwu/can-images.sh`. The Python
+`resources/clear-parameters.sh`, `stm32/nucleo-l496zg/can-up.sh` and
+`fwu/can-images.sh`. The Python
 `software-preflight.py`, `resources/Ground.py` and `resources/4800baud_link.py`
 are infrastructure too. New `.sh` and `.py` files in the declared roots need
 entries unless they are reviewed infrastructure exclusions. Register additional

@@ -20,6 +20,8 @@ build_image=yes
 
 cleanup()
 {
+	# Leave no snapshot: the next image would boot with this one's routes.
+	[[ -n "$serial_stty" ]] && printf 'param clear\r\n' >"$debug_serial" && sleep 1 || true
 	[[ -n "$capture_pid" ]] && kill "$capture_pid" 2>/dev/null || true
 	wait 2>/dev/null || true
 	[[ -n "$serial_stty" ]] && stty -F "$debug_serial" "$serial_stty" 2>/dev/null || true
@@ -102,7 +104,8 @@ printf '%s\r\n' "csp clock set $set_seconds" >"$debug_serial"
 wait_for "clock: " 20 || fail "the clock could not be set"
 sleep 2
 
-printf '%s\r\n' 'csp reboot 2 0000' >"$debug_serial"
+# The local command: the node refuses a reboot it sends to itself over CSP.
+printf '%s\r\n' "reboot ${KFSW_REBOOT_PIN:-0000}" >"$debug_serial"
 wait_for "reset_cause=software" 60 || fail "the board did not reset on command"
 wait_for "@READY " 60 || fail "the board did not come back"
 sleep 2

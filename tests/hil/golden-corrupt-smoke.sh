@@ -99,6 +99,11 @@ open(sys.argv[2], "wb").write(data)
 PYTHON
 openocd_run -c "reset halt" -c "flash erase_address $golden_offset 0x2F000" \
 	-c "program $work/golden-damaged.bin verify $golden_offset" -c "reset run"
+# Boot attempts live outside the image slots, so the count an earlier case left
+# behind would start Golden here. An erased store counts from the maximum.
+# An update still pending in slot 1 would replace the flight image as well.
+openocd_run -c "reset halt" -c "flash erase_address 0x080EF000 0x1000" \
+	-c "flash erase_address $slot1 0x58000"
 west flash -d "$root/../build/hil/golden-corrupt/flight" --runner openocd \
 	--cmd-pre-init "adapter serial $probe" >"$work/flash.log" 2>&1 ||
 	fail "could not flash the flight image; see $work/flash.log"

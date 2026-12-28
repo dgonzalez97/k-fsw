@@ -104,6 +104,9 @@ hang="$root/../build/hil/golden-hang/hang/zephyr/zephyr.signed.bin"
 	fail "the recovery image did not build; see $work/golden-build.log"
 "$root/tools/golden.sh" flash >"$work/golden-flash.log" 2>&1 ||
 	fail "the recovery image was not written; see $work/golden-flash.log"
+# Boot attempts live outside the image slots, so the count an earlier case left
+# behind would start Golden here. An erased store counts from the maximum.
+openocd_run -c "reset halt" -c "flash erase_address 0x080EF000 0x1000"
 west flash -d "$root/../build/hil/golden-hang/flight" --runner openocd \
 	--cmd-pre-init "adapter serial $probe" >"$work/flash.log" 2>&1 ||
 	fail "could not flash the flight image; see $work/flash.log"
@@ -121,7 +124,9 @@ openocd_run -c "reset halt" -c "flash erase_address 0x08068000 0x58000" \
 capture 60 "@READY" >"$work/second-boot.log" || true
 request="mcuboot request_upgrade"
 [[ "$mode" == confirmed ]] && request="mcuboot request_upgrade permanent"
-board "golden attempts $budget;$request;kernel reboot cold" >"$work/request.log" || true
+board "golden attempts $budget;$request;reboot ${KFSW_REBOOT_PIN:-0000}" >"$work/request.log" || true
+grep -q "rebooting in" "$work/request.log" ||
+	fail "the board did not accept the reboot; see $work/request.log"
 
 if [[ "$mode" == trial ]]; then
 	capture "$((reset_s + 60))" "@READY" >"$work/revert.log" || true
@@ -137,6 +142,9 @@ if [[ "$mode" == trial ]]; then
 fi
 
 # Capture the primary after the swap has completed, while the CPU is spinning.
+capture 60 "Jumping to the first image slot" >"$work/swap.log" || true
+grep -q "Jumping to the first image slot" "$work/swap.log" ||
+	fail "the swap to the hang image did not finish; see $work/swap.log"
 openocd_run -c "halt" -c "dump_image $work/slot0-before.bin 0x08010000 0x58000" -c "resume"
 # Each hang costs one watchdog period; the next startup selects Golden in place.
 capture "$(((budget + 3) * reset_s + 60))" "image=golden" >"$work/recovery.log" || true

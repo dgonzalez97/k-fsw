@@ -64,6 +64,12 @@ install_baseline()
 	# west flash on the sysbuild directory writes the bootloader and the
 	# primary slot by sector, so the golden region and the filesystem below
 	# it are left alone. A whole-chip erase would take both with it.
+	# Boot attempts live outside the image slots, so the count an earlier case
+	# left behind would start Golden here. An erased store counts from the
+	# maximum.
+	openocd -f "$ZEPHYR_BASE/boards/st/nucleo_l496zg/support/openocd.cfg" \
+		-c "adapter serial $KFSW_STLINK_SERIAL" -c "init" -c "reset halt" \
+		-c "flash erase_address 0x080EF000 0x1000" -c "shutdown"
 	kfsw_west_flash -d "$out/before" --runner openocd
 
 	local console="$KFSW_SERIAL"
