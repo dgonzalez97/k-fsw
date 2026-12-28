@@ -658,7 +658,10 @@ static void start_housekeeping(struct startup *startup)
 	struct kfsw_hk_stats hk_status;
 
 	(void)kfsw_hk_get_stats(&hk_status);
-	if (hk_status.last_load_error != 0) {
+	if (hk_status.last_load_error == -EAGAIN) {
+		/* Startup must not depend on another node; the HK thread asks it. */
+		kfsw_log_info("HK: saved reports wait for another node");
+	} else if (hk_status.last_load_error != 0) {
 		startup->failures++;
 		kfsw_log_error("HK restore failed (%d); using defaults", hk_status.last_load_error);
 	}

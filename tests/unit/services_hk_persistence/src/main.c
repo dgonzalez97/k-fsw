@@ -23,6 +23,8 @@
  */
 int kfsw_hk_persist_save(void);
 int kfsw_hk_persist_load(void);
+bool kfsw_hk_restore_pending(void);
+void kfsw_hk_persist_resolve(void);
 
 static uint16_t counter_u16 = 0x1234U;
 static uint32_t counter_u32 = 0xAABBCCDDU;
@@ -435,7 +437,7 @@ ZTEST(kfsw_hk_persistence, test_a_version_one_file_is_still_read)
 }
 
 /* An unknown version is refused. */
-ZTEST(kfsw_hk_persistence, test_a_version_four_file_is_refused)
+ZTEST(kfsw_hk_persistence, test_a_version_five_file_is_refused)
 {
 	uint8_t blob[256];
 	size_t size;
@@ -444,7 +446,7 @@ ZTEST(kfsw_hk_persistence, test_a_version_four_file_is_refused)
 	zassert_ok(kfsw_hk_persist_save(), "the definitions were not saved");
 	size = read_file(blob, sizeof(blob));
 
-	blob[4] = 4U;
+	blob[4] = 5U;
 	restart_with(blob, size);
 
 	zassert_equal(kfsw_hk_persist_load(), -EPROTONOSUPPORT,
@@ -685,4 +687,175 @@ ZTEST(kfsw_hk_persistence, test_class_survives_snapshot_and_bad_class_is_refused
 	restart_with(saved, size);
 	zassert_equal(kfsw_hk_persist_load(), -ERANGE);
 	zassert_equal(kfsw_hk_get_class(0, &cls), -ENOENT);
+}
+
+/* Another node, which answers or stays silent, and counts how often it is asked. */
+#define OTHER_NODE 17U
+static bool other_answers;
+static unsigned int other_asked;
+
+int __wrap_kfsw_param_remote_visit_until(uint16_t node, kfsw_param_visitor_t visitor, void *context,
+					 int64_t deadline)
+{
+	const struct kfsw_param_info info = {
+		.node = node,
+		.id = KFSW_PARAM_ID(1U, 0x00),
+		.table = 1U,
+		.array_size = 1U,
+		.type = KFSW_PARAM_U32,
+		.name = "other_u32",
+	};
+
+	ARG_UNUSED(deadline);
+	other_asked++;
+	if (!other_answers) {
+		return -ETIMEDOUT;
+	}
+	(void)visitor(&info, context);
+	return 0;
+}
+
+static size_t save_remote_report(uint8_t *saved, size_t size)
+{
+	const struct kfsw_hk_entry entries[] = {
+		{.node = KFSW_HK_NODE_LOCAL, .param_id = KFSW_PARAM_ID(TEST_TABLE, 0x00)},
+		{.node = OTHER_NODE, .param_id = KFSW_PARAM_ID(1U, 0x00)},
+	};
+
+	other_answers = true;
+	zassert_ok(kfsw_hk_define(0U, entries, ARRAY_SIZE(entries)));
+	return read_file(saved, size);
+}
+
+static void seal(uint8_t *blob, size_t size)
+{
+	sys_put_be32(0U, &blob[8]);
+	sys_put_be32(crc32_ieee(blob, size), &blob[8]);
+}
+
+/* What an image before version 4 saved: the same entries without a width. */
+static size_t without_widths(uint8_t *blob, size_t size)
+{
+	const size_t entries = 12U + 17U;
+
+	zassert_equal(size, entries + 2U * 6U);
+	memmove(&blob[entries + 4U], &blob[entries + 6U], 4U);
+	size = entries + 2U * 4U;
+	blob[4] = 3U;
+	seal(blob, size);
+	return size;
+}
+
+static void check_remote_report(void)
+{
+	struct kfsw_hk_entry read_back[CONFIG_KFSW_HK_ENTRIES];
+	struct kfsw_hk_sample sample;
+	size_t count = ARRAY_SIZE(read_back);
+
+	zassert_ok(kfsw_hk_get_definition(0U, read_back, &count));
+	zassert_equal(count, 2U);
+	zassert_equal(read_back[1].node, OTHER_NODE);
+	other_answers = false;
+	zassert_ok(kfsw_hk_collect(0U));
+	zassert_ok(kfsw_hk_get(0U, 0U, &sample));
+	zassert_equal(sample.length, KFSW_HK_HEADER_SIZE + 2U + 4U, "a width was lost");
+}
+
+/* A restart must not wait for another node, or a silent one stops startup. */
+ZTEST(kfsw_hk_persistence, test_a_remote_report_comes_back_without_asking_the_node)
+{
+	uint8_t saved[256];
+	size_t size = save_remote_report(saved, sizeof(saved));
+
+	zassert_equal(saved[4], 4U);
+	restart_with(saved, size);
+	other_answers = false;
+	other_asked = 0U;
+	zassert_ok(kfsw_hk_persist_load());
+	zassert_equal(other_asked, 0U, "startup asked another node");
+	zassert_false(kfsw_hk_restore_pending());
+	check_remote_report();
+}
+
+/* An older image can still read the file as long as no report needs a width. */
+ZTEST(kfsw_hk_persistence, test_local_reports_keep_the_older_format)
+{
+	uint8_t saved[256];
+
+	define_report(0U);
+	(void)read_file(saved, sizeof(saved));
+	zassert_equal(saved[4], 3U);
+}
+
+ZTEST(kfsw_hk_persistence, test_an_older_remote_report_is_finished_after_startup)
+{
+	struct kfsw_hk_stats stats;
+	uint8_t saved[256];
+	uint8_t after[256];
+	size_t size = without_widths(saved, save_remote_report(saved, sizeof(saved)));
+
+	restart_with(saved, size);
+	other_answers = false;
+	other_asked = 0U;
+	zassert_equal(kfsw_hk_persist_load(), -EAGAIN);
+	zassert_equal(other_asked, 0U, "startup asked another node");
+	zassert_true(kfsw_hk_is_ready());
+	zassert_true(kfsw_hk_restore_pending());
+
+	/* No answer yet: keep the file and try again later. */
+	kfsw_hk_persist_resolve();
+	zassert_equal(other_asked, 1U);
+	zassert_true(kfsw_hk_restore_pending());
+	zassert_equal(read_file(after, sizeof(after)), size);
+	zassert_mem_equal(after, saved, size);
+
+	other_answers = true;
+	kfsw_hk_persist_resolve();
+	zassert_false(kfsw_hk_restore_pending());
+	kfsw_hk_get_stats(&stats);
+	zassert_equal(stats.last_load_error, 0);
+	zassert_false(stats.settings_dirty);
+	(void)read_file(after, sizeof(after));
+	zassert_equal(after[4], 4U, "the next restart would ask the node again");
+	check_remote_report();
+}
+
+/* Settings changed while the node was away are the newer ones. */
+ZTEST(kfsw_hk_persistence, test_a_change_replaces_a_waiting_restore)
+{
+	uint8_t saved[256];
+	size_t size = without_widths(saved, save_remote_report(saved, sizeof(saved)));
+
+	for (int save = 0; save < 2; save++) {
+		struct kfsw_hk_entry read_back[CONFIG_KFSW_HK_ENTRIES];
+		size_t count = ARRAY_SIZE(read_back);
+
+		restart_with(saved, size);
+		zassert_equal(kfsw_hk_persist_load(), -EAGAIN);
+		if (save == 0) {
+			const struct kfsw_hk_entry local = {
+				.param_id = KFSW_PARAM_ID(TEST_TABLE, 0x02)};
+
+			zassert_equal(kfsw_hk_define(1U, &local, 1U), KFSW_HK_APPLIED_UNSAVED);
+		} else {
+			zassert_ok(kfsw_hk_save());
+		}
+		other_asked = 0U;
+		kfsw_hk_persist_resolve();
+		zassert_equal(other_asked, 0U);
+		zassert_equal(kfsw_hk_get_definition(0U, read_back, &count), -ENOENT);
+		zassert_ok(kfsw_hk_save());
+	}
+}
+
+ZTEST(kfsw_hk_persistence, test_a_saved_width_of_zero_is_refused)
+{
+	uint8_t saved[256];
+	size_t size = save_remote_report(saved, sizeof(saved));
+
+	sys_put_be16(0U, &saved[size - 2U]);
+	seal(saved, size);
+	restart_with(saved, size);
+	zassert_equal(kfsw_hk_persist_load(), -EBADMSG);
+	zassert_false(kfsw_hk_restore_pending());
 }

@@ -32,6 +32,7 @@ FAKE_VALUE_FUNC(int, __wrap_kfsw_param_remote_get_many_until, uint16_t, const ch
 static uint16_t offered_ids[17];
 static char offered_names[17][16];
 static size_t offered_count;
+static enum kfsw_param_type offered_type = KFSW_PARAM_U32;
 static uint32_t handed_values[17];
 
 static int offer_parameters(uint16_t node, kfsw_param_visitor_t visitor, void *context,
@@ -46,7 +47,7 @@ static int offer_parameters(uint16_t node, kfsw_param_visitor_t visitor, void *c
 			.table = (uint8_t)(offered_ids[index] >> 8),
 			.offset = (uint8_t)offered_ids[index],
 			.array_size = 1U,
-			.type = KFSW_PARAM_U32,
+			.type = offered_type,
 			.name = name,
 		};
 
@@ -107,6 +108,7 @@ static void reset_fakes(void *fixture)
 	memset(offered_ids, 0, sizeof(offered_ids));
 	memset(handed_values, 0, sizeof(handed_values));
 	offered_count = 0U;
+	offered_type = KFSW_PARAM_U32;
 
 	(void)kfsw_hk_clear(REPORT_ID);
 	zassert_ok(kfsw_hk_init());
@@ -207,6 +209,24 @@ ZTEST(services_hk_remote, test_node_short_of_values_leaves_the_sample_incomplete
 	 */
 	zassert_equal(after.entries_failed - before.entries_failed, 0U,
 		      "a value that was never listed is reported by the flag, not the counter");
+}
+
+/* A value that grew with the node's new image would not fit its place. */
+ZTEST(services_hk_remote, test_value_with_another_width_is_not_read)
+{
+	struct kfsw_hk_sample sample;
+
+	define_report(1U);
+	offered_ids[0] = FIRST_ID;
+	offered_count = 1U;
+	offered_type = KFSW_PARAM_U64;
+	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = offer_parameters;
+	__wrap_kfsw_param_remote_get_many_until_fake.custom_fake = hand_values;
+
+	zassert_ok(kfsw_hk_collect(REPORT_ID));
+	zassert_ok(kfsw_hk_get(REPORT_ID, 0U, &sample));
+	zassert_equal(__wrap_kfsw_param_remote_get_many_until_fake.call_count, 0U);
+	zassert_equal(sample.flags & KFSW_HK_FLAG_INCOMPLETE, KFSW_HK_FLAG_INCOMPLETE);
 }
 
 ZTEST(services_hk_remote, test_read_failure_after_listing_still_counts_the_entries)
