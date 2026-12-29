@@ -51,7 +51,7 @@ manifest:
 
     - name: kfsw-modules
       remote: kfsw
-      revision: eb704066a4d9da7e2e4e672b26b91e1c11d17d8b
+      revision: 6c011196e522601606f6d750a91754ce978a8a5d
       path: kfsw-modules
 
     - name: libcsp
