@@ -339,18 +339,23 @@ ZTEST(param_retry, test_deadline_limits_attempts)
 }
 
 /* The budget housekeeping gives a node is as long as one receive limit. */
-ZTEST(param_retry, test_a_lost_reply_leaves_time_to_ask_again)
+ZTEST(param_retry, test_lost_replies_leave_time_to_ask_again)
 {
-	int64_t start = k_uptime_get();
-	uint32_t previous = resend_count();
+	/* Half of the budget, then half of what is left. */
+	const int64_t spent[] = {0, CONFIG_KFSW_PARAM_TIMEOUT_MS / 2,
+				 CONFIG_KFSW_PARAM_TIMEOUT_MS * 3 / 4};
 
 	mode = LOSS_TAKES_THE_WAIT;
-	losses = 1;
-	zassert_ok(read_pair(start + CONFIG_KFSW_PARAM_TIMEOUT_MS));
-	zassert_equal(pulls, 2);
-	zassert_equal(resend_count() - previous, 1);
-	zassert_between_inclusive(k_uptime_get() - start, CONFIG_KFSW_PARAM_TIMEOUT_MS / 2 - 5,
-				  CONFIG_KFSW_PARAM_TIMEOUT_MS / 2 + 20);
+	for (losses = 0; losses < ARRAY_SIZE(spent); losses++) {
+		int64_t start = k_uptime_get();
+		uint32_t previous = resend_count();
+
+		pulls = 0;
+		zassert_ok(read_pair(start + CONFIG_KFSW_PARAM_TIMEOUT_MS));
+		zassert_equal(pulls, losses + 1U);
+		zassert_equal(resend_count() - previous, losses);
+		zassert_within(k_uptime_get() - start, spent[losses], 20);
+	}
 }
 
 ZTEST(param_retry, test_answers_are_not_retried)
