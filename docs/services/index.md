@@ -770,11 +770,12 @@ kfsw:~$ param listall 2
 A named read asks the node for that one descriptor and then the value. A node
 that doesn't answer the lookup is read by downloading its whole descriptor
 list. The list is downloaded one indexed descriptor at a time and checked with
-a table CRC, so a failed download leaves no partial cache.
-`CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS` (10000 ms) limits the download of one
-table's descriptors, and so how long the shell waits for a node that does not
-answer. `testbench/profiles/nucleo-testbench.conf` raises it to 40000 ms, because
-a listing takes about 35 s over that bench's 57600 baud radio.
+a table CRC, so a failed download leaves no partial cache. A request that gets
+no reply within `CONFIG_KFSW_PARAM_TIMEOUT_MS` is sent again, up to three times
+for a list entry and twice for a name, so one lost packet does not cost the
+table. `CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS` (10000 ms) limits the download of one
+table's descriptors. `testbench/profiles/nucleo-testbench.conf` raises it to
+40000 ms, because a listing takes about 35 s over that bench's 57600 baud radio.
 
 The cache holds `CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE` descriptors. Value requests
 are handled by a worker thread; when its queue is full the request is dropped
@@ -788,9 +789,9 @@ snapshot. Other errors return at once. Remote writes are single-shot.
 
 On the requesting node, read-only `param_read_resends` (table 26, offset `0x20`,
 wire ID `0x1a20`) counts extra request packets sent during read retries,
-including descriptor requests. It starts at zero each boot, saturates at
-`4294967295` and survives service restarts. It does not tell request loss from
-reply loss, congestion or server drops. FWU's `resent` count is separate.
+including descriptor and table requests. It starts at zero each boot, saturates
+at `4294967295` and survives service restarts. It does not tell request loss
+from reply loss, congestion or server drops. FWU's `resent` count is separate.
 
 Each node validates the complete remote write before applying it. A request
 containing a fallible scalar must contain exactly one value, including repeated

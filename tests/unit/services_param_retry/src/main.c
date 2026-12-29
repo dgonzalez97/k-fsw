@@ -317,7 +317,8 @@ ZTEST(param_retry, test_descriptor_requests_on_retry_are_counted)
 	zassert_equal(list_requests, 4);
 	zassert_equal(pulls, 1);
 	zassert_equal(sends, 7);
-	zassert_equal(resend_count() - previous, 5);
+	/* One lookup and one list request were sent twice. */
+	zassert_equal(resend_count() - previous, 2);
 	zassert_equal(values[0].scalar.u32, 42);
 	zassert_equal(values[1].scalar.u32, 84);
 	zassert_equal(opened, closed);
@@ -374,16 +375,18 @@ ZTEST(param_retry, test_answers_are_not_retried)
 	struct kfsw_param_value value;
 	unsigned int previous_sends;
 
-	/* The list leaves out former names, so an unknown name is asked for once. */
+	/* The list leaves out former names, so an unknown name is asked for. This node
+	 * does not answer, which may be a lost packet, so it is asked twice.
+	 */
 	mode = DISCOVERY_RETRY;
 	zassert_equal(kfsw_param_remote_get(PEER, name, &value), -ENOENT);
-	zassert_equal(lookups, 1);
+	zassert_equal(lookups, 2);
 	zassert_equal(list_requests, 0);
 	previous_sends = sends;
 	mode = DENIED;
 	zassert_equal(kfsw_param_remote_get(PEER + 1U, "a", &value), -EACCES);
 	zassert_equal(sends, previous_sends);
-	zassert_equal(resend_count(), previous);
+	zassert_equal(resend_count(), previous + 1U);
 }
 
 ZTEST(param_retry, test_partial_attempts_do_not_combine)

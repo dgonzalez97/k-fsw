@@ -74,7 +74,7 @@ that image and nobody can reach the console of a node in orbit.
 
 A registered command is an entry in the command service: a name, a numeric ID,
 up to four typed arguments and a typed result. The registry is a static array
-of `CONFIG_KFSW_COMMAND_MAX_COMMANDS` entries (16 by default), fixed once
+of `CONFIG_KFSW_COMMAND_MAX_COMMANDS` entries (32 by default), fixed once
 startup ends. A composition whose definition sets exceed that count fails
 startup with `-ENOSPC`.
 
