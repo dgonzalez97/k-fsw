@@ -107,8 +107,9 @@
         },
         {
           "kind": "software",
-          "test": "none",
-          "reason": "mcuboot_hook.test_real_signed_golden_selection: exercise real bootutil_img_validate and execution address selection together; current hook signature validation is mocked."
+          "test": "tests/unit/platform_mcuboot_swap/src/main.c",
+          "suite": "mcuboot_swap",
+          "case": "test_real_signed_golden_selection"
         },
         {
           "kind": "physical",
@@ -231,8 +232,9 @@
       "verification": [
         {
           "kind": "software",
-          "test": "none",
-          "reason": "mcuboot_swap.test_trial_revert_and_confirm: exercise real MCUboot trailer transitions and offset swaps; application API mocks cannot verify them."
+          "test": "tests/unit/platform_mcuboot_swap/src/main.c",
+          "suite": "mcuboot_swap",
+          "case": "test_trial_revert_and_confirm"
         },
         {
           "kind": "physical",
@@ -547,8 +549,9 @@
       "verification": [
         {
           "kind": "software",
-          "test": "none",
-          "reason": "mcuboot_swap.test_resume_before_golden_choice: cut each offset-swap/revert phase and verify resumption before hook selection; boot_go is mocked by current hook tests."
+          "test": "tests/unit/platform_mcuboot_swap/src/main.c",
+          "suite": "mcuboot_swap",
+          "case": "test_resume_before_golden_choice"
         },
         {
           "kind": "physical",
