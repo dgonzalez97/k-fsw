@@ -1540,7 +1540,7 @@ reference that outlives a reset.
 | Region | Where | Image starts at |
 | --- | --- | --- |
 | `slot0` | `slot0_partition` | the partition start |
-| `slot1` | `slot1_partition` | `kfsw_fwu_slot_write_offset()`, one sector in |
+| `slot1` | `slot1_partition` | the partition start for the previous image a swap left there, else `kfsw_fwu_slot_write_offset()`, one sector in, for an uploaded one |
 | `golden` | the `kfsw,golden-partition` node | the partition start |
 
 The storage partition is not a region: it changes with every ordinary write.
