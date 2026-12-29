@@ -36,8 +36,12 @@ west twister \
 	--testsuite-root "$KFSW_ROOT/kfsw-modules/tests" \
 	"${cache_args[@]}" "$@"
 
-recovery_build="$(find "$twister_out_dir" -type d -path '*/kfsw.services.fwu.recovery' -print -quit)"
-if [[ -n "$recovery_build" ]]; then
+# A split run leaves an empty directory for each suite that another part builds,
+# so look for the build itself.
+recovery_config="$(find "$twister_out_dir" -type f \
+	-path '*/kfsw.services.fwu.recovery/zephyr/.config' -print -quit)"
+if [[ -n "$recovery_config" ]]; then
+	recovery_build="${recovery_config%/zephyr/.config}"
 	echo "UNIT: FWU recovery guards and restart"
 	started=$SECONDS
 	python3 "$KFSW_REPO_DIR/tests/unit/services_fwu/check_recovery.py" "$recovery_build"

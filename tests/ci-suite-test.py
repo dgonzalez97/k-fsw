@@ -106,6 +106,24 @@ class Suites(unittest.TestCase):
             self.assertIn(message, result.stdout)
         self.assertEqual(run('check', none, none).returncode, 1)
 
+    def test_recovery_check_runs_only_where_its_build_is(self):
+        self.script(self.repo / 'tools/_common.sh', 'KFSW_ROOT="$(dirname "$KFSW_REPO_DIR")"')
+        self.stub('tests/unit/services_fwu/check_recovery.py')
+        suite = self.root / 'build/twister/native/kfsw.services.fwu.recovery'
+        self.script(self.binary / 'west', f'mkdir -p {suite}')
+        result = self.run_script('unit.sh', '--subset', '1/4')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('NOT RUN', result.stdout)
+        self.assertEqual(self.trace(), [])
+        self.assertEqual(self.run_script('unit.sh').returncode, 1)
+
+        self.script(self.binary / 'west', f'mkdir -p {suite}/zephyr; echo > {suite}/zephyr/.config')
+        for args in ((), ('--subset', '2/4')):
+            result = self.run_script('unit.sh', *args)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual(self.trace(),
+                             [f'tests/unit/services_fwu/check_recovery.py {suite}'])
+
     def test_selection(self):
         stages = ('build', 'metrics', 'quality', 'unit', 'coverage', 'integration', 'csp-v1',
                   'valgrind', 'robot', 'docs', 'board')
