@@ -104,6 +104,27 @@ ZTEST(journal_store, test_table_scrub_and_limits_sources_survive_reopen)
 	}
 }
 
+ZTEST(journal_store, test_next_record_by_sequence)
+{
+	struct kfsw_journal_record record;
+	uint64_t sequence = 0U;
+
+	zassert_equal(kfsw_journal_store_get_after(&store, 0U, &record), -ENOENT);
+	for (unsigned int i = 0; i < 11; i++) {
+		(void)append(i, 1);
+	}
+	/* Eight are held, so the first three are gone. */
+	for (unsigned int i = 3; i < 11; i++) {
+		zassert_ok(kfsw_journal_store_get_after(&store, sequence, &record));
+		zassert_equal(record.event.id, i);
+		sequence = record.sequence;
+	}
+	zassert_equal(kfsw_journal_store_get_after(&store, sequence, &record), -ENOENT);
+	zassert_equal(kfsw_journal_store_get_after(&store, UINT64_MAX, &record), -ENOENT);
+	store.ready = false;
+	zassert_equal(kfsw_journal_store_get_after(&store, 0U, &record), -ENODEV);
+}
+
 ZTEST(journal_store, test_unknown_sources_are_corrupt_even_with_a_valid_crc)
 {
 	static const uint16_t invalid_sources[] = {0U, 11U, 200U};

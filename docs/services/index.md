@@ -489,7 +489,7 @@ one disappears. Text and dictionary wire encoding are unchanged.
 `log_history_lost` counts ordinary retention replacements and `log_evidence_lost`
 counts protected replacements; both are read-only saturating parameters.
 `log_dropped` still counts runtime filtering. The local history prints both
-replacement counters. Retained header version 3 validates this layout; an old
+replacement counters. Retained header version 4 validates this layout; an old
 header, image mismatch or bad CRC starts an empty history. These counters
 survive only as long as that retained header does.
 
@@ -557,7 +557,7 @@ kfsw-ground# journal remote 1 10     # newest 10 journal records
 ```
 
 Reads are bounded (1 to 32 records), do not remove anything, and do not need
-UTC. A node that does not answer within `CONFIG_KFSW_LOG_REMOTE_TIMEOUT_MS`
+UTC. An event saved during a journal read does not shift or skip records. A node that does not answer within `CONFIG_KFSW_LOG_REMOTE_TIMEOUT_MS`
 (3000 ms) is logged as a warning.
 
 The serving node's `log_remote_format` parameter picks how messages travel.
@@ -610,8 +610,9 @@ readable, and sequence numbers continue rather than restarting. The ring
 carries a magic, a version, the depth, the record size and a CRC32, all
 checked on first use, together with an identity of the running image, since
 a package points into it. A ring that does not belong to the running image
-starts clean, and a record whose slot disagrees reads as missing. A power
-cycle clears the ring. Set the option to `n` for a ring that always starts
+starts clean. Each record has its own CRC32, also checked on first use: one
+that was damaged, or was being written when the reset came, is dropped and the
+others stay. A power cycle clears the ring. Set the option to `n` for a ring that always starts
 empty.
 
 ## Parameters

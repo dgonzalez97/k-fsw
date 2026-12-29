@@ -15,3 +15,11 @@ tests:
   kfsw.services.journal_queue.evidence16:
     platform_allow: [native_sim/native/64]
     extra_configs: [CONFIG_KFSW_JOURNAL_EVIDENCE_DEPTH=16]
+  kfsw.services.journal_queue.remote:
+    platform_allow: [native_sim/native/64]
+    extra_configs:
+      - CONFIG_KFSW_CSP=y
+      - CONFIG_KFSW_CSP_ADDRESS=7
+      - CONFIG_KFSW_CSP_KISS_UART=n
+      - CONFIG_KFSW_LOG_HISTORY=y
+      - CONFIG_KFSW_LOG_REMOTE=y
