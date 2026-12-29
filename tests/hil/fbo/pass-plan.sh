@@ -122,7 +122,7 @@ wait_for "$work/ground.log" 'storage info' || fail 'the board did not list what 
 printf '%s\n' "remexec $board_node run \"storage info\"" >&3
 wait_for "$work/ground.log" 'mount_point: /kfsw' || fail 'an offered command returned nothing'
 wait_for "$work/ground.log" 'status: ok' || fail 'an offered command did not report ok'
-printf '%s\n' "remexec $board_node run \"reboot 0000\"" >&3
+printf '%s\n' "remexec $board_node run \"reboot 1234\"" >&3
 wait_for "$work/ground.log" 'not offered' ||
 	fail 'a command outside the allowlist was not refused'
 

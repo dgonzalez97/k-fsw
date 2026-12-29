@@ -105,7 +105,7 @@ wait_for "clock: " 20 || fail "the clock could not be set"
 sleep 2
 
 # The local command: the node refuses a reboot it sends to itself over CSP.
-printf '%s\r\n' "reboot ${KFSW_REBOOT_PIN:-0000}" >"$debug_serial"
+printf '%s\r\n' "reboot ${KFSW_REBOOT_PIN:-1234}" >"$debug_serial"
 wait_for "reset_cause=software" 60 || fail "the board did not reset on command"
 wait_for "@READY " 60 || fail "the board did not come back"
 sleep 2

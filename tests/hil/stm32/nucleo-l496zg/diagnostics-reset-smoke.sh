@@ -165,7 +165,7 @@ count_before="$(param_value boot_count)"
 say 'param save' 3
 
 # The local command: the node refuses a reboot it sends to itself over CSP.
-say "reboot ${KFSW_REBOOT_PIN:-0000}" 2
+say "reboot ${KFSW_REBOOT_PIN:-1234}" 2
 wait_for "reset_cause=software" 60 || fail "the board did not reset on command"
 wait_for "@READY " 60 || fail "the board did not come back"
 sleep 2

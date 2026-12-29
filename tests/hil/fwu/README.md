@@ -63,7 +63,7 @@ python k-fsw/tests/hil/fwu/can-update.py \
 `KFSW_DEBUG_SERIAL` must be the ST-LINK `/dev/serial/by-id/...` path. The output
 directory must be new. This fixture's ground overlay provides 2 MiB of LittleFS
 space for the candidate and readbacks; the board's storage geometry is unchanged.
-Use `--reboot-pin` if the board's PIN differs from `0000`. The ground profile
+Use `--reboot-pin` if the board's PIN differs from `1234`. The ground profile
 uses 1,000 clock ticks per second for SocketCAN's transmit-completion polling.
 
 `can-up.sh` sets `can0`'s `txqueuelen` to 1000 and checks the value before

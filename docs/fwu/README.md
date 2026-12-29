@@ -81,7 +81,7 @@ sequenceDiagram
     OP->>GND: fwu_lite validate 2
     GND->>NODE: VERIFY
     NODE->>NODE: read slot 1 back, check CRC32 and SHA-256
-    OP->>GND: fwu_lite flash 2
+    OP->>GND: fwu_lite flash 2 1234
     GND->>NODE: START_FLASHING
     NODE->>NODE: request a trial swap, refill the boot budget
     OP->>NODE: csp reboot 2 pin
@@ -153,13 +153,13 @@ From the ground, upload the **Golden-linked** `zephyr.signed.bin`, built with
 ```text
 fwu_lite send <node> /absolute/path/to/golden/zephyr.signed.bin
 fwu_lite validate <node>
-fwu_lite golden <node>
+fwu_lite golden <node> <pin>
 ```
 
-The last operation (lite opcode 7) checks B041 **activation** authority using
-transport-supplied node and actual ingress. It checks the owning transfer and
+The last operation (lite opcode 7) needs the PIN of the target node; the sender's
+node number and link do not matter. It checks the owning transfer and
 generation, and requires verified staging, confirmed flight, and no pending
-swap. Trial, pending activation, Golden itself, wrong ingress, unknown provenance,
+swap. Trial, pending activation, Golden itself, a wrong or missing PIN,
 wrong owner and stale transfer are refused. Upload alone never writes Golden.
 The FWU lock excludes upload, abort, slot readers and activation throughout
 validation and copying; flight slot0 is never written. This preserves a valid
@@ -337,7 +337,7 @@ On the flight console:
 
 ```text
 fwu status
-reboot 0000
+reboot 1234
 mcuboot
 ```
 
@@ -410,10 +410,14 @@ Then use the Linux KFSW console:
 fwu_lite send 2 /absolute/path/to/k-fsw/firmware.bin
 fwu_lite status 2
 fwu_lite validate 2
-fwu_lite flash 2
+fwu_lite flash 2 1234
 ```
 
 `send` reports receipt only. It does not validate, activate or reset the target.
+`flash` quotes the PIN of the target, `CONFIG_KFSW_NODE_PIN`. A node from v1.2.5
+or earlier, its Golden image included, has no PIN and ignores a request that
+quotes one: the sender then reports outcome-unknown. Leave the PIN out for such a
+node. A newer node refuses a request without it.
 `validate` independently reads stored bytes and checks CRC32 and SHA-256,
 leaving `verified`. `flash` requires that state and leaves `ready`; repeating
 it returns the same outcome without scheduling or counting another update.
@@ -515,7 +519,7 @@ sudo ip link set can0 txqueuelen 1000
 4. Schedule the swap:
 
    ```text
-   fwu_lite flash <node>
+   fwu_lite flash <node> <pin>
    ```
 
    The output is `Node <node> image ready; swap scheduled: yes`, then
@@ -532,7 +536,7 @@ sudo ip link set can0 txqueuelen 1000
    waits for its watchdog, about 20 s on the bench, and then MCUboot takes about
    40 s to swap the slots and start the application as a trial. Allow about a
    minute in total. `<pin>` is the node's reboot pin; the compiled default is
-   `0000`.
+   `1234`.
 
    Keep the bus quiet until the node answers again. On 20 November the ground
    polled housekeeping five times a second during the slower trial start. The

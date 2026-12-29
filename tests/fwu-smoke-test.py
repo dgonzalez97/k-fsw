@@ -415,8 +415,8 @@ class InterruptedEvidence(unittest.TestCase):
                                               None, None, None]
                 smoke.lite_transfer(source, target, path, 32, False)
                 commands = [call.args[0] for call in source.command.call_args_list]
-                self.assertEqual(commands[-3:], ['fwu_lite flash 16', 'fwu_lite validate 16',
-                                                 'fwu_lite flash 16'])
+                self.assertEqual(commands[-3:], ['fwu_lite flash 16 1234', 'fwu_lite validate 16',
+                                                 'fwu_lite flash 16 1234'])
                 self.assertEqual(target.command.call_args_list[-1].args[0], 'fwu_lite status')
 
 

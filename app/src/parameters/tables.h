@@ -62,15 +62,4 @@ uint16_t kfsw_system_boot_delay_ms(void);
 /** Application health reporting period in milliseconds, read from table 2. */
 uint16_t kfsw_system_app_report_ms(void);
 
-/** Longest reboot PIN, plus a terminator. */
-#define KFSW_SYSTEM_REBOOT_PIN_SIZE 9U
-
-/**
- * @brief Whether a supplied PIN matches the one this node accepts.
- *
- * The PIN is sent in clear text; it only protects against a wrong node number.
- * The comparison takes the same time whether it matches or not.
- */
-bool kfsw_system_reboot_pin_matches(const char *pin);
-
 #endif

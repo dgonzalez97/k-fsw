@@ -333,12 +333,12 @@ def lite_transfer(source, target, path, size, contacts, interruption=None):
     else:
         raise AssertionError('Upload did not finish within the bounded contact attempts')
     require(state[1] == 'receiving' and accepted == size, 'Upload implicitly verified or activated')
-    source.command('fwu_lite flash 16', r'Image activation (?:failed|outcome-unknown)')
+    source.command('fwu_lite flash 16 1234', r'Image activation (?:failed|outcome-unknown)')
     target.command('fwu_lite status', r'state: receiving')
     source.command('fwu_lite validate 16', r'Stored image verified; activation not requested', timeout=30)
     target.command('fwu_lite status', r'state: verified')
     source.command(
-        'fwu_lite flash 16',
+        'fwu_lite flash 16 1234',
         r'Node 16 activation accepted; swap scheduled: no|Image activation outcome-unknown',
         timeout=30)
     wait_state(target, 'fwu_lite status', 'ready')

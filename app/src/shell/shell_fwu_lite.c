@@ -133,12 +133,16 @@ static int cmd_flash(const struct shell *sh, size_t argc, char **argv)
 	uint16_t node;
 	int result;
 
-	ARG_UNUSED(argc);
 	result = resolve_transfer(sh, argv[1], &node, &status);
 	if (result == 0) {
 		const struct kfsw_fwu_handle handle = status.handle;
 
-		result = kfsw_fwu_lite_remote_activate(node, &handle, &status);
+		result = kfsw_fwu_lite_remote_activate(node, &handle, (argc > 2U) ? argv[2] : NULL,
+						       &status);
+	}
+	if (result == -EACCES) {
+		shell_error(sh, "Image activation refused: wrong pin, or another node's transfer");
+		return result;
 	}
 	if (result == -EINPROGRESS) {
 		shell_error(sh, "Image activation outcome-unknown; reconcile image and boot "
@@ -159,11 +163,16 @@ static int cmd_golden(const struct shell *sh, size_t argc, char **argv)
 {
 	struct kfsw_fwu_status status;
 	uint16_t node;
-	ARG_UNUSED(argc);
 	int result = resolve_transfer(sh, argv[1], &node, &status);
 	if (result == 0) {
 		const struct kfsw_fwu_handle handle = status.handle;
-		result = kfsw_fwu_lite_remote_golden(node, &handle, &status);
+		result = kfsw_fwu_lite_remote_golden(node, &handle, (argc > 2U) ? argv[2] : NULL,
+						     &status);
+	}
+	if (result == -EACCES) {
+		shell_error(sh,
+			    "Golden replacement refused: wrong pin, or another node's transfer");
+		return result;
 	}
 	if (result != 0) {
 		shell_error(sh, "Golden replacement failed (%d); inspect FWU evidence", result);
@@ -196,9 +205,11 @@ static int cmd_abort(const struct shell *sh, size_t argc, char **argv)
 
 SHELL_STATIC_SUBCMD_SET_CREATE(
 	fwu_lite_commands,
-	SHELL_CMD_ARG(golden, NULL, "Replace Golden from verified stage: golden <node>", cmd_golden, 2, 0),
+	SHELL_CMD_ARG(golden, NULL, "Replace Golden from verified stage: golden <node> [pin]",
+		      cmd_golden, 2, 1),
 	SHELL_CMD_ARG(abort, NULL, "Erase this sender's transfer: abort <node>", cmd_abort, 2, 0),
-	SHELL_CMD_ARG(flash, NULL, "Activate a validated image: flash <node>", cmd_flash, 2, 0),
+	SHELL_CMD_ARG(flash, NULL, "Activate a validated image: flash <node> [pin]", cmd_flash, 2,
+		      1),
 	SHELL_CMD_ARG(send, NULL, "Upload or resume: send <node> <path>", cmd_send, 3, 0),
 	SHELL_CMD_ARG(status, NULL, "Show local or owned remote progress: status [node]", cmd_status,
 		      1, 1),

@@ -116,25 +116,17 @@ static void reboot_work_handler(struct k_work *work)
 
 static K_WORK_DELAYABLE_DEFINE(reboot_work, reboot_work_handler);
 
-#if CONFIG_KFSW_GOLDEN
+/* A hosted node has no recovery image, but must know the command to send it. */
+#if CONFIG_KFSW_GOLDEN || CONFIG_ARCH_POSIX
 static int command_golden_enter(const struct kfsw_command_arg *args, size_t arg_count,
 				const struct kfsw_command_source *source,
 				struct kfsw_command_result *result)
 {
-	int outcome;
-
+	ARG_UNUSED(args);
 	ARG_UNUSED(arg_count);
 
-#if CONFIG_KFSW_PARAM
-	if (!kfsw_system_reboot_pin_matches(args[0].value.text)) {
-#else
-	if (strcmp(args[0].value.text, "0000") != 0) {
-#endif
-		kfsw_log_warning("Recovery refused: node %u quoted the wrong pin", source->node);
-		result->status = KFSW_COMMAND_DENIED;
-		(void)snprintf(result->detail, sizeof(result->detail), "wrong pin");
-		return -EACCES;
-	}
+#if CONFIG_KFSW_GOLDEN
+	int outcome;
 
 	outcome = kfsw_golden_enter(&reboot_work, KFSW_COMMAND_REBOOT_DELAY_MS);
 	if (outcome != 0) {
@@ -148,30 +140,25 @@ static int command_golden_enter(const struct kfsw_command_arg *args, size_t arg_
 	(void)snprintf(result->detail, sizeof(result->detail), "rebooting in %u ms",
 		       KFSW_COMMAND_REBOOT_DELAY_MS);
 	return 0;
+#else
+	ARG_UNUSED(source);
+	result->status = KFSW_COMMAND_UNAVAILABLE;
+	(void)snprintf(result->detail, sizeof(result->detail), "no recovery image on this node");
+	return -ENOTSUP;
+#endif
 }
 #endif
 
-/* Text, so 0000 keeps four characters and 0007 doesn't match 7. */
+/* Text, so 0123 keeps its zero and 0007 doesn't match 7. */
 static const enum kfsw_command_type reboot_arg_types[] = {KFSW_COMMAND_TYPE_TEXT};
 
 static int command_reboot(const struct kfsw_command_arg *args, size_t arg_count,
 			  const struct kfsw_command_source *source,
 			  struct kfsw_command_result *result)
 {
+	/* The registry has checked the PIN in args. */
+	ARG_UNUSED(args);
 	ARG_UNUSED(arg_count);
-
-	/* The pin is checked on the node that restarts. */
-	/* Without the parameter service the compiled default is the pin. */
-#if CONFIG_KFSW_PARAM
-	if (!kfsw_system_reboot_pin_matches(args[0].value.text)) {
-#else
-	if (strcmp(args[0].value.text, "0000") != 0) {
-#endif
-		kfsw_log_warning("Reboot refused: node %u quoted the wrong pin", source->node);
-		result->status = KFSW_COMMAND_DENIED;
-		(void)snprintf(result->detail, sizeof(result->detail), "wrong pin");
-		return -EACCES;
-	}
 
 	/* Reset after a short delay so the reply is sent first. */
 	if (k_work_schedule(&reboot_work, K_MSEC(KFSW_COMMAND_REBOOT_DELAY_MS)) < 0) {
@@ -591,12 +578,13 @@ static const struct kfsw_command_definition app_commands[] = {
 		.handler = command_hk_clear,
 	},
 #endif
-#if CONFIG_KFSW_GOLDEN
+#if CONFIG_KFSW_GOLDEN || CONFIG_ARCH_POSIX
 	{
 		.id = KFSW_COMMAND_ID_GOLDEN_ENTER,
 		.name = "golden_enter",
 		.help = "Enter recovery in place and restart: golden_enter <pin>.",
-		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE |
+			 KFSW_COMMAND_FLAG_PIN,
 		.authority = KFSW_AUTHORITY_ACTIVATION,
 		.arg_count = 1U,
 		.arg_types = reboot_arg_types,
@@ -608,7 +596,8 @@ static const struct kfsw_command_definition app_commands[] = {
 		.id = KFSW_COMMAND_ID_REBOOT,
 		.name = "reboot",
 		.help = "Reset this node after a short delay: reboot <pin>.",
-		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE |
+			 KFSW_COMMAND_FLAG_PIN,
 		.authority = KFSW_AUTHORITY_REBOOT,
 		.arg_count = 1U,
 		.arg_types = reboot_arg_types,

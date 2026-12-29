@@ -23,7 +23,7 @@ class Activation(unittest.TestCase):
                                  'state: ready\nswap_scheduled: yes']
         with patch.object(update.time, 'sleep'):
             update.activate(ground, board)
-        ground.run.assert_called_once_with('fwu_lite flash 2', 'Node 2 activation accepted;')
+        ground.run.assert_called_once_with('fwu_lite flash 2 1234', 'Node 2 activation accepted;')
         self.assertEqual(board.run.call_count, 2)
 
     def test_unknown_activation_outcome_is_not_retried(self):
@@ -68,7 +68,7 @@ class Phases(unittest.TestCase):
         self.image.write_bytes(b'candidate')
         self.args = argparse.Namespace(image=self.image, ground=self.root / 'ground',
             serial='/dev/serial/by-id/fixture', interface='can0', board_prompt='prompt',
-            revision='candidate', reboot_pin='0000', stack_check=False)
+            revision='candidate', reboot_pin='1234', stack_check=False)
 
     def exercise(self, failed_trial=None, failed_confirmation=False):
         board, ground = MagicMock(), MagicMock()
