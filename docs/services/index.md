@@ -1509,13 +1509,15 @@ Table 36 exposes the measurements:
 | `stack_worst_free` | r | Unused bytes on the busiest thread |
 | `stack_worst_size` | r | Stack size of that thread |
 | `stack_sweeps` | r | Sweeps completed |
-| `stack_alerts` | r | Times a sweep first found a thread at the alert level |
+| `stack_alerts` | r | Times a sweep found another thread at the alert level |
 | `stack_threads` | r | Threads the last sweep could read |
 | `stack_running` | r | Whether the periodic sweep is running |
 | `stack_worst_thread` | r | Thread holding the highest stack use |
 
-An event is raised when stack use reaches the alert threshold. Another alert
-requires a sweep below the threshold first.
+An event is raised when a sweep finds more threads at the alert threshold than
+the sweep before. A thread that stays there raises no second event; another
+thread that reaches it does. The event names the busiest thread, and the log
+line also gives the number of threads over the threshold.
 
 From the shell: `resmon show`, `resmon sample` to sweep now, and
 `resmon alert <percent>`.
