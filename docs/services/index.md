@@ -1638,6 +1638,11 @@ When less than 10 ms remains, the sweep logs a warning and leaves unfinished
 rules for the next sweep, resuming at the first unread rule. Deferred rules keep
 their streak and latch and are excluded from the shell's evaluated count.
 
+A remote name is only looked up when it is read, so a misspelt one is not
+refused at load. When the node cannot give one of the names, the group is read
+again in smaller parts within the same deadline, and only the rule with that
+name goes unread.
+
 A failed remote read resets each affected streak, keeps the latch and releases
 nothing. Both failure counters rise once per affected rule. `limits_failed_by`
 names the last node whose read failed and clears when that node next answers or
