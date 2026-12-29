@@ -188,6 +188,8 @@ FAKE_VALUE_FUNC(int, __wrap_kfsw_param_remote_get_many_until, uint16_t, const ch
 static enum kfsw_param_type remote_type;
 static uint32_t remote_value;
 static bool exhaust_deadline;
+/* The error the node gives to a read that includes the name "bad". */
+static int bad_name_error;
 static int64_t offered_ms[20];
 static k_tid_t read_thread;
 static K_SEM_DEFINE(remote_entered, 0, 1);
@@ -203,6 +205,11 @@ static int read_values(uint16_t node, const char *const *names, size_t count,
 	if (exhaust_deadline) {
 		k_sleep(K_TIMEOUT_ABS_MS(deadline));
 		return -ETIMEDOUT;
+	}
+	for (size_t i = 0; i < count; i++) {
+		if (bad_name_error != 0 && strcmp(names[i], "bad") == 0) {
+			return bad_name_error;
+		}
 	}
 	for (size_t i = 0; i < count; i++) {
 		zassert_true(names[i][0] != '\0');
@@ -223,6 +230,7 @@ static void reset_remote(void)
 	remote_type = KFSW_PARAM_U32;
 	remote_value = 11U;
 	exhaust_deadline = false;
+	bad_name_error = 0;
 	memset(offered_ms, 0, sizeof(offered_ms));
 	read_thread = NULL;
 	k_sem_reset(&remote_entered);
@@ -504,4 +512,42 @@ ZTEST(limits_remote, test_group_failure_counts_each_rule)
 	zassert_equal(status().remote_failures, old.remote_failures + 3U);
 	zassert_equal(status().fires, old.fires);
 	zassert_equal(queued(), 0U);
+}
+
+/* A name is only looked up when it is read, so a misspelt one cannot be refused
+ * at load. It must not silence the other rules that watch the same node.
+ */
+ZTEST(limits_remote, test_an_unreadable_name_does_not_stop_the_other_rules)
+{
+	const int errors[] = {-ENOENT, -EBADMSG, -ENOTSUP};
+	const size_t rules = 16U;
+
+	for (size_t at = 0; at < rules; at++) {
+		char text[1024];
+		size_t used = 0U;
+
+		reset_remote();
+		(void)kfsw_fbo_schedule_clear();
+		for (size_t i = 0; i < rules; i++) {
+			char name[8] = "bad";
+
+			if (i != at) {
+				(void)snprintf(name, sizeof(name), "r%u", (unsigned int)i);
+			}
+			used += (size_t)snprintf(text + used, sizeof(text) - used,
+						 "12:%s > 5 1 0 level %u\n", name, (unsigned int)i);
+		}
+		zassert_ok(load(text));
+		struct kfsw_limits_status old = status();
+
+		bad_name_error = errors[at % ARRAY_SIZE(errors)];
+		zassert_equal(kfsw_limits_sweep(), rules);
+		zassert_equal(status().fires, old.fires + rules - 1U, "bad name at %u",
+			      (unsigned int)at);
+		zassert_equal(status().remote_failures, old.remote_failures + 1U);
+		zassert_equal(status().failures, old.failures + 1U);
+		zassert_equal(status().failed_by, 12U);
+		/* Halving: far fewer reads than one for each name. */
+		zassert_true(__wrap_kfsw_param_remote_get_many_until_fake.call_count <= 7U);
+	}
 }

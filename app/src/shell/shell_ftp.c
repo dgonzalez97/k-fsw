@@ -247,12 +247,14 @@ static int cmd_ftp_transfer(const struct shell *sh, size_t argc, char **argv, bo
 		return result;
 	}
 	if (argc == 6U || (upload && argc > 5U)) {
+		shell_error(sh, "A range needs both an offset and a length, and only for get");
 		return -EINVAL;
 	}
 	for (size_t i = 4U; i < argc; i++) {
 		int error = 0;
 		unsigned long value = shell_strtoul(argv[i], 10, &error);
 		if (error != 0 || argv[i][0] == '-' || value > UINT32_MAX) {
+			shell_error(sh, "Not a number: %s", argv[i]);
 			return -EINVAL;
 		}
 		values[i - 4U] = value;
@@ -284,6 +286,7 @@ static int cmd_ftp_status(const struct shell *sh, size_t argc, char **argv)
 		return result;
 	}
 	if (strcmp(side, "client") != 0 && strcmp(side, "server") != 0) {
+		shell_error(sh, "Say client or server, not %s", side);
 		return -EINVAL;
 	}
 	result = kfsw_ftp_status_query(node, strcmp(side, "server") == 0, &status);

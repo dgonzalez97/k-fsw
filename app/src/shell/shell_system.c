@@ -181,9 +181,18 @@ static int cmd_log_history(const struct shell *sh, size_t argc, char **argv)
 	struct kfsw_log_history_window window;
 	struct kfsw_log_record record;
 
-	ARG_UNUSED(argc);
-	ARG_UNUSED(argv);
-	(void)kfsw_log_history_window(KFSW_LOG_HISTORY_MAX_READ, &window);
+	if (argc > 1U) {
+		int parse_error = 0;
+		unsigned long long before = shell_strtoull(argv[1], 10, &parse_error);
+
+		if ((parse_error != 0) || (before == 0U)) {
+			shell_error(sh, "Usage: log history [messages before this number]");
+			return -EINVAL;
+		}
+		(void)kfsw_log_history_window_before(KFSW_LOG_HISTORY_MAX_READ, before, &window);
+	} else {
+		(void)kfsw_log_history_window(KFSW_LOG_HISTORY_MAX_READ, &window);
+	}
 	shell_print(sh, "Log history: first=%llu end=%llu overwritten=%llu",
 		    (unsigned long long)window.first, (unsigned long long)window.end,
 		    (unsigned long long)window.overwritten);
@@ -335,7 +344,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(log_commands,
 	SHELL_CMD_ARG(level, NULL, "Levels by service: level [<module> [0..4]]",
 		      cmd_log_level, 1, 2),
 #if CONFIG_KFSW_LOG_HISTORY
-	SHELL_CMD_ARG(history, NULL, "Read recent log messages", cmd_log_history, 1, 0),
+	SHELL_CMD_ARG(history, NULL, "Read recent log messages, or older: history [before]",
+		      cmd_log_history, 1, 1),
 #endif
 #if CONFIG_KFSW_LOG_REMOTE
 	SHELL_CMD_ARG(remote, NULL,

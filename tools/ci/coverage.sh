@@ -35,6 +35,10 @@ gcov_tool="${KFSW_GCOV_TOOL:-$(command -v gcov)}"
 # all of Zephyr.
 install -m 644 "$KFSW_REPO_DIR/config/gcovr.cfg" "$KFSW_ROOT/gcovr.cfg"
 
+# CI shares compiled objects between build folders, which makes the source paths
+# in them relative. gcov then finds no source and gcovr drops the whole report.
+unset CCACHE_BASEDIR CCACHE_NOHASHDIR
+
 echo "COVERAGE: running the unit suites instrumented, gcov $gcov_tool"
 KFSW_TWISTER_OUT_DIR="$twister_out_dir" \
 	ZEPHYR_TOOLCHAIN_VARIANT="${ZEPHYR_TOOLCHAIN_VARIANT:-zephyr}" \
@@ -45,6 +49,13 @@ KFSW_TWISTER_OUT_DIR="$twister_out_dir" \
 	--coverage-formats html,xml,txt \
 	--gcov-tool "$gcov_tool" \
 	>"$out_dir/twister.log" 2>&1 || {
+	# Twister reports only gcovr's exit code; the reason is in a debug log that
+	# is too large to keep.
+	if [[ -f "$twister_out_dir/coverage.log" ]]; then
+		echo "COVERAGE: what gcovr said"
+		grep -aE -A 20 '^\((ERROR|CRITICAL)\)|^Traceback' "$twister_out_dir/coverage.log" |
+			tail -n 60 || true
+	fi
 	echo "COVERAGE RESULT: FAIL - see $out_dir/twister.log"
 	exit 1
 }

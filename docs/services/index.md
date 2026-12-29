@@ -469,10 +469,12 @@ record keeps the message as a cbprintf package: the address of its format
 string, the arguments, and any strings that were in RAM. The text is rebuilt
 when read. Each record has a 128-byte payload plus metadata. A message too
 long to package is kept as text, cut at 127 bytes and marked truncated.
-`log history` prints up to 32 records locally, with sequence, uptime in
-milliseconds, module, severity and up to 191 text bytes. Log filters apply
-before retention. Zephyr logs, driver output and shell responses are not
-captured.
+`log history` prints up to 32 records locally, and `log history <before>` the
+ones before that sequence. On the L496 the ring holds 96, so messages from
+before a reset are still there after the 42 or so of the new start. Each line
+has the sequence, uptime in milliseconds, module, severity and up to 191 text
+bytes. Log filters apply before retention. Zephyr logs, driver output and shell
+responses are not captured.
 
 `@BOOT` and the previous run's lastwords text use explicit protected capture
 independently of log level. Ground watchdog expiry, low-stack alerts, scrub
@@ -489,7 +491,7 @@ one disappears. Text and dictionary wire encoding are unchanged.
 `log_history_lost` counts ordinary retention replacements and `log_evidence_lost`
 counts protected replacements; both are read-only saturating parameters.
 `log_dropped` still counts runtime filtering. The local history prints both
-replacement counters. Retained header version 3 validates this layout; an old
+replacement counters. Retained header version 4 validates this layout; an old
 header, image mismatch or bad CRC starts an empty history. These counters
 survive only as long as that retained header does.
 
@@ -557,7 +559,7 @@ kfsw-ground# journal remote 1 10     # newest 10 journal records
 ```
 
 Reads are bounded (1 to 32 records), do not remove anything, and do not need
-UTC. A node that does not answer within `CONFIG_KFSW_LOG_REMOTE_TIMEOUT_MS`
+UTC. An event saved during a journal read does not shift or skip records. A node that does not answer within `CONFIG_KFSW_LOG_REMOTE_TIMEOUT_MS`
 (3000 ms) is logged as a warning.
 
 The serving node's `log_remote_format` parameter picks how messages travel.
@@ -610,8 +612,9 @@ readable, and sequence numbers continue rather than restarting. The ring
 carries a magic, a version, the depth, the record size and a CRC32, all
 checked on first use, together with an identity of the running image, since
 a package points into it. A ring that does not belong to the running image
-starts clean, and a record whose slot disagrees reads as missing. A power
-cycle clears the ring. Set the option to `n` for a ring that always starts
+starts clean. Each record has its own CRC32, also checked on first use: one
+that was damaged, or was being written when the reset came, is dropped and the
+others stay. A power cycle clears the ring. Set the option to `n` for a ring that always starts
 empty.
 
 ## Parameters
@@ -769,11 +772,12 @@ kfsw:~$ param listall 2
 A named read asks the node for that one descriptor and then the value. A node
 that doesn't answer the lookup is read by downloading its whole descriptor
 list. The list is downloaded one indexed descriptor at a time and checked with
-a table CRC, so a failed download leaves no partial cache.
-`CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS` (10000 ms) limits the download of one
-table's descriptors, and so how long the shell waits for a node that does not
-answer. `testbench/profiles/nucleo-testbench.conf` raises it to 40000 ms, because
-a listing takes about 35 s over that bench's 57600 baud radio.
+a table CRC, so a failed download leaves no partial cache. A request that gets
+no reply within `CONFIG_KFSW_PARAM_TIMEOUT_MS` is sent again, up to three times
+for a list entry and twice for a name, so one lost packet does not cost the
+table. `CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS` (10000 ms) limits the download of one
+table's descriptors. `testbench/profiles/nucleo-testbench.conf` raises it to
+40000 ms, because a listing takes about 35 s over that bench's 57600 baud radio.
 
 The cache holds `CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE` descriptors. Value requests
 are handled by a worker thread; when its queue is full the request is dropped
@@ -787,9 +791,9 @@ snapshot. Other errors return at once. Remote writes are single-shot.
 
 On the requesting node, read-only `param_read_resends` (table 26, offset `0x20`,
 wire ID `0x1a20`) counts extra request packets sent during read retries,
-including descriptor requests. It starts at zero each boot, saturates at
-`4294967295` and survives service restarts. It does not tell request loss from
-reply loss, congestion or server drops. FWU's `resent` count is separate.
+including descriptor and table requests. It starts at zero each boot, saturates
+at `4294967295` and survives service restarts. It does not tell request loss
+from reply loss, congestion or server drops. FWU's `resent` count is separate.
 
 Each node validates the complete remote write before applying it. A request
 containing a fallible scalar must contain exactly one value, including repeated
@@ -892,11 +896,16 @@ previous revert state; a failed revert can be retried. A revert does not undo
 any physical effect.
 
 `table dump <table> <path>` writes the running values as a file, leaving out
-read-only parameters and types no file carries. To change a table:
+read-only parameters and types no file carries. A fallible scalar is left out
+too when the table has other writable values, and a log line gives the count, so
+the file always loads back. A table in which every value is fallible, such as
+the button-test LEDs, is refused with `-ENOTSUP`. To change a table:
 
-1. Run `table dump <table> <path>` on the node and fetch the file with
-   `ftp get`.
-2. Edit the value on the ground and upload the file with `ftp put`.
+1. Run `table dump 34 /kfsw/ftp/tables/fbo.tbl` on the node and fetch the file
+   with `ftp get 2 /tables/fbo.tbl /fbo.tbl`. The `table` commands take the full
+   path; file transfer starts at `/kfsw/ftp`.
+2. Edit the value on the ground and upload the file with `ftp put`. The first
+   dump creates `/tables`; without one, run `ftp mkdir 2 /tables`.
 3. Run `table check <path>`, then `table load <path>`.
 4. Check the result with `table show`; undo with `table revert` if needed.
 
@@ -1539,7 +1548,7 @@ reference that outlives a reset.
 | Region | Where | Image starts at |
 | --- | --- | --- |
 | `slot0` | `slot0_partition` | the partition start |
-| `slot1` | `slot1_partition` | `kfsw_fwu_slot_write_offset()`, one sector in |
+| `slot1` | `slot1_partition` | the partition start for the previous image a swap left there, else `kfsw_fwu_slot_write_offset()`, one sector in, for an uploaded one |
 | `golden` | the `kfsw,golden-partition` node | the partition start |
 
 The storage partition is not a region: it changes with every ordinary write.
@@ -1637,6 +1646,11 @@ cache holds one node, so calls do not imply one wire exchange per node.
 When less than 10 ms remains, the sweep logs a warning and leaves unfinished
 rules for the next sweep, resuming at the first unread rule. Deferred rules keep
 their streak and latch and are excluded from the shell's evaluated count.
+
+A remote name is only looked up when it is read, so a misspelt one is not
+refused at load. When the node cannot give one of the names, the group is read
+again in smaller parts within the same deadline, and only the rule with that
+name goes unread.
 
 A failed remote read resets each affected streak, keeps the latch and releases
 nothing. Both failure counters rise once per affected rule. `limits_failed_by`
@@ -1802,7 +1816,7 @@ event    source=ftp id=1 payload={node:2, bytes:256, crc32:0x0ce9d363}
 
 Sequence gaps identify missing events.
 
-There are ten sources, numbered 1 to 10, and `kfsw_event_emit()` refuses any
+There are twelve sources, numbered 1 to 12, and `kfsw_event_emit()` refuses any
 other:
 
 | Source | Name | Records |
@@ -1810,13 +1824,15 @@ other:
 | 1 | `boot` | The reset cause |
 | 2 | `command` | Every recorded dispatch, with ID, node and status |
 | 3 | `ftp` | Completed and failed transfers |
-| 4 | `app` | Health faults and module events |
+| 4 | `app` | Module events |
 | 5 | `fbo` | File based operations |
 | 6 | `gndwdt` | Ground watchdog expiry |
 | 7 | `resmon` | Stack alerts |
 | 8 | `table` | Table file loads, rejections and reverts |
 | 9 | `scrub` | Image mismatches |
 | 10 | `limits` | Rules that fired |
+| 11 | `fwu` | Golden image updates |
+| 12 | `health` | Health faults |
 
 IDs and payload layouts are declared in each producer's public header. Payloads
 are stored as given; a producer that sends one over a link writes it

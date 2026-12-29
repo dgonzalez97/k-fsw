@@ -74,7 +74,7 @@ that image and nobody can reach the console of a node in orbit.
 
 A registered command is an entry in the command service: a name, a numeric ID,
 up to four typed arguments and a typed result. The registry is a static array
-of `CONFIG_KFSW_COMMAND_MAX_COMMANDS` entries (16 by default), fixed once
+of `CONFIG_KFSW_COMMAND_MAX_COMMANDS` entries (32 by default), fixed once
 startup ends. A composition whose definition sets exceed that count fails
 startup with `-ENOSPC`.
 
@@ -152,13 +152,14 @@ was compiled says little about the image it ends up in.
 | --- | --- | --- |
 | `log test` | none | One message at each level compiled into the image |
 | `log level` | `[<module> [0..4]]` | Show or set the level of each module |
-| `log history` | none | Recent retained messages, with sequence, uptime, module, level and truncation |
+| `log history` | `[before]` | Recent retained messages, or the ones before that sequence, with sequence, uptime, module, level and truncation |
 | `log remote` | `<node> [count] [min level]` | Another node's newest messages, text or dictionary |
 | `journal remote` | `<node> [count]` | Another node's newest journal records, in one read |
 
 `log history` needs `CONFIG_KFSW_LOG_HISTORY` and holds
-`CONFIG_KFSW_LOG_HISTORY_DEPTH` messages, 32 by default and 16 in the golden
-profiles. The `log_level` and `log_levels` parameters set the same filters as
+`CONFIG_KFSW_LOG_HISTORY_DEPTH` messages: 32 by default, 96 on the L496 and 16
+in the golden profiles. It prints 32 at a time; `log history 67` prints the ones
+before message 67. The `log_level` and `log_levels` parameters set the same filters as
 `log level`.
 
 `log_remote_format` on the serving node picks text (0) or dictionary (1).

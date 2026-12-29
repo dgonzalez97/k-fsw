@@ -163,7 +163,8 @@ ZTEST(scrub, test_a_damaged_header_is_a_change_counted_once)
 	zassert_equal(after.mismatches, before.mismatches + 1U);
 }
 
-ZTEST(scrub, test_the_secondary_image_is_read_where_fwu_writes_it)
+/* An update is written one sector in; the swap leaves the old image at the start. */
+ZTEST(scrub, test_the_secondary_image_is_read_before_and_after_a_swap)
 {
 	struct kfsw_scrub_result result;
 
@@ -172,9 +173,13 @@ ZTEST(scrub, test_the_secondary_image_is_read_where_fwu_writes_it)
 
 	write_image(SLOT1_ID, 0U, 0x5AU);
 	result = sweep(KFSW_SCRUB_SLOT1);
-	zassert_equal(result.state, KFSW_SCRUB_EMPTY,
-		      "an image at the partition start is not "
-		      "where the bootloader looks");
+	zassert_equal(result.state, KFSW_SCRUB_UNKNOWN, "state %u", result.state);
+	zassert_equal(result.bytes, IMAGE_HEADER_BYTES + BODY_SIZE);
+	zassert_ok(kfsw_scrub_learn(KFSW_SCRUB_SLOT1));
+	clear_one_block(SLOT1_ID, IMAGE_HEADER_BYTES + 64U);
+	result = sweep(KFSW_SCRUB_SLOT1);
+	zassert_equal(result.state, KFSW_SCRUB_MISMATCH, "state %u", result.state);
+	kfsw_scrub_references[KFSW_SCRUB_SLOT1] = 0U;
 
 	write_image(SLOT1_ID, kfsw_fwu_slot_write_offset(), 0x5AU);
 	result = sweep(KFSW_SCRUB_SLOT1);

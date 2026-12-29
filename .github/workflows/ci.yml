@@ -29,6 +29,7 @@ jobs:
           path: k-fsw
 
       - name: Set up the workspace
+        timeout-minutes: 15
         uses: ./k-fsw/.github/actions/workspace
         with:
           requirements: k-fsw/tools/ci/requirements.txt
@@ -80,6 +81,7 @@ jobs:
           path: k-fsw
 
       - name: Set up the workspace
+        timeout-minutes: 15
         uses: ./k-fsw/.github/actions/workspace
         with:
           packages: cppcheck shellcheck
@@ -106,6 +108,7 @@ jobs:
           path: k-fsw
 
       - name: Set up the workspace
+        timeout-minutes: 15
         uses: ./k-fsw/.github/actions/workspace
         with:
           requirements: k-fsw/tools/ci/analysis-requirements.txt
@@ -173,6 +176,7 @@ jobs:
           path: k-fsw
 
       - name: Set up the workspace
+        timeout-minutes: 15
         uses: ./k-fsw/.github/actions/workspace
         with:
           packages: socat
@@ -199,6 +203,7 @@ jobs:
           path: k-fsw
 
       - name: Set up the workspace
+        timeout-minutes: 15
         uses: ./k-fsw/.github/actions/workspace
         with:
           packages: socat
@@ -223,6 +228,7 @@ jobs:
           path: k-fsw
 
       - name: Set up the workspace
+        timeout-minutes: 15
         uses: ./k-fsw/.github/actions/workspace
         with:
           requirements: k-fsw/tools/ci/analysis-requirements.txt
@@ -257,6 +263,7 @@ jobs:
           path: k-fsw
 
       - name: Set up the workspace
+        timeout-minutes: 15
         uses: ./k-fsw/.github/actions/workspace
         with:
           packages: valgrind
@@ -292,6 +299,7 @@ jobs:
           path: k-fsw
 
       - name: Set up the workspace
+        timeout-minutes: 15
         uses: ./k-fsw/.github/actions/workspace
         with:
           cache-part: ${{ matrix.part }}
@@ -366,6 +374,7 @@ jobs:
           submodules: recursive
 
       - name: Set up the workspace
+        timeout-minutes: 15
         uses: ./k-fsw/.github/actions/workspace
         with:
           packages: socat tmux
@@ -417,6 +426,7 @@ jobs:
           path: k-fsw
 
       - name: Set up the workspace
+        timeout-minutes: 15
         uses: ./k-fsw/.github/actions/workspace
         with:
           packages: doxygen pandoc libpango-1.0-0 libpangoft2-1.0-0

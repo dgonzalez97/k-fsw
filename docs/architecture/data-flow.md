@@ -98,7 +98,7 @@ interrupt handler may call it. The ring is read with the `event_stats` and
 numbers says what was overwritten. The ring is lost at a reset. With
 `CONFIG_KFSW_JOURNAL`, the journal keeps boot reports and events of
 `CONFIG_KFSW_JOURNAL_MIN_SEVERITY` and above (default 1, warning) in flash,
-from all ten event sources, and `journal remote` reads them over port 16.
+from all twelve event sources, and `journal remote` reads them over port 16.
 
 ## A log line
 

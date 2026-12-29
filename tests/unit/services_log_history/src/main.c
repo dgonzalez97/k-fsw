@@ -160,6 +160,36 @@ ZTEST(log_history, test_ring_wrap_and_stale_sequence)
 		      0);
 }
 
+/* Reading back page by page meets every held record once, evidence included. */
+ZTEST(log_history, test_older_records_are_reached_page_by_page)
+{
+	struct kfsw_log_history_window page;
+	uint64_t before = UINT64_MAX;
+	unsigned int seen = 0U;
+
+	for (unsigned int i = 0; i < CONFIG_KFSW_LOG_HISTORY_DEPTH + 3U; i++) {
+		kfsw_log_info("page %u", i);
+	}
+	for (;;) {
+		zassert_ok(kfsw_log_history_window_before(3U, before, &page));
+		if (page.count == 0U) {
+			break;
+		}
+		for (uint16_t i = 0; i < page.count; i++) {
+			struct kfsw_log_record record;
+
+			zassert_true(page.sequences[i] < before);
+			zassert_true(i == 0U || page.sequences[i - 1U] < page.sequences[i]);
+			zassert_ok(kfsw_log_history_get(page.sequences[i], &record));
+			seen += strncmp(record.text, "page ", 5) == 0 ? 1U : 0U;
+		}
+		before = page.first;
+	}
+	zassert_equal(seen, CONFIG_KFSW_LOG_HISTORY_DEPTH);
+	zassert_equal(kfsw_log_history_window_before(0U, before, &page), -EINVAL);
+	zassert_equal(kfsw_log_history_window_before(1U, before, NULL), -EINVAL);
+}
+
 static K_THREAD_STACK_DEFINE(writer_stack, 2048);
 static struct k_thread writer_thread;
 
@@ -577,10 +607,78 @@ ZTEST(log_history, test_retained_ring_that_does_not_belong_starts_clean)
 	restart_clean();
 }
 
+/* A brown-out can leave a sound header above a damaged record. */
+ZTEST(log_history, test_damaged_retained_record_is_dropped_alone)
+{
+	struct kfsw_log_history_window bounds;
+	struct kfsw_log_retained_header header;
+	struct kfsw_log_encoded *damaged;
+	struct kfsw_log_record record;
+	uint64_t end;
+
+	for (unsigned int part = 0U; part < 3U; part++) {
+		restart_clean();
+		kfsw_log_error("kept %u", part);
+		end = window().end;
+		header = retained(end);
+		if (CONFIG_KFSW_LOG_HISTORY_DEPTH == 1) {
+			/* The only ordinary slot is the one damaged. */
+			damaged = kfsw_log_history_slot(end - 1U);
+		} else {
+			damaged = kfsw_log_history_slot(end - 2U);
+		}
+		zassert_not_null(damaged);
+		zassert_true(damaged->package);
+		if (part == 0U) {
+			/* The address of the format string. */
+			damaged->data[sizeof(void *)] ^= 0x40U;
+		} else if (part == 1U) {
+			damaged->size = UINT16_MAX;
+		} else {
+			damaged->uptime_ms ^= 1U;
+		}
+		const uint64_t lost = damaged->sequence;
+
+		kfsw_log_history_install_retained(&header);
+		bounds = window();
+		zassert_equal(bounds.end, end);
+		zassert_equal(bounds.count, CONFIG_KFSW_LOG_HISTORY_DEPTH - 1U);
+		zassert_equal(kfsw_log_history_get(lost, &record), -ENOENT);
+		for (uint16_t i = 0U; i < bounds.count; i++) {
+			zassert_ok(kfsw_log_history_get(bounds.sequences[i], &record));
+		}
+	}
+	restart_clean();
+}
+
+/* The record is written before the header that covers it. */
+ZTEST(log_history, test_reset_during_a_write_keeps_the_other_records)
+{
+	struct kfsw_log_history_window bounds;
+	struct kfsw_log_record record;
+	struct kfsw_log_retained_header header;
+	uint64_t end;
+
+	restart_clean();
+	end = window().end;
+	header = retained(end);
+	kfsw_log_error("interrupted");
+	kfsw_log_history_install_retained(&header);
+	bounds = window();
+	zassert_equal(bounds.end, end);
+	zassert_equal(bounds.count, CONFIG_KFSW_LOG_HISTORY_DEPTH - 1U);
+	zassert_equal(kfsw_log_history_get(end, &record), -ENOENT);
+
+	kfsw_log_error("next");
+	zassert_ok(kfsw_log_history_get(end, &record));
+	zassert_str_equal(record.text, "next");
+	restart_clean();
+}
+
 ZTEST(log_history, test_old_retained_layout_starts_clean)
 {
 	struct kfsw_log_retained_header header = retained(window().end);
-	header.version = 2U;
+	header.version = KFSW_LOG_RETAINED_VERSION - 1U;
 	header.crc = kfsw_log_history_header_crc(&header);
 	kfsw_log_history_install_retained(&header);
 	zassert_equal(window().count, 0);

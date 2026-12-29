@@ -64,6 +64,9 @@ commands=(
 	'hk collect 0'
 	'hk get 0'
 	'hk show'
+	'hk define 2 5:0 5:0 5:0 5:0 5:0 5:0 5:0 5:0 5:0 5:0 5:0 5:0 5:0 5:0 5:0 5:0'
+	'hk collect 2'
+	'hk get 2'
 	'hk define 1 1:99'
 	'hk period 0 1'
 )
@@ -121,6 +124,20 @@ else
 			"$payload" "$expected" >&2
 		failures=$((failures + 1))
 	fi
+fi
+
+printf '\n=== A long sample is printed whole ===\n'
+# Sixteen u32 values: 64 bytes, all on one line.
+long_payload="$(sed -n 's/^  \([0-9a-f]\{128\}\)$/\1/p' "$work_dir/plain.log" | head -1)"
+expected_payload=""
+for _ in {1..16}; do
+	expected_payload+="$(printf '%08x' "${total_kb:-0}")"
+done
+if [[ -n "$total_kb" && "$long_payload" == "$expected_payload" ]]; then
+	printf '  [ok]   all sixteen values are there\n'
+else
+	printf '  [FAIL] the long sample reads %s\n' "${long_payload:-nothing}" >&2
+	failures=$((failures + 1))
 fi
 
 printf '\n=== A report that cannot be collected is refused when defined ===\n'

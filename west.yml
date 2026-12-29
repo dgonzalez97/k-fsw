@@ -36,12 +36,12 @@ manifest:
 
     - name: kfsw-platform
       remote: kfsw
-      revision: f200d38dc934142fcf34e7a1483fa0edad01e931
+      revision: b0b578455fbaab31987e599631928a8914819730
       path: kfsw-platform
 
     - name: kfsw-services
       remote: kfsw
-      revision: 223d6543e43079863796797ddbb0a72bd3cd5b12
+      revision: 2256940dd9173abf4ee841fbd4d6cc9804833982
       path: kfsw-services
 
     - name: kfsw-comms
@@ -63,7 +63,7 @@ manifest:
     - name: libparam
       remote: kfsw
       repo-path: kfsw-libparam
-      revision: 1e5fbb29ef0e9f9b1d3b54219cc39246b39d000a
+      revision: 2aa35c675e99afc19fd6ab2be0589974fc8dd365
       path: kfsw-services/third_party/libparam
 
   self:

@@ -156,10 +156,8 @@ ZTEST(journal_queue, test_unavailable_storage_and_service_sources)
 	zassert_equal(record.event.id, 115);
 }
 
-ZTEST(journal_queue, test_table_scrub_and_limits_sources_reach_storage)
+ZTEST(journal_queue, test_every_source_reaches_storage)
 {
-	static const enum kfsw_event_source sources[] = {
-		KFSW_EVENT_SOURCE_TABLE, KFSW_EVENT_SOURCE_SCRUB, KFSW_EVENT_SOURCE_LIMITS};
 	struct kfsw_journal_stats before;
 	struct kfsw_journal_stats after;
 	struct kfsw_journal_record stored;
@@ -171,8 +169,8 @@ ZTEST(journal_queue, test_table_scrub_and_limits_sources_reach_storage)
 	};
 
 	zassert_ok(kfsw_journal_flush());
-	for (size_t i = 0U; i < ARRAY_SIZE(sources); i++) {
-		event.source = (uint16_t)sources[i];
+	for (uint16_t source = KFSW_EVENT_SOURCE_BOOT; source <= KFSW_EVENT_SOURCE_LAST; source++) {
+		event.source = source;
 		kfsw_journal_get_stats(&before);
 		kfsw_journal_submit(&event);
 		kfsw_journal_get_stats(&after);
@@ -180,21 +178,21 @@ ZTEST(journal_queue, test_table_scrub_and_limits_sources_reach_storage)
 		zassert_equal(after.dropped, before.dropped);
 		zassert_ok(kfsw_journal_flush());
 		zassert_ok(kfsw_journal_get(0U, &stored));
-		zassert_equal(stored.event.source, sources[i]);
+		zassert_equal(stored.event.source, source);
 		zassert_mem_equal(stored.event.payload, event.payload, event.payload_size);
 
-		kfsw_event_emit(sources[i], 201U, KFSW_EVENT_CRITICAL, event.payload,
-				event.payload_size);
+		kfsw_event_emit((enum kfsw_event_source)source, 201U, KFSW_EVENT_CRITICAL,
+				event.payload, event.payload_size);
 		zassert_ok(kfsw_journal_flush());
 		zassert_ok(kfsw_journal_get(0U, &stored));
-		zassert_equal(stored.event.source, sources[i]);
+		zassert_equal(stored.event.source, source);
 		zassert_equal(stored.event.id, 201U);
 	}
 }
 
 ZTEST(journal_queue, test_invalid_source_severity_and_payload_are_dropped)
 {
-	static const uint16_t invalid_sources[] = {0U, 11U, 200U};
+	static const uint16_t invalid_sources[] = {0U, KFSW_EVENT_SOURCE_LAST + 1U, 200U};
 	struct kfsw_event_record event = {.severity = KFSW_EVENT_CRITICAL};
 	struct kfsw_journal_stats before;
 	struct kfsw_journal_stats after;

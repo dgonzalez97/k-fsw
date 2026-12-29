@@ -144,6 +144,21 @@ if grep -rn --include='*.c' --include='*.h' --exclude-dir=tests --exclude-dir=th
 	exit 1
 fi
 
+# Each library may include itself and the ones below it, never one above.
+echo "QUALITY: layers"
+check_layer() {
+	local library="$1" above="$2"
+	if grep -rnE --include='*.c' --include='*.h' --exclude-dir=third_party \
+		"^[[:space:]]*#[[:space:]]*include[[:space:]]+<kfsw/($above)/" \
+		"$KFSW_WORKSPACE_ROOT/$library"; then
+		echo "ERROR: $library must not use ($above); see docs/architecture"
+		exit 1
+	fi
+}
+check_layer kfsw-platform 'comms|services|modules'
+check_layer kfsw-comms 'services|modules'
+check_layer kfsw-services 'modules'
+
 python3 "$KFSW_CI_DIR/descriptions.py"
 python3 "$KFSW_CI_DIR/health-slots.py"
 python3 "$KFSW_CI_DIR/ids.py"
