@@ -469,10 +469,12 @@ record keeps the message as a cbprintf package: the address of its format
 string, the arguments, and any strings that were in RAM. The text is rebuilt
 when read. Each record has a 128-byte payload plus metadata. A message too
 long to package is kept as text, cut at 127 bytes and marked truncated.
-`log history` prints up to 32 records locally, with sequence, uptime in
-milliseconds, module, severity and up to 191 text bytes. Log filters apply
-before retention. Zephyr logs, driver output and shell responses are not
-captured.
+`log history` prints up to 32 records locally, and `log history <before>` the
+ones before that sequence. On the L496 the ring holds 96, so messages from
+before a reset are still there after the 42 or so of the new start. Each line
+has the sequence, uptime in milliseconds, module, severity and up to 191 text
+bytes. Log filters apply before retention. Zephyr logs, driver output and shell
+responses are not captured.
 
 `@BOOT` and the previous run's lastwords text use explicit protected capture
 independently of log level. Ground watchdog expiry, low-stack alerts, scrub

@@ -215,11 +215,15 @@ else
 	ok "the ring continued its numbering across the reset ($end_before to $end_after)"
 fi
 
-# Records from before the reset are not expected to survive being read: the
-# ring holds CONFIG_KFSW_LOG_HISTORY_DEPTH of them and one boot writes more
-# than that, so the new run's own messages push the old ones out. What
-# retention promises is the sequence, checked above, and the note, checked
-# below. Deepening the ring to keep older records would be RAM spent on a test.
+# The ring is deeper than one start is long, so the messages written just before
+# the reset must still be there, one page back.
+say "log history $end_before" 3
+if (($(clean_log | sed -n '/reset_cause=software/,$p' | grep -ac 'shell log test') > 0)); then
+	ok "messages from before the reset can still be read"
+else
+	fail "no message from before the reset is left in the ring"
+fi
+
 if [[ -n "$first_after" && "$first_after" -gt 0 ]]; then
 	ok "the window moved with the ring (oldest readable is $first_after)"
 else

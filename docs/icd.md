@@ -120,7 +120,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `limits sweep` | 0 | Evaluate the rules now | always | `k-fsw/app/src/shell/shell_limits.c` |
 | `log` | - | Logging commands. | always | `k-fsw/app/src/shell/shell_system.c` |
 | `log level` | 0-2 | Levels by service: level [&lt;module&gt; [0..4]] | always | `k-fsw/app/src/shell/shell_system.c` |
-| `log history` | 0 | Read recent log messages | always | `k-fsw/app/src/shell/shell_system.c` |
+| `log history` | 0-1 | Read recent log messages, or older: history [before] | always | `k-fsw/app/src/shell/shell_system.c` |
 | `log remote` | 1-3 | Another node's recent messages: remote &lt;node&gt; [count] [level] | always | `k-fsw/app/src/shell/shell_system.c` |
 | `log test` | 0 | Exercise all log levels | always | `k-fsw/app/src/shell/shell_system.c` |
 | `param` | - | Parameter commands. | always | `k-fsw/app/src/shell/shell_param.c` |

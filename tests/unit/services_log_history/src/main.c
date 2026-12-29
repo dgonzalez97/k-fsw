@@ -160,6 +160,36 @@ ZTEST(log_history, test_ring_wrap_and_stale_sequence)
 		      0);
 }
 
+/* Reading back page by page meets every held record once, evidence included. */
+ZTEST(log_history, test_older_records_are_reached_page_by_page)
+{
+	struct kfsw_log_history_window page;
+	uint64_t before = UINT64_MAX;
+	unsigned int seen = 0U;
+
+	for (unsigned int i = 0; i < CONFIG_KFSW_LOG_HISTORY_DEPTH + 3U; i++) {
+		kfsw_log_info("page %u", i);
+	}
+	for (;;) {
+		zassert_ok(kfsw_log_history_window_before(3U, before, &page));
+		if (page.count == 0U) {
+			break;
+		}
+		for (uint16_t i = 0; i < page.count; i++) {
+			struct kfsw_log_record record;
+
+			zassert_true(page.sequences[i] < before);
+			zassert_true(i == 0U || page.sequences[i - 1U] < page.sequences[i]);
+			zassert_ok(kfsw_log_history_get(page.sequences[i], &record));
+			seen += strncmp(record.text, "page ", 5) == 0 ? 1U : 0U;
+		}
+		before = page.first;
+	}
+	zassert_equal(seen, CONFIG_KFSW_LOG_HISTORY_DEPTH);
+	zassert_equal(kfsw_log_history_window_before(0U, before, &page), -EINVAL);
+	zassert_equal(kfsw_log_history_window_before(1U, before, NULL), -EINVAL);
+}
+
 static K_THREAD_STACK_DEFINE(writer_stack, 2048);
 static struct k_thread writer_thread;
 
