@@ -9,9 +9,11 @@
 #include <zephyr/ztest.h>
 
 #include <csp/csp.h>
+#include <mpack/mpack.h>
 #include <param/param.h>
 #include <param/param_list.h>
 #include <param/param_queue.h>
+#include <param/param_serializer.h>
 #include <param/param_server.h>
 
 #include <kfsw/comms/csp.h>
@@ -26,6 +28,10 @@
 #define PEER_UNKNOWN 45
 #define PEER_MISNAMED 46
 #define PEER_FORMER 47
+#define PEER_LOSSY 48
+#define PEER_FULL 49
+#define PEER_AFTER_FULL 50
+#define PEER_LISTED 51
 #define ID_A 0x100
 #define LOOKUP_VERSION 5U
 #define LOOKUP_HEADER 2U
@@ -38,6 +44,7 @@ enum lookup_mode {
 	LOOKUP_UNKNOWN,  /* the node has no such parameter */
 	LOOKUP_MISNAMED, /* the node answers with a different descriptor */
 	LOOKUP_FORMER,   /* the node answers a former name under that name */
+	LOOKUP_MANY,     /* the node has every parameter of many[] */
 };
 
 static enum lookup_mode mode;
@@ -52,6 +59,14 @@ static uint8_t connection_storage;
 static param_transfer3_t descriptor;
 static uint16_t zero;
 static uint32_t value_a = 42;
+
+/* The larger node, in the order it lists them. IDs count up from ID_A. */
+static const char *const many[] = {"b", "a", "c", "d", "e", "f"};
+static uint32_t many_values[] = {7, 42, 8, 9, 10, 11};
+/* The lookup of this name gets no reply, as when the packet is lost. */
+static const char *lost_name;
+static uint16_t value_ids[8];
+static size_t value_count;
 
 int __wrap_kfsw_csp_get_info(struct kfsw_csp_info *info)
 {
@@ -68,7 +83,7 @@ csp_conn_t *__wrap_csp_connect(uint8_t priority, uint16_t node, uint8_t destinat
 	ARG_UNUSED(priority);
 	ARG_UNUSED(timeout);
 	ARG_UNUSED(opts);
-	zassert_true(node >= PEER_NAMED && node <= PEER_FORMER);
+	zassert_true(node >= PEER_NAMED && node <= PEER_LISTED);
 	port = destination;
 	transactions++;
 	return (csp_conn_t *)&connection_storage;
@@ -92,6 +107,23 @@ void __wrap_csp_send(csp_conn_t *connection, csp_packet_t *packet)
 			lookup_pending = false;
 			list_requests++;
 		}
+	} else {
+		param_queue_t queue = {0};
+		mpack_reader_t reader;
+
+		param_queue_init(&queue, &packet->data[2], packet->length - 2, packet->length - 2,
+				 PARAM_QUEUE_TYPE_GET, 2);
+		mpack_reader_init_data(&reader, queue.buffer, queue.used);
+		value_count = 0;
+		while (reader.data < reader.end) {
+			csp_timestamp_t timestamp = {0};
+			int id = 0, from = 0, offset = -1;
+
+			param_deserialize_id(&reader, &id, &from, &timestamp, &offset, &queue);
+			zassert_equal(mpack_reader_error(&reader), mpack_ok);
+			zassert_true(value_count < ARRAY_SIZE(value_ids));
+			value_ids[value_count++] = (uint16_t)id;
+		}
 	}
 	csp_buffer_free(packet);
 }
@@ -102,11 +134,21 @@ int __wrap_csp_close(csp_conn_t *connection)
 	return 0;
 }
 
+static param_transfer3_t many_descriptor(size_t index)
+{
+	param_transfer3_t answer = descriptor;
+
+	answer.id = sys_cpu_to_be16(ID_A + index);
+	strcpy(answer.name, many[index]);
+	return answer;
+}
+
 static csp_packet_t *lookup_reply(void)
 {
 	csp_packet_t *packet;
 
-	if (mode == LOOKUP_SILENT) {
+	if (mode == LOOKUP_SILENT ||
+	    (lost_name != NULL && strcmp(lost_name, requested_name) == 0)) {
 		return NULL;
 	}
 	packet = csp_buffer_get(CSP_BUFFER_SIZE);
@@ -118,6 +160,16 @@ static csp_packet_t *lookup_reply(void)
 	if (mode != LOOKUP_UNKNOWN) {
 		param_transfer3_t answer = descriptor;
 
+		if (mode == LOOKUP_MANY) {
+			size_t index = 0;
+
+			while (index < ARRAY_SIZE(many) &&
+			       strcmp(many[index], requested_name) != 0) {
+				index++;
+			}
+			zassert_true(index < ARRAY_SIZE(many));
+			answer = many_descriptor(index);
+		}
 		if (mode == LOOKUP_MISNAMED) {
 			answer.name[0] = 'z';
 		}
@@ -135,18 +187,28 @@ static csp_packet_t *lookup_reply(void)
 static csp_packet_t *list_reply(void)
 {
 	csp_packet_t *packet = csp_buffer_get(CSP_BUFFER_SIZE);
+	/* The larger node lists only what fits the test's small pool. */
+	uint16_t count = (mode == LOOKUP_MANY) ? CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE : 1U;
+	uint32_t crc = 0;
 
 	zassert_not_null(packet);
 	memset(packet->data, 0, CSP_BUFFER_SIZE);
+	for (uint16_t index = 0; index < count; index++) {
+		param_transfer3_t entry =
+			(mode == LOOKUP_MANY) ? many_descriptor(index) : descriptor;
+
+		crc = crc32_ieee_update(crc, (const uint8_t *)&entry, DESCRIPTOR_SIZE);
+		if (index == requested_index) {
+			memcpy(&packet->data[LIST_HEADER], &entry, DESCRIPTOR_SIZE);
+		}
+	}
 	packet->data[0] = 4;
-	packet->data[1] = (requested_index == 1U) ? 1U : 0U;
+	packet->data[1] = (requested_index == count) ? 1U : 0U;
 	sys_put_be16(requested_index, &packet->data[2]);
-	sys_put_be16(1, &packet->data[4]);
-	sys_put_be32(crc32_ieee_update(0, (const uint8_t *)&descriptor, DESCRIPTOR_SIZE),
-		     &packet->data[6]);
+	sys_put_be16(count, &packet->data[4]);
+	sys_put_be32(crc, &packet->data[6]);
 	packet->length = LIST_HEADER;
-	if (requested_index == 0U) {
-		memcpy(&packet->data[LIST_HEADER], &descriptor, DESCRIPTOR_SIZE);
+	if (requested_index < count) {
 		packet->length += DESCRIPTOR_SIZE;
 	}
 	return packet;
@@ -172,7 +234,14 @@ csp_packet_t *__wrap_csp_read(csp_conn_t *connection, uint32_t timeout)
 	packet->data[0] = PARAM_PULL_RESPONSE_V2;
 	packet->data[1] = PARAM_FLAG_END;
 	param_queue_init(&queue, &packet->data[2], CSP_BUFFER_SIZE - 2, 0, PARAM_QUEUE_TYPE_SET, 2);
-	zassert_ok(param_queue_add(&queue, &entry, -1, &value_a));
+	for (size_t index = 0; index < value_count; index++) {
+		size_t which = value_ids[index] - ID_A;
+
+		zassert_true(which < ARRAY_SIZE(many_values));
+		entry.id = value_ids[index];
+		zassert_ok(param_queue_add(&queue, &entry, -1,
+					   mode == LOOKUP_MANY ? &many_values[which] : &value_a));
+	}
 	packet->length = queue.used + 2;
 	return packet;
 }
@@ -200,6 +269,7 @@ static void before(void *unused)
 {
 	ARG_UNUSED(unused);
 	mode = LOOKUP_SERVED;
+	lost_name = NULL;
 	transactions = 0;
 	list_requests = 0;
 	lookup_requests = 0;
@@ -280,6 +350,60 @@ ZTEST(param_lookup, test_a_former_name_reuses_the_descriptor_of_its_id)
 	zassert_equal(value.scalar.u32, 42);
 	zassert_equal(lookup_requests, 1, "the former name was not looked up");
 	zassert_equal(list_requests, 0, "a former name triggered a whole-list download");
+}
+
+/* A lost lookup makes the client fetch the list, which replaces the descriptors
+ * it had already found for this read. Each value must stay with its name.
+ */
+ZTEST(param_lookup, test_a_lost_lookup_does_not_swap_the_values)
+{
+	const char *const names[] = {"a", "b"};
+	struct kfsw_param_value values[2];
+
+	mode = LOOKUP_MANY;
+	lost_name = "b";
+	zassert_ok(kfsw_param_remote_get_many(PEER_LOSSY, names, 2, values));
+	zassert_true(list_requests > 0, "the list was not fetched");
+	zassert_equal(values[0].scalar.u32, 42, "a holds %u", values[0].scalar.u32);
+	zassert_equal(values[1].scalar.u32, 7, "b holds %u", values[1].scalar.u32);
+}
+
+/* Descriptors held for one node must not stop reads from another, nor of the
+ * next parameter of the same node.
+ */
+ZTEST(param_lookup, test_a_full_cache_makes_room)
+{
+	struct kfsw_param_value value;
+
+	mode = LOOKUP_MANY;
+	for (size_t i = 0; i < CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE; i++) {
+		zassert_ok(kfsw_param_remote_get(PEER_FULL, many[i], &value));
+	}
+	zassert_ok(kfsw_param_remote_get(PEER_AFTER_FULL, "a", &value), "another node");
+	zassert_equal(value.scalar.u32, 42);
+
+	for (size_t i = 0; i < ARRAY_SIZE(many); i++) {
+		zassert_ok(kfsw_param_remote_get(PEER_FULL, many[i], &value), "%s", many[i]);
+		zassert_equal(value.scalar.u32, many_values[i]);
+	}
+}
+
+/* The list carries current names only, so holding all of it does not mean that
+ * a name missing from it is unknown to the node.
+ */
+ZTEST(param_lookup, test_a_former_name_answers_after_the_list_was_fetched)
+{
+	struct kfsw_param_value value;
+
+	zassert_ok(kfsw_param_remote_refresh(PEER_LISTED));
+	mode = LOOKUP_FORMER;
+	zassert_ok(kfsw_param_remote_get(PEER_LISTED, "old_a", &value));
+	zassert_equal(value.scalar.u32, 42);
+
+	mode = LOOKUP_UNKNOWN;
+	zassert_equal(kfsw_param_remote_get(PEER_LISTED, "missing", &value), -ENOENT);
+	mode = LOOKUP_SILENT;
+	zassert_equal(kfsw_param_remote_get(PEER_LISTED, "missing", &value), -ENOENT);
 }
 
 ZTEST_SUITE(param_lookup, NULL, setup, before, NULL, NULL);
