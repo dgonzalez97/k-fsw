@@ -422,7 +422,15 @@ Before a tag, prepare and back up the bench, then run:
 ```
 
 This runs the software sequence, then `tools/ci/board.sh`, which can also run
-on its own. In order, it runs:
+on its own. The wrapper requires `flock` and holds an exclusive lock from
+before preflight until it exits. A concurrent run using the same lock file
+exits with status 75. The default file is `$XDG_CACHE_HOME/kfsw/hil.lock`,
+or `$HOME/.cache/kfsw/hil.lock` if `XDG_CACHE_HOME` is unset. Set
+`KFSW_HIL_LOCK_FILE` to a shared writable path when accounts with different
+cache directories use the same fixture. Coordinate standalone HIL scripts
+with the bench operator, as they do not acquire this lock.
+
+The board suite runs the following cases in order.
 
 1. CAN acceptance, then encrypted radio, before the other cases overwrite
    their baselines. Each skips without its inputs.
@@ -540,9 +548,10 @@ derived from those manifests. Script IDs must exactly equal the IDs from
 verification records naming that catalogued script path; missing and unbacked
 IDs are rejected. A `test: none` gap stays a gap.
 
-Discovery excludes six shell helpers, relative to `tests/hil`: `run.sh`,
+Discovery excludes seven shell helpers, relative to `tests/hil`: `run.sh`,
 `preflight.sh`, `shapes.sh`, `resources/board.sh`,
-`stm32/nucleo-l496zg/can-up.sh` and `fwu/can-images.sh`. The Python
+`resources/clear-parameters.sh`, `stm32/nucleo-l496zg/can-up.sh` and
+`fwu/can-images.sh`. The Python
 `software-preflight.py`, `resources/Ground.py` and `resources/4800baud_link.py`
 are infrastructure too. New `.sh` and `.py` files in the declared roots need
 entries unless they are reviewed infrastructure exclusions. Register additional

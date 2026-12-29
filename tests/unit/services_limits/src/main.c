@@ -363,6 +363,9 @@ ZTEST(limits, test_the_table_reports_what_the_service_counted)
 {
 	struct kfsw_param_value value;
 
+	struct kfsw_param_info info;
+	zassert_ok(kfsw_param_get_info("limits_enabled", &info));
+	zassert_true(info.flags & KFSW_PARAM_FLAG_ACTIVATION);
 	zassert_ok(load("t_counter > 10 1 0 count\n"));
 	zassert_ok(kfsw_param_get("limits_rules", &value));
 	zassert_equal(value.scalar.u8, 1U);

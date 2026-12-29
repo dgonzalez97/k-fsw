@@ -6,6 +6,25 @@ KFSW_CI_DIR="$(dirname "$KFSW_BOARD_TOOL")"
 KFSW_REPO_DIR="$(dirname "$(dirname "$KFSW_CI_DIR")")"
 source "$KFSW_REPO_DIR/tools/_common.sh" linux
 unset KFSW_BUILD_DIR
+
+if ! command -v flock >/dev/null 2>&1; then
+	echo 'BOARD: flock is required to lock the fixture' >&2
+	exit 1
+fi
+fixture_lock_file="${KFSW_HIL_LOCK_FILE:-${XDG_CACHE_HOME:-$HOME/.cache}/kfsw/hil.lock}"
+mkdir -p -- "$(dirname -- "$fixture_lock_file")"
+# Keep the file and hold its descriptor until the board process exits.
+exec {fixture_lock}>>"$fixture_lock_file"
+flock -n -E 75 "$fixture_lock" || {
+	status=$?
+	if [[ "$status" -eq 75 ]]; then
+		echo "BOARD: fixture busy ($fixture_lock_file)" >&2
+	else
+		echo "BOARD: cannot lock fixture ($fixture_lock_file)" >&2
+	fi
+	exit "$status"
+}
+
 hil="$KFSW_REPO_DIR/tests/hil"
 python="$KFSW_ROOT/.venv/bin/python"
 [[ -x "$python" ]] || python=python3
@@ -187,7 +206,12 @@ for case_name in watchdog health mcuboot golden-auto golden-hang-trial \
 	can-mesh) script="$hil/can-mesh-smoke.sh" ;;
 	esac
 	tools=(openocd python3)
-	[[ "$shape" == board-can ]] && tools+=(ip)
+	if [[ "$shape" == board-can ]]; then
+		tools+=(ip)
+		# Saved serial routes would outrank the CAN image's own.
+		"$hil/resources/clear-parameters.sh" ||
+			echo "BOARD: $case_name: the saved parameters were not cleared"
+	fi
 	need "$case_name" "$script" "${tools[@]}" || continue
 	run_case "$case_name" 'reflashes L496 firmware; MCUboot and Golden cases rewrite bootloader or recovery slots' \
 		"$script" ${args[@]+"${args[@]}"}

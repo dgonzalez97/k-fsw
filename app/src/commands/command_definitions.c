@@ -136,16 +136,12 @@ static int command_golden_enter(const struct kfsw_command_arg *args, size_t arg_
 		return -EACCES;
 	}
 
-	outcome = kfsw_golden_enter();
+	outcome = kfsw_golden_enter(&reboot_work, KFSW_COMMAND_REBOOT_DELAY_MS);
 	if (outcome != 0) {
 		result->status = (outcome == -ENOENT) ? KFSW_COMMAND_DENIED : KFSW_COMMAND_FAILED;
 		(void)snprintf(result->detail, sizeof(result->detail), "entry failed (%d)",
 			       outcome);
 		return outcome;
-	}
-	if (k_work_schedule(&reboot_work, K_MSEC(KFSW_COMMAND_REBOOT_DELAY_MS)) < 0) {
-		result->status = KFSW_COMMAND_BUSY;
-		return -EBUSY;
 	}
 	kfsw_log_warning("Recovery image requested by node %u", source->node);
 	result->status = KFSW_COMMAND_ACCEPTED;

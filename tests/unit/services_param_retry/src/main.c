@@ -33,7 +33,8 @@ enum response_mode {
 	WAIT_TIMEOUT,
 	RETRY_NO_BUFFER,
 	RETRY_REFUSED,
-	DISCOVERY_RETRY
+	DISCOVERY_RETRY,
+	LOSS_TAKES_THE_WAIT
 };
 static enum response_mode mode;
 static unsigned int losses;
@@ -142,6 +143,10 @@ csp_packet_t *__wrap_csp_read(csp_conn_t *connection, uint32_t timeout)
 	zassert_true(timeout > 0);
 	if (port == CONFIG_KFSW_PARAM_LIST_PORT &&
 	    (operation == LOOKUP_VERSION || (mode == DISCOVERY_RETRY && list_requests == 1U))) {
+		return NULL;
+	}
+	if (mode == LOSS_TAKES_THE_WAIT && pulls <= losses) {
+		k_sleep(K_MSEC(timeout));
 		return NULL;
 	}
 	if (port != CONFIG_KFSW_PARAM_LIST_PORT &&
@@ -331,6 +336,26 @@ ZTEST(param_retry, test_deadline_limits_attempts)
 	zassert_equal(pulls, 1);
 	zassert_between_inclusive(k_uptime_get() - start, 20, 50);
 	zassert_equal(resend_count(), previous);
+}
+
+/* The budget housekeeping gives a node is as long as one receive limit. */
+ZTEST(param_retry, test_lost_replies_leave_time_to_ask_again)
+{
+	/* Half of the budget, then half of what is left. */
+	const int64_t spent[] = {0, CONFIG_KFSW_PARAM_TIMEOUT_MS / 2,
+				 CONFIG_KFSW_PARAM_TIMEOUT_MS * 3 / 4};
+
+	mode = LOSS_TAKES_THE_WAIT;
+	for (losses = 0; losses < ARRAY_SIZE(spent); losses++) {
+		int64_t start = k_uptime_get();
+		uint32_t previous = resend_count();
+
+		pulls = 0;
+		zassert_ok(read_pair(start + CONFIG_KFSW_PARAM_TIMEOUT_MS));
+		zassert_equal(pulls, losses + 1U);
+		zassert_equal(resend_count() - previous, losses);
+		zassert_within(k_uptime_get() - start, spent[losses], 20);
+	}
 }
 
 ZTEST(param_retry, test_answers_are_not_retried)

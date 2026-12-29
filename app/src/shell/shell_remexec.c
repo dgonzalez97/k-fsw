@@ -4,10 +4,8 @@
 #include <string.h>
 
 #include <zephyr/shell/shell.h>
-#include <zephyr/shell/shell_string_conv.h>
 #include <zephyr/sys/util.h>
 
-#include <kfsw/comms/csp.h>
 #include <kfsw/services/remexec.h>
 
 #include "shell_remote.h"
@@ -22,20 +20,6 @@
 #define REMEXEC_WORDS_MAX 8
 
 static struct kfsw_remexec_reply reply;
-
-static int parse_node(const struct shell *sh, const char *text, uint16_t *node)
-{
-	unsigned long parsed;
-	int parse_error = 0;
-
-	parsed = shell_strtoul(text, 10, &parse_error);
-	if ((parse_error != 0) || (parsed == 0U) || (parsed >= KFSW_CSP_BROADCAST_ADDRESS)) {
-		shell_error(sh, "Node must be 1..%u: %s", KFSW_CSP_BROADCAST_ADDRESS - 1U, text);
-		return -EINVAL;
-	}
-	*node = (uint16_t)parsed;
-	return 0;
-}
 
 /** Join the remaining words into one command line, refusing an over-long one. */
 static int join_command(const struct shell *sh, size_t argc, char **argv, char *line,
@@ -171,7 +155,7 @@ static int run_offered(const struct shell *sh, uint16_t node, size_t argc, char 
 static int cmd_remexec(const struct shell *sh, size_t argc, char **argv)
 {
 	uint16_t node;
-	int result = parse_node(sh, argv[1], &node);
+	int result = kfsw_shell_parse_node(sh, argv[1], &node);
 
 	if (result != 0) {
 		return result;

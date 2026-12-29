@@ -12,6 +12,7 @@
 #include <kfsw/platform/storage.h>
 #include <kfsw/services/command.h>
 #include <kfsw/services/fbo.h>
+#include <kfsw/services/ftp.h>
 
 /* Long enough for several ticks of the queue, so a sweep has certainly run. */
 #define SWEEP_MS (4 * CONFIG_KFSW_FBO_SCHEDULE_TICK_MS)
@@ -20,6 +21,64 @@ static atomic_t handler_calls;
 static int64_t utc_now;
 static bool clock_set;
 static int64_t mono_offset_ms;
+static bool collide;
+static bool advance_in_handler;
+static atomic_t pause_release;
+static atomic_t pause_sweep;
+static K_SEM_DEFINE(sweep_paused, 0, 1);
+static K_SEM_DEFINE(resume_sweep, 0, 1);
+static K_SEM_DEFINE(release_paused, 0, 1);
+static K_SEM_DEFINE(resume_release, 0, 1);
+extern const k_tid_t kfsw_fbo_schedule_thread;
+static struct k_mutex *release_mutex;
+
+int __real_z_impl_k_sem_take(struct k_sem *sem, k_timeout_t timeout);
+
+int __wrap_z_impl_k_sem_take(struct k_sem *sem, k_timeout_t timeout)
+{
+	if (k_current_get() == kfsw_fbo_schedule_thread &&
+	    timeout.ticks == K_MSEC(CONFIG_KFSW_FBO_SCHEDULE_TICK_MS).ticks &&
+	    atomic_cas(&pause_sweep, 1, 0)) {
+		k_sem_give(&sweep_paused);
+		(void)__real_z_impl_k_sem_take(&resume_sweep, K_FOREVER);
+	}
+	return __real_z_impl_k_sem_take(sem, timeout);
+}
+
+int __real_z_impl_k_mutex_lock(struct k_mutex *mutex, k_timeout_t timeout);
+
+int __wrap_z_impl_k_mutex_lock(struct k_mutex *mutex, k_timeout_t timeout)
+{
+	if ((k_current_get() == kfsw_fbo_schedule_thread) && atomic_get(&pause_release) &&
+	    (release_mutex == NULL)) {
+		release_mutex = mutex;
+	}
+	return __real_z_impl_k_mutex_lock(mutex, timeout);
+}
+
+int __real_z_impl_k_mutex_unlock(struct k_mutex *mutex);
+uint32_t __real_crc32_ieee_update(uint32_t crc, const uint8_t *data, size_t size);
+
+int __wrap_z_impl_k_mutex_unlock(struct k_mutex *mutex)
+{
+	int result = __real_z_impl_k_mutex_unlock(mutex);
+
+	if ((k_current_get() == kfsw_fbo_schedule_thread) && (mutex == release_mutex) &&
+	    atomic_cas(&pause_release, 1, 0)) {
+		k_sem_give(&release_paused);
+		zassert_ok(k_sem_take(&resume_release, K_SECONDS(2)));
+	}
+	return result;
+}
+
+uint32_t __wrap_crc32_ieee_update(uint32_t crc, const uint8_t *data, size_t size)
+{
+	if (collide && (((size == 5U) && (memcmp(data, "count", size) == 0)) ||
+			((size == 6U) && (memcmp(data, "accept", size) == 0)))) {
+		return 0x12345678U;
+	}
+	return __real_crc32_ieee_update(crc, data, size);
+}
 
 uint64_t __real_kfsw_time_monotonic_ms(void);
 
@@ -50,6 +109,12 @@ static int handler(const struct kfsw_command_arg *args, size_t count,
 	ARG_UNUSED(source);
 
 	atomic_inc(&handler_calls);
+	if (advance_in_handler) {
+		int64_t elapsed = kfsw_fbo_schedule_get_latency_s() + 100;
+
+		mono_offset_ms += elapsed * MSEC_PER_SEC;
+		utc_now += elapsed;
+	}
 	result->status = KFSW_COMMAND_OK;
 	return 0;
 }
@@ -98,6 +163,9 @@ static void before(void *fixture)
 {
 	ARG_UNUSED(fixture);
 
+	collide = false;
+	advance_in_handler = false;
+	atomic_clear(&pause_release);
 	(void)kfsw_fbo_schedule_clear();
 	atomic_clear(&handler_calls);
 	clock_set = false;
@@ -217,29 +285,95 @@ ZTEST(fbo_schedule, test_an_entry_later_than_the_buffer_reports_overdue)
 
 ZTEST(fbo_schedule, test_one_sweep_releases_no_more_than_the_burst)
 {
-	uint16_t index = UINT16_MAX;
+	uint16_t index;
 
 	for (unsigned int entry = 0U; entry < CONFIG_KFSW_FBO_SCHEDULE_ENTRIES; entry++) {
-		zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 1 + entry, 0U, "count",
-						 &index),
-			   "entry %u was refused", entry);
+		zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 3600 + entry, 0U, "count",
+						 &index));
 	}
-	/*
-	 * Let the queue consume the wake each add gives it, so nothing but the
-	 * periodic tick is left to drive a sweep. Then make all three due at
-	 * once. The assertion is on what one sweep may do, not on when a sweep
-	 * happens, because the tick is not synchronised to this thread.
-	 */
-	k_sleep(K_MSEC(SWEEP_MS));
-	zassert_equal(atomic_get(&handler_calls), 0, "an entry ran before its deadline");
-	mono_offset_ms += 5 * MSEC_PER_SEC;
-	k_sleep(K_MSEC(CONFIG_KFSW_FBO_SCHEDULE_TICK_MS + (CONFIG_KFSW_FBO_SCHEDULE_TICK_MS / 2)));
-	zassert_true(atomic_get(&handler_calls) < CONFIG_KFSW_FBO_SCHEDULE_ENTRIES,
-		     "the queue released the whole backlog at once");
+	atomic_set(&pause_sweep, 1);
+	zassert_ok(k_sem_take(&sweep_paused, K_SECONDS(2)));
+	zassert_equal(atomic_get(&handler_calls), 0);
+	mono_offset_ms += 3605 * MSEC_PER_SEC;
+	atomic_set(&pause_sweep, 1);
+	k_sem_give(&resume_sweep);
+	zassert_ok(k_sem_take(&sweep_paused, K_SECONDS(2)));
+	int calls = atomic_get(&handler_calls);
 
+	k_sem_give(&resume_sweep);
+	zassert_equal(calls, CONFIG_KFSW_FBO_SCHEDULE_BURST);
 	k_sleep(K_MSEC(10 * CONFIG_KFSW_FBO_SCHEDULE_TICK_MS));
-	zassert_equal(atomic_get(&handler_calls), CONFIG_KFSW_FBO_SCHEDULE_ENTRIES,
-		      "the backlog never drained");
+	zassert_equal(atomic_get(&handler_calls), CONFIG_KFSW_FBO_SCHEDULE_ENTRIES);
+}
+
+ZTEST(fbo_schedule, test_selected_entry_is_running_before_unlock)
+{
+	uint16_t index;
+	uint16_t replacement;
+
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 3600, 0U, "count", &index));
+	mono_offset_ms += 3600 * MSEC_PER_SEC;
+	release_mutex = NULL;
+	atomic_set(&pause_release, 1);
+	zassert_ok(k_sem_take(&release_paused, K_SECONDS(2)));
+	struct kfsw_fbo_schedule_entry entry = read_entry(index);
+	int cancelled = kfsw_fbo_schedule_cancel(index);
+	int cleared = kfsw_fbo_schedule_clear();
+	int added = kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 7200, 0U, "accept", &replacement);
+
+	k_sem_give(&resume_release);
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(entry.status, KFSW_FBO_ENTRY_RUNNING);
+	zassert_equal(cancelled, -EALREADY);
+	zassert_equal(cleared, 0);
+	zassert_ok(added);
+	zassert_not_equal(index, replacement);
+	zassert_equal(atomic_get(&handler_calls), 1);
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_COMPLETED);
+	zassert_equal(read_entry(replacement).status, KFSW_FBO_ENTRY_SCHEDULED);
+}
+
+ZTEST(fbo_schedule, test_hash_match_requires_matching_contents)
+{
+	uint16_t first;
+	uint16_t second;
+	uint16_t third;
+	uint16_t again;
+
+	collide = true;
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 3600, 0U, "count", &first));
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 3600, 0U, "accept", &second));
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 7200, 0U, "count", &third));
+	zassert_equal(read_entry(first).content_hash, read_entry(second).content_hash);
+	zassert_equal(read_entry(first).content_hash, read_entry(third).content_hash);
+	zassert_equal(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 3600, 0U, "count", &again),
+		      -EEXIST);
+	zassert_equal(first, again);
+	zassert_equal(read_status().entries, 3);
+}
+
+ZTEST(fbo_schedule, test_burst_refreshes_both_clocks_after_handler)
+{
+	uint16_t first;
+	uint16_t relative;
+	uint16_t absolute;
+
+	if (CONFIG_KFSW_FBO_SCHEDULE_BURST < 2) {
+		ztest_test_skip();
+	}
+	clock_set = true;
+	utc_now = 1800000000LL;
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 3600, 0U, "count", &first));
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 3601, 0U, "accept", &relative));
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_ABSOLUTE, utc_now + 3601, 0U, "accept",
+					 &absolute));
+	advance_in_handler = true;
+	utc_now += 3601;
+	advance_ms(3601 * MSEC_PER_SEC);
+	zassert_equal(atomic_get(&handler_calls), 1);
+	zassert_equal(read_entry(first).status, KFSW_FBO_ENTRY_COMPLETED);
+	zassert_equal(read_entry(relative).status, KFSW_FBO_ENTRY_OVERDUE);
+	zassert_equal(read_entry(absolute).status, KFSW_FBO_ENTRY_OVERDUE);
 }
 
 ZTEST(fbo_schedule, test_a_full_queue_changes_nothing)
@@ -323,6 +457,41 @@ ZTEST(fbo_schedule, test_clear_empties_the_queue)
 		   "a relative entry was refused");
 	zassert_equal(kfsw_fbo_schedule_clear(), 1, "clear did not report the slot it dropped");
 	zassert_equal(read_status().entries, 0U, "the queue still holds an entry");
+}
+
+ZTEST(fbo_schedule, test_procedure_refuses_to_run_without_initial_claim)
+{
+	const char *path = KFSW_FTP_STORAGE_ROOT "/" KFSW_FBO_FTP_PATH "/claim.txt";
+	struct fs_file_t file;
+	struct kfsw_fbo_status status;
+	struct kfsw_command_claim_state state;
+
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, path, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC));
+	zassert_equal(fs_write(&file, "count\n", 6), 6);
+	zassert_ok(fs_close(&file));
+	zassert_ok(kfsw_command_claim_acquire(KFSW_COMMAND_CLAIM_EXCLUSIVE, "other"));
+	zassert_ok(kfsw_fbo_get_status(&status));
+	uint32_t lines = status.lines_run;
+
+	zassert_ok(kfsw_fbo_run("claim.txt"));
+	for (unsigned int attempt = 0U; attempt < 100U; attempt++) {
+		zassert_ok(kfsw_fbo_get_status(&status));
+		if (!status.running) {
+			break;
+		}
+		k_sleep(K_MSEC(10));
+	}
+	zassert_ok(kfsw_command_claim_get(&state));
+	zassert_ok(kfsw_command_claim_release());
+	zassert_ok(fs_unlink(path));
+	zassert_false(status.running);
+	zassert_equal(status.last_result, -EBUSY);
+	zassert_equal(status.lines_run, lines);
+	zassert_equal(atomic_get(&handler_calls), 0);
+	zassert_true(state.held);
+	zassert_str_equal(state.owner, "other");
+	zassert_equal(state.refusals, 0U);
 }
 
 ZTEST_SUITE(fbo_schedule, NULL, setup, before, NULL, NULL);

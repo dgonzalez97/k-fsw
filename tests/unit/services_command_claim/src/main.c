@@ -23,6 +23,21 @@ static atomic_t open_calls;
 static K_SEM_DEFINE(handler_entered, 0, 1);
 static K_SEM_DEFINE(handler_release, 0, 1);
 static k_timeout_t handler_wait;
+static atomic_t pause_admission;
+static K_SEM_DEFINE(admission_paused, 0, 1);
+static K_SEM_DEFINE(resume_admission, 0, 1);
+extern struct k_mutex command_lock;
+
+int __real_z_impl_k_mutex_lock(struct k_mutex *mutex, k_timeout_t timeout);
+
+int __wrap_z_impl_k_mutex_lock(struct k_mutex *mutex, k_timeout_t timeout)
+{
+	if ((mutex == &command_lock) && atomic_cas(&pause_admission, 1, 0)) {
+		k_sem_give(&admission_paused);
+		zassert_ok(k_sem_take(&resume_admission, K_SECONDS(2)));
+	}
+	return __real_z_impl_k_mutex_lock(mutex, timeout);
+}
 
 static int handler_open(const struct kfsw_command_arg *args, size_t arg_count,
 			const struct kfsw_command_source *source,
@@ -290,6 +305,54 @@ ZTEST(command_claim, test_nested_invocation_restores_running_command)
 	zassert_equal(outcome, -EBUSY);
 	zassert_equal(result.status, KFSW_COMMAND_BUSY);
 	zassert_equal(strcmp(result.detail, "open_cmd refused while nested_cmd runs"), 0);
+}
+
+ZTEST(command_claim, test_claim_change_while_invocation_waits_refuses_handler)
+{
+	struct kfsw_command_claim_state state;
+	struct kfsw_command_stats before;
+	struct kfsw_command_stats after;
+
+	zassert_ok(kfsw_command_claim_acquire(KFSW_COMMAND_CLAIM_SHARED, "procedure"));
+	zassert_ok(kfsw_command_get_stats(&before));
+	zassert_ok(k_mutex_lock(&command_lock, K_NO_WAIT));
+	atomic_set(&pause_admission, 1);
+	k_tid_t tid = start_other_command(ID_OPEN);
+
+	zassert_ok(k_sem_take(&admission_paused, K_SECONDS(1)));
+	zassert_ok(kfsw_command_claim_acquire(KFSW_COMMAND_CLAIM_EXCLUSIVE, "procedure"));
+	k_mutex_unlock(&command_lock);
+	k_sem_give(&resume_admission);
+	zassert_ok(k_thread_join(tid, K_SECONDS(2)));
+	zassert_equal(other_outcome, -EBUSY);
+	zassert_equal(other_result.status, KFSW_COMMAND_BUSY);
+	zassert_not_null(strstr(other_result.detail, "procedure"));
+	zassert_equal(atomic_get(&open_calls), 0);
+	zassert_ok(kfsw_command_claim_get(&state));
+	zassert_equal(state.refusals, 1U);
+	zassert_equal(state.intrusions, 0U);
+	zassert_ok(kfsw_command_get_stats(&after));
+	zassert_equal(after.failed, before.failed + 1U);
+	zassert_equal(after.invoked, before.invoked + 1U);
+}
+
+ZTEST(command_claim, test_claim_wait_is_bounded_by_running_handler)
+{
+	struct kfsw_command_claim_state state;
+	k_tid_t tid = start_other_command(ID_BLOCK);
+
+	zassert_ok(k_sem_take(&handler_entered, K_SECONDS(1)));
+	int64_t started = k_uptime_get();
+	int outcome = kfsw_command_claim_acquire(KFSW_COMMAND_CLAIM_EXCLUSIVE, "procedure");
+	int64_t elapsed = k_uptime_get() - started;
+
+	k_sem_give(&handler_release);
+	zassert_ok(k_thread_join(tid, K_SECONDS(2)));
+	zassert_equal(outcome, -EBUSY);
+	zassert_true(elapsed >= CONFIG_KFSW_COMMAND_ADMISSION_MS);
+	zassert_true(elapsed <= CONFIG_KFSW_COMMAND_ADMISSION_MS + k_ticks_to_ms_ceil64(1));
+	zassert_ok(kfsw_command_claim_get(&state));
+	zassert_false(state.held);
 }
 
 ZTEST_SUITE(command_claim, NULL, suite_setup, suite_before, NULL, NULL);

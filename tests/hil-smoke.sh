@@ -21,6 +21,12 @@ cleanup()
 
 trap cleanup EXIT
 
+ceiling="${KFSW_BOOT_CEILING_MS:-2000}"
+if [[ ! "$ceiling" =~ ^[1-9][0-9]{0,8}$ ]]; then
+    echo "FAIL: KFSW_BOOT_CEILING_MS must be a whole number of milliseconds: $ceiling"
+    exit 1
+fi
+
 echo
 echo "============================================================"
 echo " K-FSW HARDWARE-IN-THE-LOOP SMOKE TEST"
@@ -50,6 +56,7 @@ echo
 echo "[3/5] Build"
 
 flash_args=()
+image_dir=zephyr
 if [[ "$KFSW_TARGET" == nucleo_l496zg ]]; then
     support="$ZEPHYR_BASE/boards/st/nucleo_l496zg/support"
     if ! openocd -s "$support" -f "$support/openocd.cfg" \
@@ -79,6 +86,7 @@ if [[ "$KFSW_TARGET" == nucleo_l496zg ]]; then
             KFSW_MCUBOOT_DTC_OVERLAY_FILE="$profiles/nucleo-mcuboot-flash.overlay" \
             "$KFSW_REPO_DIR/tools/build.sh" "$KFSW_TARGET"
         flash_args+=(--domain app)
+        image_dir=app/zephyr
     else
         echo "Boot image: plain application; no MCUboot banner in the bootloader area."
         KFSW_PRISTINE=always "$KFSW_REPO_DIR/tools/build.sh" "$KFSW_TARGET"
@@ -86,6 +94,22 @@ if [[ "$KFSW_TARGET" == nucleo_l496zg ]]; then
 else
     echo "Boot image: plain application; no MCUboot composition for $KFSW_TARGET."
     "$KFSW_REPO_DIR/tools/build.sh" "$KFSW_TARGET"
+fi
+
+# The image's own configuration says which start-up lines it has to print.
+image_config="$KFSW_BUILD_DIR/$image_dir/.config"
+board_target="$(sed -n 's/^CONFIG_BOARD_TARGET="\(.*\)"$/\1/p' "$image_config" || true)"
+if [[ -z "$board_target" ]]; then
+    echo "FAIL: no CONFIG_BOARD_TARGET in $image_config; no image was flashed."
+    exit 1
+fi
+watchdog_expected=0
+storage_expected=0
+if grep -qx 'CONFIG_KFSW_WATCHDOG_AUTO_START=y' "$image_config"; then
+    watchdog_expected=1
+fi
+if grep -qx 'CONFIG_KFSW_STORAGE=y' "$image_config"; then
+    storage_expected=1
 fi
 
 echo
@@ -123,64 +147,75 @@ cat "$capture_file"
 echo "========================================="
 echo
 
+# Colour codes and carriage returns are console formatting, not evidence. Line
+# noise at reset is not valid UTF-8, so match bytes.
+export LC_ALL=C
+sed -i -e $'s/\x1b\\[[0-9;]*[A-Za-z]//g' -e 's/\r//g' "$capture_file"
+
+fail()
+{
+    echo "HIL RESULT: FAIL"
+    printf '  [x] %s\n' "$@"
+    exit 1
+}
+
 # The banner says which board answered. Two boards are on this bench and they
 # are not the same composition, so @BOOT alone does not say this one booted.
-if ! grep -Fq "board=$ZEPHYR_BOARD" "$capture_file"; then
-    answered="$(sed -n 's/.*@BOOT .*board=\([^ ]*\).*/\1/p' "$capture_file" | head -1)"
-    echo "HIL RESULT: FAIL"
-    echo "  [x] ${answered:-nothing} answered on $KFSW_SERIAL, expected $ZEPHYR_BOARD"
-    exit 1
+answered="$(sed -n 's/.*@BOOT .*board=\([^ ]*\).*/\1/p' "$capture_file" | sort -u)"
+if [[ "$answered" != "$board_target" ]]; then
+    fail "${answered:-nothing} answered on $KFSW_SERIAL, expected $board_target"
 fi
 
-boot_ok=0
-ready_ok=0
-
-grep -Fq '@BOOT ' "$capture_file" && boot_ok=1
-grep -Fq '@READY ' "$capture_file" && ready_ok=1
-
-# The board stamps how long it took, so report it rather than only that it
-# arrived. A ceiling turns it from a note into a number that can regress.
-ready_ms="$(sed -n 's/.*@READY uptime_ms=\([0-9]\+\).*/\1/p' "$capture_file" | head -1)"
-ceiling="${KFSW_BOOT_CEILING_MS:-2000}"
-
+# One start-up prints each of these lines once, in this order. A second banner
+# or marker means the board restarted, and lines from two boots do not show
+# that either one completed.
+#
 # The storage and boot-record work runs before any service, and an assert
 # there halts a core that nothing else can recover: the ground watchdog needs a
 # running node and the boot budget needs a restart. So the hardware watchdog
 # has to be armed before it, not after the services as it once was.
-# sed rather than grep: a capture without these lines is normal, and grep's
-# exit status would end the script under pipefail.
-armed_line="$(sed -n '/Watchdog armed/{=;q;}' "$capture_file")"
-mounted_line="$(sed -n '/Storage mounted at/{=;q;}' "$capture_file")"
-watchdog_ok=1
-watchdog_note="no watchdog message; composition runs unguarded"
-if [[ -n "$armed_line" && -n "$mounted_line" ]]; then
-    if (( armed_line < mounted_line )); then
-        watchdog_note="watchdog armed before storage"
-    else
-        watchdog_ok=0
-        watchdog_note="watchdog armed after storage, leaving early start-up unguarded"
+errors=()
+passed=()
+last_line=0
+last_label="the start of the capture"
+
+expect()
+{
+    local wanted="$1" label="$2" text="$3" lines
+    mapfile -t lines < <(grep -naF -- "$text" "$capture_file" | cut -d: -f1)
+    if [[ "${#lines[@]}" != "$wanted" ]]; then
+        errors+=("$label: seen ${#lines[@]} times, expected $wanted")
+    elif [[ "$wanted" == 1 ]]; then
+        if (( lines[0] <= last_line )); then
+            errors+=("$label came before $last_label")
+        fi
+        last_line="${lines[0]}"
+        last_label="$label"
+        passed+=("$label")
     fi
-elif [[ -n "$armed_line" ]]; then
-    watchdog_note="watchdog armed; this composition mounts no storage"
+}
+
+expect 1 "Zephyr banner" "*** Booting Zephyr OS"
+expect "$watchdog_expected" "watchdog armed" "Watchdog armed"
+expect "$storage_expected" "storage mounted" "Storage mounted at"
+expect 1 "@BOOT" "@BOOT"
+expect 1 "@READY" "@READY"
+
+# The board stamps how long it took, so report it rather than only that it
+# arrived. A ceiling turns it from a note into a number that can regress.
+ready_ms="$(sed -nE 's/.*@READY uptime_ms=(0|[1-9][0-9]{0,8})[[:space:]]*$/\1/p' "$capture_file")"
+if [[ ! "$ready_ms" =~ ^[0-9]+$ ]]; then
+    errors+=("@READY has no valid uptime_ms")
+elif (( ready_ms > ceiling )); then
+    errors+=("ready in ${ready_ms} ms, over the ${ceiling} ms ceiling")
 fi
 
-if [[ "$boot_ok" == 1 && "$ready_ok" == 1 && "$watchdog_ok" == 1 ]]; then
-    if [[ -n "$ready_ms" ]] && (( ready_ms > ceiling )); then
-        echo "HIL RESULT: FAIL"
-        echo "  [x] ready in ${ready_ms} ms, over the ${ceiling} ms ceiling"
-        exit 1
-    fi
-    echo "HIL RESULT: PASS"
-    echo "  [ok] @BOOT"
-    echo "  [ok] @READY${ready_ms:+ in ${ready_ms} ms, ceiling ${ceiling} ms}"
-    echo "  [ok] $watchdog_note"
-    exit 0
+if [[ "${#errors[@]}" != 0 ]]; then
+    fail "${errors[@]}"
 fi
 
-echo "HIL RESULT: FAIL"
-
-[[ "$watchdog_ok" == 0 ]] && echo "  [x] $watchdog_note"
-[[ "$boot_ok" == 0 ]] && echo "  [x] @BOOT"
-[[ "$ready_ok" == 0 ]] && echo "  [x] @READY"
-
-exit 1
+echo "HIL RESULT: PASS"
+printf '  [ok] %s\n' "${passed[@]}"
+echo "  [ok] ready in ${ready_ms} ms, ceiling ${ceiling} ms"
+[[ "$watchdog_expected" == 1 ]] || echo "  [ok] this composition arms no watchdog"
+[[ "$storage_expected" == 1 ]] || echo "  [ok] this composition mounts no storage"

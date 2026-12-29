@@ -1,0 +1,8 @@
+common:
+  tags: [unit, services, comms, csp]
+  platform_allow: [native_sim/native/64]
+  integration_platforms: [native_sim/native/64]
+tests:
+  kfsw.services.cmp_authority: {}
+  kfsw.services.cmp_authority.no_policy:
+    extra_args: NO_POLICY=ON

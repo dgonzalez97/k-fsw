@@ -54,6 +54,11 @@ KFSW_SYSBUILD=1 KFSW_PRISTINE=always KFSW_MCUBOOT_KEY="$key" \
 "$root/tools/golden.sh" flash >"$work/golden-flash.log" 2>&1 ||
 	fail "the recovery image was not written; see $work/golden-flash.log"
 
+# Boot attempts live outside the image slots, so the count an earlier case left
+# behind would start Golden here. An erased store counts from the maximum.
+timeout 60 openocd -f "$root/../zephyr/boards/st/nucleo_l496zg/support/openocd.cfg" -c "adapter serial $probe" -c "init" \
+	-c "reset halt" -c "flash erase_address 0x080EF000 0x1000" -c "exit" \
+	>"$work/budget.log" 2>&1 || fail "could not clear the boot attempts; see $work/budget.log"
 west flash -d "$root/../build/hil/golden/flight" --runner openocd \
 	--cmd-pre-init "adapter serial $probe" >"$work/flash.log" 2>&1 ||
 	fail "could not flash the flight image; see $work/flash.log"

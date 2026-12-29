@@ -17,3 +17,21 @@ tests:
     extra_args: SCENARIO=5
   kfsw.services.startup_supervision.feed_failure:
     extra_args: SCENARIO=6
+  kfsw.services.startup_supervision.full_staged:
+    extra_args: SCENARIO=7
+  kfsw.services.startup_supervision.full_direct:
+    extra_args: SCENARIO=8
+  kfsw.services.startup_supervision.duplicate_staged:
+    extra_args: SCENARIO=9
+  kfsw.services.startup_supervision.duplicate_direct:
+    extra_args: SCENARIO=10
+  kfsw.services.startup_supervision.schedule_staged:
+    extra_args: SCENARIO=11
+  kfsw.services.startup_supervision.schedule_direct:
+    extra_args: SCENARIO=12
+  kfsw.services.startup_supervision.no_heartbeat:
+    extra_args: SCENARIO=13
+    extra_configs:
+      - CONFIG_KFSW_HEALTH_QUEUE_HEARTBEAT=n
+  kfsw.services.startup_supervision.retry_during_cancellation:
+    extra_args: SCENARIO=14

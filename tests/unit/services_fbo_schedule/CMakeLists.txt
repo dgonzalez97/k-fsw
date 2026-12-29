@@ -17,4 +17,6 @@ target_sources(app PRIVATE src/main.c)
 target_link_libraries(app PRIVATE kfsw::services)
 
 zephyr_link_libraries(-Wl,--wrap=kfsw_fbo_schedule_clock_seconds
-    -Wl,--wrap=kfsw_time_monotonic_ms)
+    -Wl,--wrap=kfsw_time_monotonic_ms
+    -Wl,--wrap=z_impl_k_sem_take
+    -Wl,--wrap=z_impl_k_mutex_lock -Wl,--wrap=z_impl_k_mutex_unlock -Wl,--wrap=crc32_ieee_update)

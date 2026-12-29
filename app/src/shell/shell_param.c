@@ -536,6 +536,11 @@ static int cmd_param_set(const struct shell *sh, size_t argc, char **argv)
 #if CONFIG_KFSW_PARAM_CSP
 	else {
 		result = kfsw_param_remote_set(node, name, &value);
+		if (result == -EPERM) {
+			shell_error(sh, "param set: node %u refused write (activation authority)",
+				    node);
+			return result;
+		}
 		if (kfsw_shell_no_answer(result)) {
 			return kfsw_shell_remote_failed(sh, "param set", node, result);
 		}

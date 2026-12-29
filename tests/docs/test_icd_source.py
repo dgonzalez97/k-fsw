@@ -81,6 +81,8 @@ class IcdSource(unittest.TestCase):
             ("PERSISTENT", "wpb"),
             ("READ_ONLY PERSISTENT", "rp"),
             ("LIVE", "wl"),
+            ("ACTIVATION", "wba"),
+            ("PERSISTENT LIVE ACTIVATION", "wpla"),
             ("PERSISTENT LIVE", "wpl"),
             ("READ_ONLY LIVE", "rl"),
             ("READ_ONLY PERSISTENT LIVE", "rpl"),

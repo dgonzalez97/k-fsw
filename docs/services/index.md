@@ -114,6 +114,17 @@ fails, the shell says the change is only in RAM; retry with `hk save`. A
 rejected settings file is kept until a save replaces it. Restoring settings
 keeps the existing sample files and their sequence numbers.
 
+A restart needs no other node: a report that reads from one is saved with the
+size of each value. Files saved before v1.2.5 have no sizes. If such a file
+names another node, startup continues without its reports, `hk show` gives load
+error -11, and housekeeping asks that node once a minute until it answers.
+Changing or saving the settings before then replaces the old file. An image
+older than v1.2.5 refuses a file that holds a report on another node, and
+keeps it; reports on local values load in both.
+
+If the other node later lists a value with another size, that value is left
+out and the sample is marked incomplete. Define the report again to read it.
+
 ### Retrieval classes
 
 A report definition carries a retrieval class from 0 to 7, K-FSW's own

@@ -402,6 +402,7 @@ SCRIPT_EXCLUSIONS = frozenset(
         "tests/hil/resources/board.sh",
         "tests/hil/stm32/nucleo-l496zg/can-up.sh",
         "tests/hil/fwu/can-images.sh",
+        "tests/hil/resources/clear-parameters.sh",
         "tests/hil/software-preflight.py",
         "tests/hil/resources/Ground.py",
         "tests/hil/resources/4800baud_link.py",

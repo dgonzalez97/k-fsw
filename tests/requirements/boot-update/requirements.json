@@ -608,8 +608,15 @@
         },
         {
           "kind": "software",
+          "test": "tests/golden-test.py",
+          "suite": "GoldenComposition",
+          "case": "test_nucleo_golden_requires_linked_fwu_csp_consumer",
+          "configuration": "Symbol-gate regression using nm output fixtures. tools/ci/golden.py requires a defined FWU lite CSP server function in the linked NUCLEO Golden application ELF."
+        },
+        {
+          "kind": "software",
           "test": "none",
-          "reason": "Built-image evidence: demonstrate FWU lite/CSP consumer linkage and execution in the NUCLEO Golden image. The resolved-config build gate checks enabled symbols and offset 1 but does not prove the consumer runs."
+          "reason": "Runtime evidence: demonstrate the linked FWU lite/CSP consumer starts and handles an update in the NUCLEO Golden composition. The build gate verifies the resolved configuration and the linked server function."
         },
         {
           "kind": "physical",

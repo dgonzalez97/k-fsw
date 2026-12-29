@@ -69,9 +69,23 @@ class Console:
             require(text, expected)
         return text
 
+    def settle(self, quiet=1.0, timeout=15):
+        """Drop startup output. A prompt left over would answer the next command."""
+        deadline = time.monotonic() + timeout
+        while select.select([self.fd], [], [], quiet)[0]:
+            data = os.read(self.fd, 4096)
+            if not data:
+                raise RuntimeError("Console closed")
+            self.log.write(data.decode("utf-8", errors="replace"))
+            if time.monotonic() > deadline:
+                raise RuntimeError("The console did not go quiet after startup")
+        self.log.flush()
+        self.buffer = ""
+
     def reboot(self, pin):
         self.run(f"reboot {pin}", "rebooting in")
         self.wait_for("@READY ", timeout=60)
+        self.settle()
         self.run("")
 
 

@@ -15,9 +15,16 @@ zephyr_link_libraries(
     -Wl,--wrap=kfsw_time_monotonic_ms
     -Wl,--wrap=sys_reboot
     -Wl,--wrap=nvs_write
+    -Wl,--wrap=k_work_cancel_delayable_sync
     -Wl,--wrap=k_work_reschedule
+    -Wl,--wrap=kfsw_log_write_evidence
+    -Wl,--wrap=kfsw_event_emit
 )
 project(kfsw_services_gndwdt_tests LANGUAGES C)
 
 target_sources(app PRIVATE src/main.c)
 target_link_libraries(app PRIVATE kfsw::services)
+
+if(RESET_ONLY)
+    target_compile_definitions(app PRIVATE RESET_ONLY=1)
+endif()

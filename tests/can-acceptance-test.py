@@ -74,6 +74,8 @@ class Console:
         elif command.startswith('hk period '):
             parts = command.split()
             text = f'report {parts[2]} every {parts[3]} ms'
+        elif command.startswith('hk clear '):
+            text = f'report {command.split()[-1]} cleared'
         elif command.startswith('hk beacon '):
             parts = command.split()
             text = (f'report {parts[2]} beacons to node {parts[3]} every {parts[4]} ms'
@@ -128,9 +130,39 @@ class Soak(unittest.TestCase):
         self.assertIn('hk define 1 17:1:0 17:5:0', board.commands)
         self.assertIn('hk beacon 0 17 5000', board.commands)
         self.assertIn('hk beacon 0 17 0', board.commands)
+        self.assertEqual(board.commands[-2:], ['hk clear 0', 'hk clear 1'])
         self.assertFalse(any('16:' in text or '51:' in text or text.startswith('hil ')
                              for text in board.commands))
         self.assertGreater(self.result()['hk_collections_delta'], 0)
+
+    def test_remote_report_is_retried_only_after_a_timeout(self):
+        timeout, defined = 'define report 1: -116\n', 'report 1 defines 2 values'
+        for replies, attempts in (([defined], 1), ([timeout, defined], 2)):
+            board = MagicMock(run=MagicMock(side_effect=replies))
+            self.assertEqual(load.define_remote_report(board), attempts)
+        for replies, calls in (([timeout] * 3, 3), (['define report 1: -2\n'], 1)):
+            board = MagicMock(run=MagicMock(side_effect=replies))
+            with self.assertRaisesRegex(RuntimeError, 'defines 2 values'):
+                load.define_remote_report(board)
+            self.assertEqual(board.run.call_count, calls)
+
+    def test_resumed_lite_upload_is_aborted_before_the_next_cut(self):
+        class Ground(Console):
+            def run(self, command, expected=None, timeout=30):
+                text = super().run(command)
+                return {'fwu_lite send': 'Upload complete',
+                        'fwu_lite abort': 'Owned transfer aborted'}.get(
+                            ' '.join(command.split()[:2]), text)
+
+        board, ground = MagicMock(), Ground()
+        board.run.return_value = 'attempts left: 2 of 3'
+        board.wait_for.side_effect = ['', 'erase ', '', 'erase ', '', 'write ', '', 'write '] * 2
+        with patch.object(load, 'boot_attempts_max', return_value=3), \
+                patch.object(load.bench, 'check_link'), \
+                patch.object(load.bench, 'remote_revision', return_value='one'):
+            load.interruptions(board, ground, 'image', self.output)
+        lite = [text for text in ground.commands if text.startswith('fwu_lite')]
+        self.assertEqual(lite, ['fwu_lite send 2 image', 'fwu_lite abort 2'] * 5)
 
     def test_wrong_node_value_fails_with_partial_summary(self):
         with self.assertRaisesRegex(RuntimeError, 'node_id'):

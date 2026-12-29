@@ -37,7 +37,9 @@
 #if CONFIG_KFSW_TABLE
 #include <kfsw/services/table.h>
 #endif
+#include <kfsw/services/authority.h>
 #include <kfsw/services/boot.h>
+#include <kfsw/services/boot_budget.h>
 #if CONFIG_KFSW_COMMAND
 #include <kfsw/services/command.h>
 
@@ -111,6 +113,8 @@
 /* What start-up carries from one stage to the next. */
 struct startup {
 	uint32_t failures;
+	bool stability_started;
+	bool stability_error_reported;
 	bool csp_started;
 	bool health_watching;
 	uint8_t health_handle;
@@ -241,15 +245,6 @@ static void stage_boot(struct startup *startup)
 	if (result != 0) {
 		startup->failures++;
 		kfsw_log_error("Boot trial diagnostics unavailable: %d", result);
-	}
-#endif
-
-#if CONFIG_KFSW_BOOT_CONFIRM_AT_START
-	int confirmed = kfsw_boot_confirm_image();
-
-	if (confirmed != 0) {
-		startup->failures++;
-		kfsw_log_error("Could not confirm this image: %d", confirmed);
 	}
 #endif
 }
@@ -526,6 +521,12 @@ static void stage_csp(struct startup *startup)
 	}
 #endif
 
+	result = kfsw_csp_set_clock_authorizer(kfsw_authority_clock_write);
+	if (result != 0) {
+		startup->failures++;
+		kfsw_log_error("Failed to register CMP clock authority: %d", result);
+		return;
+	}
 	result = kfsw_csp_init();
 	if (result != 0) {
 		startup->failures++;
@@ -657,7 +658,10 @@ static void start_housekeeping(struct startup *startup)
 	struct kfsw_hk_stats hk_status;
 
 	(void)kfsw_hk_get_stats(&hk_status);
-	if (hk_status.last_load_error != 0) {
+	if (hk_status.last_load_error == -EAGAIN) {
+		/* Startup must not depend on another node; the HK thread asks it. */
+		kfsw_log_info("HK: saved reports wait for another node");
+	} else if (hk_status.last_load_error != 0) {
 		startup->failures++;
 		kfsw_log_error("HK restore failed (%d); using defaults", hk_status.last_load_error);
 	}
@@ -698,15 +702,6 @@ static void start_health(struct startup *startup)
 	if (result != 0) {
 		startup->failures++;
 		kfsw_log_error("Failed to watch the CSP router for health: %d", result);
-	}
-#endif
-
-#if !CONFIG_KFSW_APP_STARTUP_SUPERVISION
-	/* Health takes over feeding, so start it after the watchdog is armed. */
-	result = kfsw_health_start();
-	if (result != 0) {
-		startup->failures++;
-		kfsw_log_error("Failed to start health monitoring: %d", result);
 	}
 #endif
 }
@@ -767,9 +762,35 @@ static void stage_monitors(struct startup *startup)
 #endif
 }
 
+#if CONFIG_KFSW_BOOT_BUDGET
+static void start_stability(struct startup *startup)
+{
+	if (startup->stability_started) {
+		return;
+	}
+#if CONFIG_KFSW_HEALTH
+	struct kfsw_health_startup_status health;
+
+	if (kfsw_health_get_startup_status(&health) != 0 ||
+	    health.phase != KFSW_HEALTH_PHASE_RUNTIME) {
+		return;
+	}
+#endif
+	int result = kfsw_boot_budget_runtime_start();
+
+	if (result == 0 || result == -EALREADY) {
+		startup->stability_started = true;
+	} else if (!startup->stability_error_reported) {
+		startup->stability_error_reported = true;
+		startup->failures++;
+		kfsw_log_error("Could not start stability qualification: %d", result);
+	}
+}
+#endif
+
 static void stage_ready(struct startup *startup)
 {
-#if CONFIG_KFSW_LASTWORDS || CONFIG_KFSW_JOURNAL || CONFIG_KFSW_APP_STARTUP_SUPERVISION
+#if CONFIG_KFSW_LASTWORDS || CONFIG_KFSW_JOURNAL || CONFIG_KFSW_HEALTH
 	int result;
 #endif
 
@@ -804,7 +825,7 @@ static void stage_ready(struct startup *startup)
 	}
 #endif
 
-#if CONFIG_KFSW_APP_STARTUP_SUPERVISION
+#if CONFIG_KFSW_HEALTH
 	/* Runtime begins only once the readiness work has returned; the last
 	 * stage is checked against its budget here. */
 	result = kfsw_health_start();
@@ -813,13 +834,36 @@ static void stage_ready(struct startup *startup)
 		kfsw_log_error("Failed to start health monitoring: %d", result);
 	}
 #endif
+
+#if CONFIG_KFSW_BOOT_CONFIRM_AT_START
+	bool confirm = startup->failures == 0U;
+#if CONFIG_KFSW_HEALTH
+	struct kfsw_health_startup_status health;
+
+	confirm = confirm && kfsw_health_get_startup_status(&health) == 0 &&
+		  health.phase == KFSW_HEALTH_PHASE_RUNTIME;
+#endif
+	if (confirm) {
+		result = kfsw_boot_confirm_image();
+		if (result != 0) {
+			startup->failures++;
+			kfsw_log_error("Could not confirm this image: %d", result);
+		}
+	}
+#endif
+#if CONFIG_KFSW_BOOT_BUDGET
+	start_stability(startup);
+#endif
 }
 
 /* Report to health and sleep, for good. */
-static void run(const struct startup *startup)
+static void run(struct startup *startup)
 {
 	ARG_UNUSED(startup);
 	for (;;) {
+#if CONFIG_KFSW_BOOT_BUDGET
+		start_stability(startup);
+#endif
 #if CONFIG_KFSW_HEALTH
 		if (startup->health_watching) {
 			(void)kfsw_health_report(startup->health_handle);

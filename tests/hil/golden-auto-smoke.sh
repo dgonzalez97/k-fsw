@@ -86,6 +86,11 @@ KFSW_SYSBUILD=1 KFSW_PRISTINE=always KFSW_MCUBOOT_KEY="$key" \
 	fail "the recovery image did not build; see $work/golden-build.log"
 "$root/tools/golden.sh" flash >"$work/golden-flash.log" 2>&1 ||
 	fail "the recovery image was not written; see $work/golden-flash.log"
+# Boot attempts live outside the image slots, so the count an earlier case left
+# behind would start Golden here. An erased store counts from the maximum.
+timeout 60 openocd -f "$openocd_cfg" -c "adapter serial $probe" -c "init" \
+	-c "reset halt" -c "flash erase_address 0x080EF000 0x1000" -c "exit" \
+	>"$work/budget.log" 2>&1 || fail "could not clear the boot attempts; see $work/budget.log"
 west flash -d "$root/../build/hil/golden-auto/flight" --runner openocd \
 	--cmd-pre-init "adapter serial $probe" >"$work/flash.log" 2>&1 ||
 	fail "could not flash the flight image; see $work/flash.log"
@@ -101,7 +106,7 @@ grep -q "confirmed: 1" "$work/confirm.log" ||
 	fail "the running image is not confirmed, so a revert would mask the budget; see $work/confirm.log"
 
 board "golden status" >"$work/golden.log" 2>&1 || true
-grep -qiE "image|present|bytes" "$work/golden.log" ||
+grep -qE "recovery image: present([^[:alnum:]]|$)" "$work/golden.log" ||
 	fail "no recovery image reported in the golden partition; see $work/golden.log"
 
 board "golden attempts 1" >"$work/attempts.log" 2>&1 || true

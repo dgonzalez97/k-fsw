@@ -228,6 +228,16 @@ ZTEST(zz_boot_confirmation, test_golden_never_confirms_primary)
 	const struct kfsw_param_definition_set *sets[] = {&kfsw_boot_param_definitions};
 	struct kfsw_param_value value = {.type = KFSW_PARAM_U8, .size = 1U, .scalar.u8 = 1U};
 
+	bool protected = false;
+	for (size_t i = 0; i < kfsw_boot_param_definitions.count; i++) {
+		const struct kfsw_param_definition *definition =
+			&kfsw_boot_param_definitions.definitions[i];
+		if (strcmp(definition->name, "boot_confirmed") == 0) {
+			protected = (definition->flags & KFSW_PARAM_FLAG_ACTIVATION) != 0U;
+		}
+	}
+	zassert_true(protected);
+
 #if CONFIG_KFSW_GOLDEN_IMAGE
 	zassert_equal(kfsw_boot_confirm_image(), -ENOTSUP);
 	zassert_equal(kfsw_boot_diagnostics_start(), -ENOTSUP);
