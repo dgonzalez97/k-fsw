@@ -1593,6 +1593,11 @@ learned.
 From the shell: `scrub status`, `scrub sweep [region]` and
 `scrub learn <region>`.
 
+An update replaces what is in the slots, so a reference learned before it no
+longer matches, and every boot reports the mismatch again. Once the new image
+is confirmed, learn the slots that had a reference, `scrub learn slot0` and
+`scrub learn slot1`.
+
 `KFSW_SCRUB` depends on `KFSW_FWU`, because the secondary image sits where the
 update service writes it. A sweep reads hundreds of kilobytes of flash, so
 `KFSW_SCRUB_PERIOD_MS` defaults to 3600000 ms; the read is chunked and yields
