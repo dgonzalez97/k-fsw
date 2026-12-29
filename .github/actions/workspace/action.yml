@@ -13,6 +13,20 @@ inputs:
     description: pip requirements file this job needs
     required: false
     default: ""
+  cache-part:
+    description: name that keeps this job's compiled objects apart from its matrix siblings
+    required: false
+    default: ""
+  cache-size:
+    description: most compiled objects this job may keep
+    required: false
+    default: 1G
+  reuse-across-folders:
+    description: >
+      Whether an object built in one build folder may serve another. Turn it off
+      where the point is that two builds are independent.
+    required: false
+    default: "true"
 
 runs:
   using: composite
@@ -27,17 +41,29 @@ runs:
       with:
         app-path: k-fsw
         toolchains: arm-zephyr-eabi
+        # The step below keeps the objects; a second copy filled the 10 GB
+        # GitHub allows a repository.
+        enable-ccache: "false"
 
-    # Ten jobs each compile Zephyr from scratch, about 1300 objects a build,
-    # and most of those objects are identical between jobs and between runs.
-    # Zephyr's CMake uses ccache when it finds it on PATH.
+    # Zephyr's CMake uses ccache when it finds it on PATH. Every suite builds in
+    # a folder of its own, and ccache counts the folder as part of the object
+    # unless paths are made relative to the workspace: without this the unit job
+    # reused none of its 120657 objects.
+    - name: Share compiled objects between build folders
+      if: inputs.reuse-across-folders == 'true'
+      shell: bash
+      run: |
+        echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >>"$GITHUB_ENV"
+        echo "CCACHE_NOHASHDIR=1" >>"$GITHUB_ENV"
+
+    # Objects this run did not use are dropped before saving, so the caches stay
+    # inside GitHub's allowance.
     - name: Cache compiled objects
       uses: hendrikmuhs/ccache-action@v1
       with:
-        key: ${{ github.job }}-${{ runner.os }}
-        restore-keys: |
-          ${{ runner.os }}-
-        max-size: 1G
+        key: v2-${{ github.job }}${{ inputs.cache-part && format('-{0}', inputs.cache-part) }}
+        max-size: ${{ inputs.cache-size }}
+        evict-old-files: job
 
     - name: Apply the workspace patches
       shell: bash
