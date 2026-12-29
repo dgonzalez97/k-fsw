@@ -643,6 +643,25 @@ ZTEST(kfsw_hk_persistence, test_restore_preserves_samples_and_continues_sequence
 	zassert_ok(fs_close(&file));
 }
 
+/* One store cut short while it was created must not lose every saved report. */
+ZTEST(kfsw_hk_persistence, test_an_empty_store_file_is_created_again)
+{
+	struct fs_file_t file;
+	struct kfsw_hk_sample sample;
+
+	define_report(0);
+	zassert_ok(kfsw_hk_set_period(0, CONFIG_KFSW_HK_STORE_FLOOR_MS));
+	zassert_ok(kfsw_hk_set_store(0, CONFIG_KFSW_HK_STORE_FLOOR_MS));
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, KFSW_STORAGE_MOUNT_POINT "/hk/report0.bin",
+			   FS_O_WRITE | FS_O_TRUNC));
+	zassert_ok(fs_close(&file));
+
+	zassert_ok(kfsw_hk_persist_load());
+	zassert_ok(kfsw_hk_collect(0));
+	zassert_ok(kfsw_hk_get(0, 0, &sample));
+}
+
 ZTEST(kfsw_hk_persistence, test_definitions_predating_class_default_to_four)
 {
 	/* Independent v1 and v2 fixtures: one U16 entry, no class field. */

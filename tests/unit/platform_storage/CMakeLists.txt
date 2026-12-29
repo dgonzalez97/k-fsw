@@ -14,3 +14,4 @@ project(kfsw_platform_storage_tests LANGUAGES C)
 
 target_sources(app PRIVATE src/main.c)
 target_link_libraries(app PRIVATE kfsw::platform)
+zephyr_ld_options(-Wl,--wrap=flash_area_write)

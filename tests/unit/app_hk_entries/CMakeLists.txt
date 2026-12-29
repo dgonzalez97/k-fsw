@@ -16,6 +16,7 @@ project(kfsw_app_hk_entries_tests LANGUAGES C)
 target_sources(app PRIVATE
     src/main.c
     "${KFSW_WORKSPACE_ROOT}/k-fsw/app/src/hk_entries.c"
+    "${KFSW_WORKSPACE_ROOT}/k-fsw/app/src/shell/shell_hk.c"
 )
 target_include_directories(app PRIVATE "${KFSW_WORKSPACE_ROOT}/k-fsw/app/src")
 target_link_libraries(app PRIVATE kfsw::services)

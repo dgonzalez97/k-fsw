@@ -10,10 +10,20 @@
 		 */
 		kfsw,watchdog = &iwdg;
 		kfsw,tmp-disk = &tmp_disk;
+		kfsw,lastwords-ram = &lastwords_ram;
 	};
 
-	/* 32 KB of SRAM2 behind /kfsw/tmp, formatted at every boot. Nothing else
-	 * uses SRAM2, and it keeps its contents across a reset, hence the format.
+	/* The last 32 bytes of SRAM2 hold the reset note. Flight and Golden read it
+	 * at the same address, and MCUboot does not use SRAM2.
+	 */
+	lastwords_ram: memory@1000ffe0 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x1000ffe0 0x20>;
+		zephyr,memory-region = "LastWords";
+	};
+
+	/* 32 KB of SRAM2 behind /kfsw/tmp, formatted at every boot. SRAM2 keeps its
+	 * contents across a reset, hence the format.
 	 */
 	tmp_disk: tmp-disk {
 		compatible = "zephyr,ram-disk";
@@ -56,4 +66,9 @@
 			reg = <0x000f0000 0x00010000>;
 		};
 	};
+};
+
+/* 64 KB less the reset note. */
+&sram1 {
+	reg = <0x10000000 0xffe0>;
 };

@@ -69,6 +69,21 @@ def check_fwu_linkage(elf):
     return []
 
 
+def check_reset_note(elf, region):
+    """The flight image leaves the note; Golden finds it only at the shared address."""
+    if region is None:
+        return ["kfsw,lastwords-ram must name the RAM that holds the reset note"]
+    symbols = subprocess.check_output(
+        ["nm", "--defined-only", "--format=posix", str(elf)], text=True
+    )
+    addresses = [int(line.split()[2], 16) for line in symbols.splitlines()
+                 if line.split()[0] == "record"]
+    if addresses != [region.regs[0].addr]:
+        found = ", ".join(f"{address:#x}" for address in addresses) or "nowhere"
+        return [f"the reset note is at {found}, expected {region.regs[0].addr:#x}"]
+    return []
+
+
 def check(build, partition_label, board=None):
     zephyr = build / "app/zephyr"
     failures = check_config(zephyr / ".config", board)
@@ -102,6 +117,8 @@ def check(build, partition_label, board=None):
             failures.append(f"reset vector {reset:#x} is outside the Golden image body")
         if edt.chosen_node("zephyr,code-partition") != partition:
             failures.append("Golden must link to its own code partition")
+        failures.extend(check_reset_note(zephyr / "zephyr.elf",
+                                         edt.chosen_node("kfsw,lastwords-ram")))
     if failures:
         print("rejected")
         for failure in failures:
@@ -136,6 +153,7 @@ BOARD_REQUIRED = {
         "KFSW_CSP_CAN": "recovery must retain the CAN link",
         "KFSW_CSP_KISS_UART": "recovery must retain the KISS link",
         "KFSW_BOOT_STORE": "ground must be able to refill the retained flight budget",
+        "KFSW_LASTWORDS": "recovery must report why the flight image restarted",
         "KFSW_APP_STARTUP_SUPERVISION": "startup stages must be timed in recovery too",
         "KFSW_HEALTH_QUEUE_HEARTBEAT": "a stalled system workqueue must be diagnosed",
         "KFSW_GNDWDT": "the ground watchdog stays separate from health",

@@ -32,6 +32,7 @@ static uint8_t lose_opcode;
 static uint32_t lose_offset;
 static bool lose_forever;
 static uint32_t lost_id;
+static uint32_t last_request_id;
 static unsigned int retries_seen;
 static unsigned int stale_remaining;
 static uint8_t stale_kind;
@@ -187,6 +188,7 @@ void __wrap_csp_send(csp_conn_t *connection, csp_packet_t *packet)
 		zassert_ok(kfsw_fwu_session_verify(&successor, &current));
 		replace_on_start = false;
 	}
+	last_request_id = request.request_id;
 	const struct kfsw_command_source source = {
 		.node = peer, .via_csp = true, .interface = "KISS"};
 	zassert_ok(kfsw_fwu_lite_handle_source(&source, &request, &reply, receipt));
@@ -385,6 +387,39 @@ ZTEST(fwu_lite_client, test_exhaustion_then_later_invocation_resume)
 	zassert_equal(status.handle.generation, generation);
 	zassert_equal(sends[KFSW_FWU_LITE_OP_BEGIN], 1U);
 	zassert_equal(writes, 3U);
+}
+
+/* Leaves an aborted transfer under the number that the next upload will use. */
+static void abort_next_transfer(void)
+{
+	const struct kfsw_fwu_owner owner = {.kind = KFSW_FWU_OWNER_LITE, .peer = peer};
+	struct kfsw_fwu_image description = {
+		.size = IMAGE_SIZE, .block_size = BLOCK, .digest_present = true};
+	struct kfsw_fwu_handle handle;
+	struct kfsw_fwu_status status;
+
+	zassert_equal(kfsw_fwu_lite_remote_status(2U, NULL, &status), -ENOENT);
+	/* The upload asks for the status first, then begins. */
+	zassert_ok(kfsw_fwu_session_begin(&owner, &description, last_request_id + 2U, &handle,
+					  &status));
+	zassert_ok(kfsw_fwu_session_abort(&handle, &status));
+	memset(sends, 0, sizeof(sends));
+}
+
+ZTEST(fwu_lite_client, test_restarted_sender_meets_its_aborted_number)
+{
+	abort_next_transfer();
+	send_image();
+	zassert_equal(sends[KFSW_FWU_LITE_OP_BEGIN], 2U);
+}
+
+ZTEST(fwu_lite_client, test_resent_begin_does_not_revive_an_aborted_transfer)
+{
+	abort_next_transfer();
+	lose_opcode = KFSW_FWU_LITE_OP_BEGIN;
+	zassert_equal(kfsw_fwu_lite_send_file(2U, SOURCE, NULL, NULL), -ESTALE);
+	zassert_equal(sends[KFSW_FWU_LITE_OP_BEGIN], 2U);
+	zassert_equal(writes, 0U);
 }
 
 ZTEST(fwu_lite_client, test_begin_exhaustion_then_status_reconciles)

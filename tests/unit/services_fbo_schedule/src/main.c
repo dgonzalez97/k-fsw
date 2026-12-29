@@ -136,6 +136,7 @@ static int accepting_handler(const struct kfsw_command_arg *args, size_t count,
 static const struct kfsw_command_definition definitions[] = {
 	{.id = 1, .name = "count", .handler = handler},
 	{.id = 2, .name = "accept", .handler = accepting_handler},
+	{.id = 3, .name = "restart", .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE, .handler = handler},
 };
 
 static const struct kfsw_command_definition_set set = {
@@ -394,6 +395,33 @@ ZTEST(fbo_schedule, test_a_full_queue_changes_nothing)
 	zassert_equal(read_status().refusals, refusals + 1U, "the refusal was not counted");
 }
 
+/* A result nobody cleared must not stop the node from acting. */
+ZTEST(fbo_schedule, test_a_full_queue_gives_up_its_oldest_result)
+{
+	const uint16_t last = CONFIG_KFSW_FBO_SCHEDULE_ENTRIES - 1U;
+	uint16_t index;
+	uint16_t taken;
+
+	for (uint16_t entry = 0U; entry <= last; entry++) {
+		zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 3600 + entry, 0U, "count",
+						 &index));
+		zassert_equal(index, entry);
+	}
+	/* The last slot finishes first, so it is the oldest result. */
+	zassert_ok(kfsw_fbo_schedule_cancel(last));
+	zassert_ok(kfsw_fbo_schedule_cancel(0U));
+
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 7200, 0U, "count", &taken));
+	zassert_equal(taken, last, "slot %u gave way, not the oldest result", taken);
+	zassert_equal(read_entry(0U).status, KFSW_FBO_ENTRY_CANCELLED);
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 7201, 0U, "count", &taken));
+	zassert_equal(taken, 0U);
+
+	zassert_equal(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 7202, 0U, "count", &taken),
+		      -ENOSPC, "an entry still waiting gave way");
+	zassert_equal(read_status().scheduled, CONFIG_KFSW_FBO_SCHEDULE_ENTRIES);
+}
+
 ZTEST(fbo_schedule, test_the_same_content_re_adopts_its_slot)
 {
 	uint16_t first = UINT16_MAX;
@@ -437,6 +465,15 @@ ZTEST(fbo_schedule, test_an_unknown_command_is_refused_while_an_operator_is_list
 	zassert_equal(
 		kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0U, "no_such_command", &index),
 		-ENOENT, "an unregistered command was scheduled");
+	zassert_equal(read_status().entries, 0U, "a refused entry took a slot");
+}
+
+ZTEST(fbo_schedule, test_an_irreversible_command_for_this_node_is_refused_when_added)
+{
+	uint16_t index = UINT16_MAX;
+
+	zassert_equal(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0U, "restart", &index),
+		      -EPERM, "authority would refuse this entry when it came due");
 	zassert_equal(read_status().entries, 0U, "a refused entry took a slot");
 }
 

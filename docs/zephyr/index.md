@@ -181,6 +181,10 @@ UART:        PD8/PD9, 115200 baud, 8N1
 `kfsw,storage-partition` selects the storage partition. `kfsw,tmp-disk` selects
 the `zephyr,ram-disk` behind `/kfsw/tmp`; the NUCLEO points it at SRAM2 with
 `ram-region = <&sram1>`.
+`kfsw,lastwords-ram` selects a small region for the reset note. The NUCLEO keeps
+its last 32 bytes of SRAM2 for it, so that flight and Golden, which are linked
+separately, find the note at the same address. Without it the note stays in
+`__noinit` memory of the running image.
 Multi-link profiles declare separate named interfaces; see @ref communications.
 
 Inspect `build/<target>/zephyr/zephyr.dts` to confirm the final hardware

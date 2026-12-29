@@ -277,7 +277,9 @@ fbo sched status
 so it is unaffected by anything that happens to the wall clock afterwards.
 `@utc` is a UTC second and is refused with `-ENODATA` while the clock has not
 been set this power cycle. The node after the time is where the command runs;
-`0` is this one.
+`0` is this one. A node cannot schedule its own restart or any other
+irreversible command: the add is refused, because nobody is there to authorize it
+when it is released.
 
 Adding, cancelling and clearing are ordinary commands, `fbo_sched_add`,
 `fbo_sched_cancel` and `fbo_sched_clear`, so the ground reaches them over CSP the
@@ -295,8 +297,11 @@ the service refuses a value below the command reply timeout.
 releases, so a forward clock step does not release everything at once.
 
 The queue is a fixed array of `CONFIG_KFSW_FBO_SCHEDULE_ENTRIES` slots (8 by
-default). A full queue refuses with `-ENOSPC`. Cancelling an entry that has
-already run returns `-EALREADY`.
+default). A finished entry keeps its slot, so its result can be read, until it is
+cleared or the queue is full: then a new entry takes the slot of the oldest
+finished one. Entries still waiting or running are never replaced, and a queue
+full of those refuses with `-ENOSPC`. Cancelling an entry that has already run
+returns `-EALREADY`.
 
 With `CONFIG_KFSW_FBO_SCHEDULE_PERSIST` (on by default) the queue survives a
 reset. Every change is saved to `/kfsw/fbo-schedule.dat` before it takes
@@ -320,7 +325,7 @@ happened to each entry while the node was down:
 | scheduled, relative | `dropped`, reported, never released: its clock did not survive the reset |
 | scheduled, absolute | waits as before. Once the clock is set it runs if it is no more than `fbo_sched_latency_s` late, and reports `overdue` otherwise |
 | running | `failed` with outcome unknown: the command may have taken effect, so it is never released again |
-| completed, failed, overdue, cancelled | unchanged, until cleared |
+| completed, failed, overdue, cancelled | unchanged, until cleared or replaced by a new entry in a full queue |
 
 A damaged, truncated or unknown record is ignored with a warning and the queue
 starts empty. Event 8 of the fbo source reports a dropped entry, event 9 a
@@ -374,7 +379,8 @@ only.
 
 At restart the journal validates the header and each slot, skips records with
 bad checksums or incomplete trailing data, and resumes after the largest valid
-sequence. It never reformats a corrupt or incompatible header. Capacity is in
+sequence. A power cut while the file is first created leaves it empty, and the next
+boot creates it again. It never reformats a corrupt or incompatible header. Capacity is in
 the header, so changing it needs a compatible journal. New files use header
 version 2 with unchanged 72-byte record encoding. Version 1 files with the
 configured ordinary capacity remain readable and grow into the added slots.
@@ -1547,7 +1553,8 @@ region and takes what is on flash now as the reference, then writes the
 parameter snapshot, because a reference held only in RAM would be relearned at
 every boot and could never report a mismatch.
 
-A mismatch logs an error and raises an event once per crossing. It re-arms when
+A mismatch logs an error and raises an event once per crossing. So does a region
+with a reference that now reads as empty or cannot be read. It re-arms when
 a sweep finds the region matching again, after a new image is written and
 learned.
 
@@ -1590,8 +1597,9 @@ The bound is read as the parameter's own type, so a fractional bound on an
 integer parameter is refused, and `==` and `!=` are refused on a float. The
 dwell is how many consecutive sweeps must satisfy the comparison, from 1 to 255.
 The action must be a command from the command registry, such as `event_stats`
-or `noop`, with the right arguments; shell commands are not actions. It is
-checked when the file loads, not when it fires.
+or `noop`, with the right arguments; shell commands are not actions. A rule may
+not restart its own node. The action is checked when the file loads, not when it
+fires.
 
 A file with any bad line is refused whole. The previous rules stay in force,
 `limits_parse_errors` rises, and `limits status` and `limits_error_line` name
