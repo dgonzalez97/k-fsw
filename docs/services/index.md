@@ -893,11 +893,16 @@ previous revert state; a failed revert can be retried. A revert does not undo
 any physical effect.
 
 `table dump <table> <path>` writes the running values as a file, leaving out
-read-only parameters and types no file carries. To change a table:
+read-only parameters and types no file carries. A fallible scalar is left out
+too when the table has other writable values, and a log line gives the count, so
+the file always loads back. A table in which every value is fallible, such as
+the button-test LEDs, is refused with `-ENOTSUP`. To change a table:
 
-1. Run `table dump <table> <path>` on the node and fetch the file with
-   `ftp get`.
-2. Edit the value on the ground and upload the file with `ftp put`.
+1. Run `table dump 34 /kfsw/ftp/tables/fbo.tbl` on the node and fetch the file
+   with `ftp get 2 /tables/fbo.tbl /fbo.tbl`. The `table` commands take the full
+   path; file transfer starts at `/kfsw/ftp`.
+2. Edit the value on the ground and upload the file with `ftp put`. The first
+   dump creates `/tables`; without one, run `ftp mkdir 2 /tables`.
 3. Run `table check <path>`, then `table load <path>`.
 4. Check the result with `table show`; undo with `table revert` if needed.
 

@@ -16,7 +16,7 @@
 
 #define STORAGE_PARTITION_NODE DT_CHOSEN(kfsw_storage_partition)
 #define STORAGE_PARTITION_ID DT_FIXED_PARTITION_ID(STORAGE_PARTITION_NODE)
-#define TABLE_DIRECTORY KFSW_STORAGE_MOUNT_POINT "/tables"
+#define TABLE_DIRECTORY KFSW_TABLE_DIRECTORY
 #define TABLE_PATH TABLE_DIRECTORY "/fixture.tbl"
 
 #define TABLE_HEADER_SIZE 20U
@@ -569,6 +569,36 @@ ZTEST(services_table, test_fallible_load_and_retryable_undo)
 	zassert_equal(notifications, 2);
 }
 
+/* The ground can only fetch or delete what is under the file transfer root. */
+ZTEST(services_table, test_first_dump_creates_a_directory_the_ground_can_reach)
+{
+	uint16_t entries = 0U;
+
+	zassert_ok(strncmp(KFSW_TABLE_DIRECTORY, KFSW_FTP_STORAGE_ROOT "/",
+			   sizeof(KFSW_FTP_STORAGE_ROOT)));
+	(void)fs_unlink(TABLE_PATH);
+	(void)fs_unlink(TABLE_DIRECTORY "/dumped.tbl");
+	zassert_ok(fs_unlink(TABLE_DIRECTORY));
+	zassert_ok(fs_unlink(KFSW_FTP_STORAGE_ROOT));
+	zassert_ok(kfsw_table_dump(FIXTURE_TABLE, TABLE_DIRECTORY "/dumped.tbl", &entries));
+}
+
+ZTEST(services_table, test_dump_of_a_fallible_table_loads_back)
+{
+	struct kfsw_table_report report;
+	uint16_t entries = 0U;
+
+	apply_calls = 0;
+	fixture_mode = 5;
+	zassert_ok(kfsw_table_dump(22, TABLE_DIRECTORY "/dumped.tbl", &entries));
+	zassert_equal(entries, 1U);
+	fixture_mode = 6;
+	zassert_ok(kfsw_table_load(TABLE_DIRECTORY "/dumped.tbl", &report));
+	zassert_equal(report.entries, 1U);
+	zassert_equal(fixture_mode, 5);
+	zassert_equal(apply_calls, 0);
+}
+
 ZTEST(services_table, test_text_and_data_batch_notifies_once)
 {
 	const uint8_t text[] = "new";
@@ -646,6 +676,7 @@ static void *table_setup(void)
 
 	erase_storage_partition();
 	zassert_ok(kfsw_storage_mount());
+	(void)fs_mkdir(KFSW_FTP_STORAGE_ROOT);
 	(void)fs_mkdir(TABLE_DIRECTORY);
 	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
 	zassert_equal(apply_calls, 0, "registry initialization applied hardware");

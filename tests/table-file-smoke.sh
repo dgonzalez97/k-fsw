@@ -12,7 +12,7 @@ source "$(dirname "$0")/../tools/_common.sh" linux
 executable="$KFSW_BUILD_DIR/zephyr/zephyr.exe"
 work_dir="$(mktemp -d /tmp/kfsw-table-file.XXXXXX)"
 flash_image="$work_dir/table-flash.bin"
-table_path="/kfsw/tables/test.tbl"
+table_path="/kfsw/ftp/tables/test.tbl"
 
 cleanup() {
 	rm -rf -- "$work_dir"
@@ -101,7 +101,7 @@ expect "$work_dir/load.log" 'Nothing to revert' \
 # A file that is not one.
 run_kfsw "$work_dir/refuse.log" no \
 	'param set test_u32 1234' \
-	'table check /kfsw/tables/absent.tbl' \
+	'table check /kfsw/ftp/tables/absent.tbl' \
 	'table load /kfsw/params/parameters.dat' \
 	'param get test_u32'
 expect "$work_dir/refuse.log" 'Table file refused: -2' \

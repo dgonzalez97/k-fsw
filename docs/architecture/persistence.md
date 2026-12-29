@@ -22,7 +22,7 @@ flowchart TB
     PARAMS["/kfsw/params: PARAM snapshot"]
     HKDEF["/kfsw/hk: HK report definitions"]
     TRIAL["/kfsw/boot-trial.dat"]
-    TABLES["/kfsw/tables: table files"]
+    TABLES["/kfsw/ftp/tables: table files"]
     SCHED["/kfsw/fbo-schedule.dat: time-tagged queue"]
     JOURNAL["/kfsw/journal.bin"]
     FTPROOT["/kfsw/ftp: uploads, procedures, limits"]
