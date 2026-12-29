@@ -25,7 +25,7 @@ static int cmd_golden_status(const struct shell *sh, size_t argc, char **argv)
 }
 #endif
 
-#if CONFIG_KFSW_GOLDEN && CONFIG_KFSW_COMMAND
+#if (CONFIG_KFSW_GOLDEN || CONFIG_ARCH_POSIX) && CONFIG_KFSW_COMMAND
 /* The pin is checked on the node that enters recovery, as with reboot. */
 static int cmd_golden_enter(const struct shell *sh, size_t argc, char **argv)
 {
@@ -80,7 +80,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD_ARG(status, NULL, "Whether the golden partition holds an image",
 		      cmd_golden_status, 1, 0),
 #endif
-#if CONFIG_KFSW_GOLDEN && CONFIG_KFSW_COMMAND
+#if (CONFIG_KFSW_GOLDEN || CONFIG_ARCH_POSIX) && CONFIG_KFSW_COMMAND
 	SHELL_CMD_ARG(enter, NULL, "Enter recovery and restart: enter [node] <pin>",
 		      cmd_golden_enter, 2, 1),
 #endif

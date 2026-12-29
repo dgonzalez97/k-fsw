@@ -23,7 +23,7 @@ class Activation(unittest.TestCase):
                                  'state: ready\nswap_scheduled: yes']
         with patch.object(update.time, 'sleep'):
             update.activate(ground, board)
-        ground.run.assert_called_once_with('fwu_lite flash 2', 'Node 2 activation accepted;')
+        ground.run.assert_called_once_with('fwu_lite flash 2 1234', 'Node 2 activation accepted;')
         self.assertEqual(board.run.call_count, 2)
 
     def test_unknown_activation_outcome_is_not_retried(self):
@@ -68,7 +68,7 @@ class Phases(unittest.TestCase):
         self.image.write_bytes(b'candidate')
         self.args = argparse.Namespace(image=self.image, ground=self.root / 'ground',
             serial='/dev/serial/by-id/fixture', interface='can0', board_prompt='prompt',
-            revision='candidate', reboot_pin='0000', stack_check=False)
+            revision='candidate', reboot_pin='1234', stack_check=False)
 
     def exercise(self, failed_trial=None, failed_confirmation=False):
         board, ground = MagicMock(), MagicMock()
@@ -90,6 +90,7 @@ class Phases(unittest.TestCase):
             for name in ('check_can', 'check_link', 'activate', 'stop_process'):
                 stack.enter_context(patch.object(update, name))
             stack.enter_context(patch.object(update, 'source_identities', return_value={}))
+            traffic = stack.enter_context(patch.object(update, 'other_traffic'))
             stack.enter_context(patch.object(update, 'Console', side_effect=[board, ground]))
             stack.enter_context(patch.object(update, 'check_trial', side_effect=trial))
             stack.enter_context(patch.object(update, 'remote_revision', side_effect=['baseline', 'baseline', 'candidate']))
@@ -101,6 +102,7 @@ class Phases(unittest.TestCase):
             stack.enter_context(patch.object(update.subprocess, 'run'))
             stack.enter_context(patch.object(update.subprocess, 'Popen'))
             update.run_test(self.args, self.root)
+            traffic.assert_called_once_with('can0')
 
     def phases(self):
         return json.loads((self.root / 'phases.json').read_text())

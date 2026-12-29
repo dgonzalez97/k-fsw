@@ -4,6 +4,7 @@
 #include <kfsw/services/event.h>
 #include <kfsw/services/log_history.h>
 #include <zephyr/sys/byteorder.h>
+#include "command_internal.h"
 #include "command_retry.h"
 
 static unsigned int calls;
@@ -21,13 +22,15 @@ static int handler(const struct kfsw_command_arg *args, size_t count,
 	return handler_status == KFSW_COMMAND_FAILED ? -EIO : 0;
 }
 
+static const enum kfsw_command_type pin_types[] = {KFSW_COMMAND_TYPE_TEXT};
+
 static void *setup(void)
 {
 	static const struct kfsw_command_definition commands[] = {
 		{.id = 1,
-		 .name = "reboot",
+		 .name = "first",
 		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE,
-		 .authority = KFSW_AUTHORITY_REBOOT,
+		 .authority = KFSW_AUTHORITY_ACTIVATION,
 		 .handler = handler},
 		{.id = 2,
 		 .name = "activate",
@@ -42,6 +45,13 @@ static void *setup(void)
 		{.id = 4,
 		 .name = "other",
 		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		 .handler = handler},
+		{.id = 5,
+		 .name = "reboot",
+		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE | KFSW_COMMAND_FLAG_PIN,
+		 .authority = KFSW_AUTHORITY_REBOOT,
+		 .arg_count = 1U,
+		 .arg_types = pin_types,
 		 .handler = handler},
 	};
 	static const struct kfsw_command_definition_set definitions = {commands,
@@ -122,8 +132,72 @@ ZTEST(command_authority, test_authentication_address_shell_and_authority_are_sep
 ZTEST(command_authority, test_procedure_is_not_debug_shell)
 {
 	struct kfsw_command_result result;
-	zassert_equal(kfsw_command_invoke("reboot", NULL, 0U, &result), -EACCES);
+	zassert_equal(kfsw_command_invoke("first", NULL, 0U, &result), -EACCES);
+	/* Nor does the PIN help a procedure. */
+	const struct kfsw_command_arg pin = {.type = KFSW_COMMAND_TYPE_TEXT, .value.text = "1234"};
+	zassert_equal(kfsw_command_invoke("reboot", &pin, 1U, &result), -EACCES);
+	zassert_equal(result.status, KFSW_COMMAND_DENIED);
 	zassert_equal(calls, 0U);
+}
+
+ZTEST(command_authority, test_pin_command_runs_for_any_node_with_the_pin)
+{
+	const struct kfsw_command_source sources[] = {
+		{.node = 17U, .via_csp = true, .interface = "CAN"},
+		{.node = 99U, .via_csp = true, .interface = "KISS"},
+		{.shell = true},
+	};
+	struct kfsw_command_arg pin = {.type = KFSW_COMMAND_TYPE_TEXT};
+	struct kfsw_command_result result;
+	for (size_t i = 0U; i < ARRAY_SIZE(sources); i++) {
+		pin.value.text = "0001";
+		zassert_equal(kfsw_command_invoke_id(5U, &pin, 1U, &sources[i], &result), -EACCES);
+		zassert_equal(result.status, KFSW_COMMAND_DENIED);
+		zassert_str_equal(result.detail, "wrong pin");
+		zassert_equal(calls, i);
+		pin.value.text = "1234";
+		zassert_ok(kfsw_command_invoke_id(5U, &pin, 1U, &sources[i], &result));
+		zassert_equal(calls, i + 1U);
+	}
+	zassert_equal(kfsw_command_invoke_id(5U, NULL, 0U, &sources[0], &result), -EINVAL);
+}
+
+ZTEST(command_authority, test_wrong_pin_gets_no_ticket_and_the_right_one_runs_once)
+{
+	const struct kfsw_command_source source = {
+		.node = 17U, .via_csp = true, .interface = "CAN"};
+	const char *const pins[] = {NULL, "0001", "1234"};
+	for (size_t i = 0U; i < ARRAY_SIZE(pins); i++) {
+		const struct kfsw_command_arg pin = {.type = KFSW_COMMAND_TYPE_TEXT,
+						     .value.text = pins[i]};
+		struct kfsw_command_message request = {.version = 2U,
+						       .opcode = KFSW_COMMAND_OP_PREPARE,
+						       .command_id = 5U,
+						       .request_id = 5U,
+						       .token = 10U};
+		struct kfsw_command_result result;
+		uint8_t payload[16];
+		uint64_t ticket;
+		if (pins[i] != NULL) {
+			request.arg_count = 1U;
+			zassert_ok(kfsw_command_encode_args(&pin, 1U, payload, sizeof(payload),
+							    &request.payload_size));
+			request.payload = payload;
+		}
+		kfsw_command_retry_dispatch(&cache, &source, &request, 100U, 0, &ticket, &result);
+		if (i < 2U) {
+			zassert_equal(result.status, KFSW_COMMAND_DENIED);
+			zassert_equal(cache.entries[0].ticket, 0U, "a refused sender got a ticket");
+			continue;
+		}
+		zassert_equal(result.status, KFSW_COMMAND_OK);
+		request.opcode = KFSW_COMMAND_OP_EXECUTE;
+		request.token = ticket;
+		kfsw_command_retry_dispatch(&cache, &source, &request, 0U, 1, &ticket, &result);
+		zassert_equal(result.status, KFSW_COMMAND_OK);
+		kfsw_command_retry_dispatch(&cache, &source, &request, 0U, 2, &ticket, &result);
+		zassert_equal(calls, 1U, "a repeated request ran again");
+	}
 }
 
 ZTEST(command_authority, test_counter_is_appended_without_moving_old_parameters)
@@ -192,7 +266,7 @@ ZTEST(command_authority, test_refusal_event_and_log_preserve_ingress_facts)
 	zassert_equal(event.id, KFSW_EVENT_COMMAND_AUTHORITY_REFUSED);
 	zassert_equal(sys_get_be16(event.payload), 1U);
 	zassert_equal(sys_get_be16(event.payload + 2), 16U);
-	zassert_equal(event.payload[5], KFSW_AUTHORITY_REBOOT);
+	zassert_equal(event.payload[5], KFSW_AUTHORITY_ACTIVATION);
 	zassert_equal(event.payload[6], 3U);
 	zassert_mem_equal(event.payload + 7, "LOOP", 4U);
 	struct kfsw_log_history_window window;
@@ -201,7 +275,7 @@ ZTEST(command_authority, test_refusal_event_and_log_preserve_ingress_facts)
 	zassert_equal(window.count, 1U);
 	zassert_ok(kfsw_log_history_get(window.sequences[0], &log));
 	zassert_not_null(
-		strstr(log.text, "Authority refused class 1 command 1 node 16 ingress LOOP"));
+		strstr(log.text, "Authority refused class 2 command 1 node 16 ingress LOOP"));
 	zassert_equal(log.module, KFSW_LOG_MODULE_COMMAND);
 	zassert_equal(calls, 0U);
 }

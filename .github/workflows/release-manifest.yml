@@ -24,6 +24,7 @@ jobs:
         uses: ./k-fsw/.github/actions/workspace
         with:
           requirements: k-fsw/tools/ci/requirements.txt
+          reuse-across-folders: "false"
 
       - name: Build unsigned application payloads and Golden compositions
         shell: bash

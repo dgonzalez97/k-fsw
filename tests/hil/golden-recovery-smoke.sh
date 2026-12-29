@@ -15,7 +15,7 @@ set -a; . "$here/stm32/nucleo-l496zg/can-bench.env"; set +a
 interface="${KFSW_CAN_INTERFACE:-can0}"
 flight="${KFSW_CAN_FLIGHT_NODE:-2}"
 ground="${KFSW_CAN_GROUND_NODE:-17}"
-pin="${KFSW_REBOOT_PIN:-0000}"
+pin="${KFSW_REBOOT_PIN:-1234}"
 
 fail() { keep=1; echo "GOLDEN RECOVERY RESULT: FAIL - $*"; exit 1; }
 skip() { echo "GOLDEN RECOVERY RESULT: NOT RUN - $*"; exit 0; }
@@ -81,7 +81,7 @@ PYTHON
 }
 
 count_parameters() {
-	printf '%s\n' "csp ping $flight" "param listall $flight" |
+	printf '%s\n' "csp ping $flight" "param get $flight last_reason" "param listall $flight" |
 		timeout 150 "$ground_exe" --uart_stdinout "--can-if=$interface" \
 			--stop_at=70.0 --no-color >"$1" 2>&1 || true
 	grep -c "^ *[0-9]\+  " "$1" || true
@@ -116,4 +116,8 @@ if [[ "$after" -ge "$before" ]]; then
 	fail "after entry the node still lists $after parameters against $before before it, so the recovery image is not what is running"
 fi
 
-echo "GOLDEN RECOVERY RESULT: PASS parameters ${before} -> ${after}"
+# The flight image left the note; Golden is linked apart and must still find it.
+grep -q "$flight:last_reason = 1\b" "$work/after.log" ||
+	fail "Golden does not report the commanded restart that led to it; see $work/after.log"
+
+echo "GOLDEN RECOVERY RESULT: PASS parameters ${before} -> ${after}, last_reason=1"

@@ -77,6 +77,53 @@ class Suites(unittest.TestCase):
                 self.assertIn(line.split()[0], self.stub_paths | {'lsusb'}, line)
         return result
 
+    def test_unit_parts_add_up(self):
+        tool = REPO / 'tools/ci/unit-parts.py'
+
+        def run(*args):
+            return subprocess.run([sys.executable, str(tool), *map(str, args)], text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+        report = self.root / 'testplan.json'
+        report.write_text(json.dumps({'testsuites': [
+            {'name': 'a', 'platform': 'p', 'status': 'passed'},
+            {'name': 'b', 'platform': 'p', 'status': 'None'},
+            {'name': 'c', 'platform': 'p', 'status': 'filtered'}]}))
+        plan = self.root / 'plan.txt'
+        self.assertEqual(run('list', report, plan).returncode, 0)
+        self.assertEqual(plan.read_text(), 'a p\nb p\n')
+        parts = []
+        for name, text in (('one', 'a p\n'), ('two', 'b p\n'), ('extra', 'd p\n'), ('none', '')):
+            path = self.root / name
+            path.write_text(text)
+            parts.append(path)
+        one, two, extra, none = parts
+        self.assertEqual(run('check', plan, one, two).returncode, 0)
+        for wrong, message in (((one,), 'never ran: b p'), ((one, two, two), 'ran 2 times: b p'),
+                               ((one, two, extra), 'not in the plan: d p')):
+            result = run('check', plan, *wrong)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(message, result.stdout)
+        self.assertEqual(run('check', none, none).returncode, 1)
+
+    def test_recovery_check_runs_only_where_its_build_is(self):
+        self.script(self.repo / 'tools/_common.sh', 'KFSW_ROOT="$(dirname "$KFSW_REPO_DIR")"')
+        self.stub('tests/unit/services_fwu/check_recovery.py')
+        suite = self.root / 'build/twister/native/kfsw.services.fwu.recovery'
+        self.script(self.binary / 'west', f'mkdir -p {suite}')
+        result = self.run_script('unit.sh', '--subset', '1/4')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('NOT RUN', result.stdout)
+        self.assertEqual(self.trace(), [])
+        self.assertEqual(self.run_script('unit.sh').returncode, 1)
+
+        self.script(self.binary / 'west', f'mkdir -p {suite}/zephyr; echo > {suite}/zephyr/.config')
+        for args in ((), ('--subset', '2/4')):
+            result = self.run_script('unit.sh', *args)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual(self.trace(),
+                             [f'tests/unit/services_fwu/check_recovery.py {suite}'])
+
     def test_selection(self):
         stages = ('build', 'metrics', 'quality', 'unit', 'coverage', 'integration', 'csp-v1',
                   'valgrind', 'robot', 'docs', 'board')

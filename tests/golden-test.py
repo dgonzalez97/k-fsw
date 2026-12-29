@@ -75,6 +75,17 @@ class GoldenComposition(unittest.TestCase):
                 nm.assert_called_once_with(
                     ['nm', '--defined-only', '--format=posix', str(elf)], text=True)
 
+    def test_nucleo_golden_reads_the_reset_note_where_flight_leaves_it(self):
+        elf = self.config.with_name('zephyr.elf')
+        region = SimpleNamespace(regs=[SimpleNamespace(addr=0x1000ffe0)])
+        for line, shared in (('record b 1000ffe0 18', True),
+                             ('record b 2001384c 18', False),
+                             ('record_busy b 1000ffe0 4', False)):
+            with self.subTest(line=line), patch.object(
+                    GOLDEN.subprocess, 'check_output', return_value=line):
+                self.assertEqual(GOLDEN.check_reset_note(elf, region) == [], shared)
+        self.assertTrue(GOLDEN.check_reset_note(elf, None))
+
     def test_f746_requires_both_front_ends_and_preserves_recovery_guards(self):
         self.settings = {f"CONFIG_{symbol}": "y"
                          for symbol in GOLDEN.REQUIRED | GOLDEN.BOARD_REQUIRED["nucleo_f746zg"]}

@@ -14,6 +14,35 @@
 #define STORAGE_PARTITION_ID DT_FIXED_PARTITION_ID(STORAGE_PARTITION_NODE)
 #define STORAGE_TEST_PATH KFSW_STORAGE_MOUNT_POINT "/unit-test"
 
+#define PAGE_SIZE 4096U
+#define NO_PAGE UINT32_MAX
+#define EVERY_PAGE (UINT32_MAX - 1U)
+
+int __real_flash_area_write(const struct flash_area *area, off_t offset, const void *data,
+			    size_t size);
+
+/* Writes let through before one is refused; negative refuses none. */
+static int writes_before_refusal = -1;
+static uint32_t bad_page = NO_PAGE;
+static unsigned int refused;
+
+/* A flash cell that cannot be programmed answers -EIO, as the STM32 driver does. */
+int __wrap_flash_area_write(const struct flash_area *area, off_t offset, const void *data,
+			    size_t size)
+{
+	bool refuse = (bad_page == EVERY_PAGE) || ((uint32_t)offset / PAGE_SIZE == bad_page);
+
+	if (writes_before_refusal >= 0) {
+		refuse = refuse || (writes_before_refusal == 0);
+		writes_before_refusal--;
+	}
+	if (refuse) {
+		refused++;
+		return -EIO;
+	}
+	return __real_flash_area_write(area, offset, data, size);
+}
+
 static void erase_storage_partition(void)
 {
 	const struct flash_area *area;
@@ -164,4 +193,109 @@ ZTEST(platform_storage, test_tmp_starts_empty)
 	zassert_true((info.free_bytes > 0U) && (info.free_bytes < info.total_bytes));
 }
 
-ZTEST_SUITE(platform_storage, NULL, storage_setup, NULL, NULL, NULL);
+static int save(uint8_t fill)
+{
+	uint8_t data[300];
+	struct fs_file_t file;
+	int result;
+	int closed;
+
+	memset(data, fill, sizeof(data));
+	fs_file_t_init(&file);
+	result = fs_open(&file, STORAGE_TEST_PATH ".tmp", FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+	if (result != 0) {
+		return result;
+	}
+	result = (int)fs_write(&file, data, sizeof(data));
+	closed = fs_close(&file);
+	if (result < 0) {
+		return result;
+	}
+	return (closed != 0) ? closed : fs_rename(STORAGE_TEST_PATH ".tmp", STORAGE_TEST_PATH);
+}
+
+static void check_saved(uint8_t fill)
+{
+	uint8_t data[300];
+	struct fs_file_t file;
+
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, STORAGE_TEST_PATH, FS_O_READ));
+	zassert_equal(fs_read(&file, data, sizeof(data)), sizeof(data));
+	zassert_ok(fs_close(&file));
+	for (size_t index = 0U; index < sizeof(data); index++) {
+		zassert_equal(data[index], fill, "byte %zu", index);
+	}
+}
+
+static void remount(void)
+{
+	zassert_ok(kfsw_storage_unmount());
+	zassert_ok(kfsw_storage_mount());
+}
+
+ZTEST(platform_storage, test_one_refused_write_loses_nothing)
+{
+	bool reached = true;
+
+	zassert_ok(save(0U));
+	for (int position = 0; reached; position++) {
+		uint8_t fill = (uint8_t)(position + 1);
+
+		zassert_true(position < 200, "a save never ends");
+		refused = 0U;
+		writes_before_refusal = position;
+		zassert_ok(save(fill), "refused write %d", position);
+		reached = (refused != 0U);
+		writes_before_refusal = -1;
+		check_saved(fill);
+		remount();
+		check_saved(fill);
+	}
+}
+
+ZTEST(platform_storage, test_a_page_that_takes_no_writes_is_left_out)
+{
+	unsigned int met = 0U;
+
+	/* Pages 0 and 1 hold the root directory, which littlefs cannot move. */
+	for (uint32_t page = 2U; page < 8U; page++) {
+		bad_page = page;
+		refused = 0U;
+		for (uint8_t fill = 1U; fill < 40U; fill++) {
+			zassert_ok(save(fill), "page %u", page);
+			check_saved(fill);
+		}
+		met += refused;
+		bad_page = NO_PAGE;
+		remount();
+		check_saved(39U);
+	}
+	zassert_true(met > 0U, "no write ever met the bad page");
+}
+
+ZTEST(platform_storage, test_flash_that_takes_no_writes_is_an_error_not_a_crash)
+{
+	zassert_ok(save(7U));
+	bad_page = EVERY_PAGE;
+	for (int attempt = 0; attempt < 5; attempt++) {
+		zassert_true(save(8U) < 0);
+	}
+	bad_page = NO_PAGE;
+	remount();
+	check_saved(7U);
+	zassert_ok(save(9U));
+	check_saved(9U);
+}
+
+/* One failure must not leave the next test with refused writes. */
+static void accept_writes(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	writes_before_refusal = -1;
+	bad_page = NO_PAGE;
+	refused = 0U;
+}
+
+ZTEST_SUITE(platform_storage, NULL, storage_setup, accept_writes, accept_writes, NULL);

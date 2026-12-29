@@ -2,6 +2,8 @@
 #include <stdint.h>
 
 #include <zephyr/sys/util.h>
+#include <zephyr/shell/shell.h>
+#include <zephyr/shell/shell_dummy.h>
 #include <zephyr/ztest.h>
 
 #include <kfsw/services/hk.h>
@@ -72,6 +74,43 @@ ZTEST(app_hk_entries, test_list_stops_at_the_first_bad_entry)
 		      -EINVAL);
 	zassert_equal(count, 0U);
 	zassert_equal(kfsw_app_hk_parse_entries("1:0 1:1", entries, 1U, &count), -E2BIG);
+}
+
+static int shell(const char *command)
+{
+	return shell_execute_cmd(shell_backend_dummy_get_ptr(), command);
+}
+
+/* 256 has the low byte of report 0, which it must not reach. */
+ZTEST(app_hk_entries, test_shell_refuses_a_report_that_does_not_exist)
+{
+	static uint16_t value;
+	static const struct kfsw_param_definition definitions[] = {{
+		.type = KFSW_PARAM_U16,
+		.flags = KFSW_PARAM_FLAG_READ_ONLY,
+		.name = "hk_shell_value",
+		.value = &value,
+	}};
+	static const struct kfsw_param_definition_set set = {
+		.table = 30U,
+		.name = "hkshell",
+		.definitions = definitions,
+		.count = ARRAY_SIZE(definitions),
+	};
+	static const struct kfsw_param_definition_set *const sets[] = {&set};
+	struct kfsw_hk_entry entries[CONFIG_KFSW_HK_ENTRIES];
+	size_t count = ARRAY_SIZE(entries);
+
+	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
+	zassert_ok(kfsw_hk_init());
+	WAIT_FOR(shell_ready(shell_backend_dummy_get_ptr()), 20000, k_msleep(1));
+	zassert_ok(shell("hk define 0 30:0"));
+	zassert_equal(shell("hk clear 256"), -EINVAL);
+	zassert_equal(shell("hk clear 2"), -EINVAL);
+	zassert_equal(shell("hk period 256 1000"), -EINVAL);
+	zassert_ok(kfsw_hk_get_definition(0U, entries, &count));
+	zassert_equal(count, 1U);
+	zassert_ok(shell("hk clear 0"));
 }
 
 ZTEST_SUITE(app_hk_entries, NULL, NULL, NULL, NULL, NULL);

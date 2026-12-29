@@ -136,6 +136,10 @@ static void *setup(void)
 			.arg_types = level_args,
 			.handler = handler,
 		},
+		{.id = 3,
+		 .name = "restart",
+		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		 .handler = handler},
 	};
 	static const struct kfsw_command_definition_set commands_set = {
 		.commands = definitions,
@@ -229,6 +233,8 @@ ZTEST(limits, test_an_action_that_is_not_a_command_is_a_parse_error)
 {
 	expect_refused("t_counter > 1 1 0 selfdestruct\n", 1U,
 		       "action is not a registered command");
+	expect_refused("t_counter > 1 1 0 restart\n", 1U,
+		       "a rule cannot release that command on this node");
 	expect_refused("t_counter > 1 1 0 level\n", 1U,
 		       "action argument is missing or of the wrong type");
 	expect_refused("t_counter > 1 1 0 level seven\n", 1U,
@@ -293,6 +299,32 @@ ZTEST(limits, test_a_crossing_fires_once_until_the_comparison_goes_false)
 	counter = 12U;
 	(void)kfsw_limits_sweep();
 	zassert_equal(status().fires, fires + 2U);
+}
+
+/* The scheduler keeps finished entries, so a rule that fires more often than the
+ * queue has slots must still get its action through with nobody clearing it.
+ */
+ZTEST(limits, test_a_rule_keeps_firing_when_nobody_clears_the_queue)
+{
+	uint32_t fires;
+	uint32_t failures;
+
+	zassert_ok(load("t_counter > 10 1 0 count\n"));
+	fires = status().fires;
+	failures = status().failures;
+	for (unsigned int crossing = 1U; crossing <= CONFIG_KFSW_FBO_SCHEDULE_ENTRIES + 1U;
+	     crossing++) {
+		counter = 11U;
+		(void)kfsw_limits_sweep();
+		zassert_equal(status().fires, fires + crossing, "crossing %u did nothing",
+			      crossing);
+		zassert_equal(status().failures, failures);
+		for (uint16_t index = 0U; index < CONFIG_KFSW_FBO_SCHEDULE_ENTRIES; index++) {
+			(void)kfsw_fbo_schedule_cancel(index);
+		}
+		counter = 0U;
+		(void)kfsw_limits_sweep();
+	}
 }
 
 ZTEST(limits, test_a_dwell_of_three_fires_on_the_third_sweep)

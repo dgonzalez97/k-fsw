@@ -229,7 +229,7 @@ sleep 2
 
 banner "Across a reset"
 mark
-send "reboot ${KFSW_REBOOT_PIN:-0000}"
+send "reboot ${KFSW_REBOOT_PIN:-1234}"
 wait_for "@READY " 40 || abort "the board did not come back"
 sleep 2
 mark

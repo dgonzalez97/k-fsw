@@ -208,6 +208,24 @@ ZTEST(journal_store, test_bad_header_is_kept_not_reformatted)
 	zassert_equal(before.size, after.size);
 }
 
+/* LittleFS keeps a new file as soon as it is opened, so a power cut before the
+ * header is written leaves it empty. It holds nothing to keep.
+ */
+ZTEST(journal_store, test_a_cut_while_creating_does_not_disable_the_journal)
+{
+	struct fs_file_t file;
+
+	zassert_ok(fs_unlink(KFSW_JOURNAL_PATH));
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, KFSW_JOURNAL_PATH, FS_O_CREATE | FS_O_WRITE));
+	zassert_ok(fs_close(&file));
+
+	zassert_ok(kfsw_journal_store_open(&store));
+	(void)append(7, 1);
+	zassert_ok(kfsw_journal_store_open(&store));
+	zassert_equal(store.held, 1);
+}
+
 ZTEST(journal_store, test_retry_same_slot_does_not_duplicate_record)
 {
 	struct kfsw_journal_record pending = append(55, 1);

@@ -144,6 +144,25 @@ ZTEST(scrub, test_a_changed_byte_is_a_mismatch_counted_once)
 		      after.mismatches - before.mismatches);
 }
 
+ZTEST(scrub, test_a_damaged_header_is_a_change_counted_once)
+{
+	struct kfsw_scrub_result result;
+	struct kfsw_scrub_status before;
+	struct kfsw_scrub_status after;
+
+	write_image(SLOT0_ID, 0U, 0xA5U);
+	zassert_ok(kfsw_scrub_learn(KFSW_SCRUB_SLOT0));
+	zassert_ok(kfsw_scrub_get_status(&before));
+
+	/* Without its magic number the image can't be told from erased flash. */
+	clear_one_block(SLOT0_ID, 0U);
+	(void)sweep(KFSW_SCRUB_SLOT0);
+	result = sweep(KFSW_SCRUB_SLOT0);
+	zassert_equal(result.state, KFSW_SCRUB_EMPTY, "state %u", result.state);
+	zassert_ok(kfsw_scrub_get_status(&after));
+	zassert_equal(after.mismatches, before.mismatches + 1U);
+}
+
 ZTEST(scrub, test_the_secondary_image_is_read_where_fwu_writes_it)
 {
 	struct kfsw_scrub_result result;

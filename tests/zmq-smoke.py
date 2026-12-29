@@ -42,9 +42,8 @@ def exchange(node, peer):
     node.command('ftp verify /build/zmq.bin /build/zmq-returned.bin',
                  r'FTP verify /build/zmq.bin /build/zmq-returned.bin: PASS')
     node.command(f'csp ifstat {peer} ZMQ', rf'CSP ifstat {peer} ZMQ')
-    # Neither ordinary test node is the default trusted ground (16), and the
-    # OBC (1) is authorized on CAN only. Verify real ZMQ ingress is refused.
-    node.command(f'csp reboot {peer} 0', r'ingress authority refused')
+    # The PIN decides, not the node number. A wrong one must not restart the peer.
+    node.command(f'csp reboot {peer} 0', r'wrong pin')
     node.command(f'csp ping {peer}', rf'CSP ping {peer}: success')
 
 

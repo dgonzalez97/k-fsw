@@ -30,7 +30,7 @@ flowchart TD
     HEALTH --> NOTE
     HEALTH -- "stops feeding" --> IWDG
     FATAL --> NOTE
-    FATAL -- "CPU halts" --> IWDG
+    FATAL --> REBOOT
     SUPPLY --> NOTE
     SUPPLY -- "brownout reset" --> BOOT
     GNDWDT --> REBOOT

@@ -9,10 +9,10 @@ ZTEST(shell_authority, test_only_debug_uart_shell_has_local_authority)
 	zassert_true(source.shell);
 	zassert_false(source.via_csp);
 	zassert_false(source.authenticated);
-	zassert_ok(kfsw_authority_check(KFSW_AUTHORITY_REBOOT, 1U, &source));
+	zassert_ok(kfsw_authority_check(KFSW_AUTHORITY_IRREVERSIBLE, 1U, &source));
 	source = kfsw_shell_source(&capture_shell);
 	zassert_false(source.shell);
-	zassert_equal(kfsw_authority_check(KFSW_AUTHORITY_REBOOT, 1U, &source), -EACCES);
+	zassert_equal(kfsw_authority_check(KFSW_AUTHORITY_IRREVERSIBLE, 1U, &source), -EACCES);
 	source = kfsw_shell_source(NULL);
 	zassert_false(source.shell);
 	zassert_equal(kfsw_authority_check(KFSW_AUTHORITY_ACTIVATION, 0U, &source), -EACCES);

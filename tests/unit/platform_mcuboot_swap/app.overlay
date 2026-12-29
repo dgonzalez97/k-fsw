@@ -1,0 +1,32 @@
+/* Small slots keep every interruption point affordable. */
+/ {
+	chosen {
+		kfsw,boot-budget-partition = &test_budget;
+		kfsw,golden-partition = &test_golden;
+	};
+};
+
+&flash0 {
+	write-block-size = <8>;
+	partitions {
+		/delete-node/ partition@c000;
+		/delete-node/ partition@75000;
+
+		slot0_partition: partition@c000 {
+			label = "image-0";
+			reg = <0x0000c000 0x00006000>;
+		};
+		slot1_partition: partition@12000 {
+			label = "image-1";
+			reg = <0x00012000 0x00006000>;
+		};
+		test_golden: partition@180000 {
+			label = "test-golden";
+			reg = <0x00180000 0x4000>;
+		};
+		test_budget: partition@184000 {
+			label = "test-budget";
+			reg = <0x00184000 0x2000>;
+		};
+	};
+};

@@ -267,17 +267,18 @@ buffers; check `csp interfaces`, `csp routes` and `comms uart info`.
 restarts this one:
 
 ```text
-kfsw:~$ csp reboot 2 1234
+kfsw:~$ csp reboot 2 4321
 reboot: denied, wrong pin
 
-kfsw:~$ csp reboot 2 0000
+kfsw:~$ csp reboot 2 1234
 node: 2
 rebooting in 500 ms
 ```
 
-The pin is `reboot_pin` in table 2: `0000` by default, persistent, and
-settable from the ground. It is text, so `0007` doesn't match `7`. It travels
-in clear text and guards only against rebooting the wrong node by mistake.
+The pin has four digits and is set in the build with `CONFIG_KFSW_NODE_PIN`
+(`1234` by default, for testing; `0000` is refused by the build). It cannot be read or changed at run time. It is text, so
+`0007` doesn't match `7`. Any node that quotes it may restart this one. It
+travels in clear text, so anyone listening on the link can learn it.
 
 After a restart the boot table shows why the previous run ended:
 
@@ -511,7 +512,7 @@ Each of these is a command of the command service, sent over CSP port 11; the
 commands are the wire protocol a ground tool speaks. The name is looked up in
 the local registry before the request is sent, so both nodes need the same
 command IDs. A remote request that changes the node can end in `--retry`, for
-example `csp reboot 2 0000 --retry`; see Scripts, below. Remote commands need
+example `csp reboot 2 1234 --retry`; see Scripts, below. Remote commands need
 `CONFIG_KFSW_COMMAND_CSP`. The command service does not authenticate callers:
 radio encryption can protect that link, and other interfaces need their own
 access policy.
@@ -716,10 +717,10 @@ the ground bridge.
 | `fwu_lite send` | `<node> <path>` | Upload an image to a node, or resume an upload |
 | `fwu_lite status` | `[node]` | Progress here, or of an upload this node owns |
 | `fwu_lite validate` | `<node>` | Have the node read back and check the stored bytes |
-| `fwu_lite flash` | `<node>` | Activate a validated image |
+| `fwu_lite flash` | `<node> [pin]` | Activate a validated image; leave the PIN out only for a node from v1.2.5 or earlier |
 | `fwu_lite abort` | `<node>` | Erase this sender's transfer |
 | `golden status` | none | Whether the golden partition holds an image |
-| `golden enter` | `[node] <pin>` | Enter recovery in place and restart |
+| `golden enter` | `[node] <pin>` | Enter recovery in place and restart; a hosted ground node sends it to another node |
 | `golden attempts` | `[count]` | Read or set the startups left before recovery |
 
 `fwu_lite` needs `CONFIG_KFSW_FWU_LITE_CSP`. `fwu_lite send` reports how many

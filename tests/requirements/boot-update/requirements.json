@@ -107,8 +107,9 @@
         },
         {
           "kind": "software",
-          "test": "none",
-          "reason": "mcuboot_hook.test_real_signed_golden_selection: exercise real bootutil_img_validate and execution address selection together; current hook signature validation is mocked."
+          "test": "tests/unit/platform_mcuboot_swap/src/main.c",
+          "suite": "mcuboot_swap",
+          "case": "test_real_signed_golden_selection"
         },
         {
           "kind": "physical",
@@ -231,8 +232,9 @@
       "verification": [
         {
           "kind": "software",
-          "test": "none",
-          "reason": "mcuboot_swap.test_trial_revert_and_confirm: exercise real MCUboot trailer transitions and offset swaps; application API mocks cannot verify them."
+          "test": "tests/unit/platform_mcuboot_swap/src/main.c",
+          "suite": "mcuboot_swap",
+          "case": "test_trial_revert_and_confirm"
         },
         {
           "kind": "physical",
@@ -547,8 +549,9 @@
       "verification": [
         {
           "kind": "software",
-          "test": "none",
-          "reason": "mcuboot_swap.test_resume_before_golden_choice: cut each offset-swap/revert phase and verify resumption before hook selection; boot_go is mocked by current hook tests."
+          "test": "tests/unit/platform_mcuboot_swap/src/main.c",
+          "suite": "mcuboot_swap",
+          "case": "test_resume_before_golden_choice"
         },
         {
           "kind": "physical",
@@ -1048,7 +1051,7 @@
     },
     {
       "id": "KFSW-FWU-007",
-      "description": "Apply the B041 activation ingress policy independently of transport authentication and session ownership for both FTP and FWU lite.",
+      "description": "Activate over FWU lite only with the PIN of the node, and over FTP only from an allowed ingress, independently of transport authentication and session ownership.",
       "parents": [
         {
           "document": "RFC 9124",
@@ -1066,7 +1069,7 @@
           "kind": "software",
           "test": "tests/unit/services_fwu_lite/src/main.c",
           "suite": "services_fwu_lite",
-          "case": "test_activation_requires_ingress_independent_of_authentication"
+          "case": "test_activation_needs_the_pin_from_any_node"
         },
         {
           "kind": "software",
@@ -1083,7 +1086,7 @@
         {
           "kind": "physical",
           "test": "none",
-          "reason": "Fwu / Wrong Ingress Cannot Activate A Verified Image: try FTP and lite activation from a denied ingress and owner; prove refusal and no scheduling, then succeed from the authorized ingress."
+          "reason": "Fwu / A Wrong PIN Or Ingress Cannot Activate A Verified Image: try lite activation with no PIN, a wrong PIN and another owner, and FTP activation from a denied ingress; prove refusal and no scheduling, then succeed."
         }
       ]
     },
@@ -1270,7 +1273,7 @@
         {
           "kind": "physical",
           "test": "none",
-          "reason": "Fwu / Golden Replacement Refuses Unsafe Preconditions: reject unconfirmed flight, pending swap, wrong ingress, stale generation and open reader without erasing Golden."
+          "reason": "Fwu / Golden Replacement Refuses Unsafe Preconditions: reject unconfirmed flight, pending swap, wrong PIN, stale generation and open reader without erasing Golden."
         }
       ]
     },
@@ -1362,7 +1365,7 @@
           "kind": "software",
           "test": "tests/unit/services_golden_update/src/main.c",
           "suite": "golden_update",
-          "case": "test_lite_endpoint_uses_ingress_and_returns_completion"
+          "case": "test_lite_endpoint_needs_the_pin_and_returns_completion"
         },
         {
           "kind": "physical",

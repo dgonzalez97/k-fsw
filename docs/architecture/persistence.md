@@ -51,6 +51,11 @@ reports capacity. Every service above it uses the ordinary Zephyr filesystem
 API once the volume is mounted, so a service has no idea which flash is
 underneath.
 
+A flash cell that refuses a write does not stop the node. The storage layer
+reports the block to LittleFS as bad, and LittleFS writes the data to another
+one. If no block takes the data, the save fails with an error and the last
+saved file stays.
+
 On a board whose flash has only a few large sectors, LittleFS cannot hold a
 directory tree directly. There the platform puts a ZMS disk between the
 partition and LittleFS (`src/storage_zms_disk.c`): many small logical sectors

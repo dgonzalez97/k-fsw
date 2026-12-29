@@ -13,7 +13,7 @@ out_dir="$KFSW_ROOT/build/ubsan"
 
 echo "UBSAN: Twister output: $out_dir"
 set +e
-KFSW_TWISTER_OUT_DIR="$out_dir" "$KFSW_CI_DIR/unit.sh" --enable-ubsan
+KFSW_TWISTER_OUT_DIR="$out_dir" "$KFSW_CI_DIR/unit.sh" --enable-ubsan "$@"
 twister_result=$?
 set -e
 

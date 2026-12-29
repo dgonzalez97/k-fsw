@@ -324,7 +324,13 @@ vendor prefixes become errors on the pinned Zephyr. Devicetree parsing, binding
 validation and Kconfig checks run during builds. This does not make every dtc
 warning fatal or check every possible Kconfig composition.
 
-The CI UNIT job runs the following after Twister, without another build:
+CI splits UNIT and UBSAN into four parts each with Twister's `--subset`, and
+`tools/ci/unit-parts.py` then checks that every suite in the plan ran in exactly
+one part. Compiled objects are shared between build folders and kept between
+runs; the release manifest job does not share them, because its two builds must
+be independent.
+
+Each UNIT part runs the following after Twister, without another build:
 
 ```bash
 k-fsw/tools/ci/codechecker.sh --tests-only build/twister

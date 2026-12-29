@@ -274,11 +274,11 @@ wait_for_output "$work_dir/ground.log" "Stored image verified" "$ground_pid" 120
 	fail "the stored image did not validate"
 
 banner "Flash and reboot"
-printf '%s\n' "fwu_lite flash $FLIGHT_NODE" >&3
+printf '%s\n' "fwu_lite flash $FLIGHT_NODE ${KFSW_REBOOT_PIN:-1234}" >&3
 wait_for_output "$work_dir/ground.log" "image ready; swap scheduled: yes" "$ground_pid" 120 || \
 	fail "the node did not schedule a swap"
 
-printf '%s\r' "reboot ${KFSW_REBOOT_PIN:-0000}" >"$debug_serial"
+printf '%s\r' "reboot ${KFSW_REBOOT_PIN:-1234}" >"$debug_serial"
 wait_for_output "$work_dir/nucleo.log" "@READY " "$debug_capture_pid" 180 || \
 	fail "the node did not come back after the swap"
 sleep 5

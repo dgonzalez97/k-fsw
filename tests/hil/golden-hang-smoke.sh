@@ -124,7 +124,7 @@ openocd_run -c "reset halt" -c "flash erase_address 0x08068000 0x58000" \
 capture 60 "@READY" >"$work/second-boot.log" || true
 request="mcuboot request_upgrade"
 [[ "$mode" == confirmed ]] && request="mcuboot request_upgrade permanent"
-board "golden attempts $budget;$request;reboot ${KFSW_REBOOT_PIN:-0000}" >"$work/request.log" || true
+board "golden attempts $budget;$request;reboot ${KFSW_REBOOT_PIN:-1234}" >"$work/request.log" || true
 grep -q "rebooting in" "$work/request.log" ||
 	fail "the board did not accept the reboot; see $work/request.log"
 

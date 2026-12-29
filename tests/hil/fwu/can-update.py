@@ -2,6 +2,7 @@
 """Test FTP and FWU lite uploads, slot readback, revert and confirmation over CAN."""
 
 import argparse
+import contextlib
 from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
@@ -11,9 +12,12 @@ from pathlib import Path
 import re
 import select
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import termios
+import threading
 import time
 
 import serial
@@ -121,6 +125,35 @@ def check_can(state, interface):
             f"for can0, or sudo ip link set dev {interface} txqueuelen {MIN_TXQUEUELEN}")
 
 
+@contextlib.contextmanager
+def other_traffic(interface):
+    """Send a frame no node listens to every 2 ms, at the lowest priority.
+
+    A PCAN-USB holds the echo of a sent frame for 10 ms on a quiet bus, and the
+    ground sends one frame per echo. Other traffic brings that down to 2 ms.
+    """
+    if interface is None:
+        yield
+        return
+    stop = threading.Event()
+    frame = struct.pack("=IB3x8s", 0x7FF, 1, bytes(8))
+
+    def send():
+        with socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW) as link:
+            link.bind((interface,))
+            while not stop.wait(0.002):
+                with contextlib.suppress(OSError):
+                    link.send(frame)
+
+    thread = threading.Thread(target=send, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+
+
 def remote_revision(ground):
     text = ground.run(f"csp ident {FLIGHT}", "revision:")
     match = re.search(r"^revision: ([^\n]+)", text, re.MULTILINE)
@@ -189,8 +222,8 @@ def record_phase(output, phases, name, **observed):
     pending.replace(output / "phases.json")
 
 
-def activate(ground, board, timeout=60):
-    ground.run(f"fwu_lite flash {FLIGHT}", f"Node {FLIGHT} activation accepted;")
+def activate(ground, board, timeout=60, pin="1234"):
+    ground.run(f"fwu_lite flash {FLIGHT} {pin}", f"Node {FLIGHT} activation accepted;")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         status = board.run("fwu status", timeout=min(5, max(.1, deadline - time.monotonic())))
@@ -252,6 +285,7 @@ def run_test(arguments, output):
         ground.run("csp routes", "0/0 -> CAN direct")
         ground.run("csp interfaces", f"CAN addr={GROUND}/")
         board.run("csp interfaces", "CAN addr=2/")
+        stack.enter_context(other_traffic(arguments.interface))
         check_link(ground, board)
         original_revision = remote_revision(ground)
         if original_revision == arguments.revision:
@@ -296,7 +330,7 @@ def run_test(arguments, output):
         require(status, "swap_scheduled: no")
         read_slot(ground, 2, "/readback.bin")
         compare(ground, "/candidate.bin", "/readback.bin")
-        activate(ground, board)
+        activate(ground, board, pin=arguments.reboot_pin)
         board.reboot(arguments.reboot_pin)
         check_trial(ground, board, arguments.revision)
         record_phase(output, phases, "lite-trial", confirmed=False, **candidate)
@@ -341,14 +375,14 @@ def main():
     parser.add_argument("--revision", required=True, help="Candidate CSP revision")
     parser.add_argument("--serial", required=True, help="ST-LINK /dev/serial/by-id path")
     parser.add_argument("--board-prompt", default="kfsw:~$ ")
-    parser.add_argument("--reboot-pin", default="0000", help="Board reboot PIN (default: 0000)")
+    parser.add_argument("--reboot-pin", default="1234", help="Board reboot PIN (default: 1234)")
     parser.add_argument("--stack-check", action="store_true", help="Read PARAM and stack margins on the confirmed candidate")
     parser.add_argument("--interface", default="can0")
     parser.add_argument("--output", type=Path, required=True, help="New directory for logs and readbacks")
     arguments = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupted)
-    if re.fullmatch(r"[0-9]{1,8}", arguments.reboot_pin) is None:
-        parser.error("--reboot-pin must contain 1 to 8 digits")
+    if re.fullmatch(r"[0-9]{4}", arguments.reboot_pin) is None:
+        parser.error("--reboot-pin must be 4 digits")
     if not arguments.serial.startswith("/dev/serial/by-id/"):
         parser.error("--serial must use /dev/serial/by-id/")
     output = arguments.output.resolve()

@@ -71,9 +71,9 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `fwu finish` | 0 | Verify the image and offer it to the bootloader | always | `k-fsw/app/src/shell/shell_fwu.c` |
 | `fwu status` | 0 | Show update state and slot geometry | always | `k-fsw/app/src/shell/shell_fwu.c` |
 | `fwu_lite` | - | Resumable firmware upload. | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
-| `fwu_lite golden` | 1 | Replace Golden from verified stage: golden &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
+| `fwu_lite golden` | 1-2 | Replace Golden from verified stage: golden &lt;node&gt; [pin] | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite abort` | 1 | Erase this sender's transfer: abort &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
-| `fwu_lite flash` | 1 | Activate a validated image: flash &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
+| `fwu_lite flash` | 1-2 | Activate a validated image: flash &lt;node&gt; [pin] | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite send` | 2 | Upload or resume: send &lt;node&gt; &lt;path&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite status` | 0-1 | Show local or owned remote progress: status [node] | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
 | `fwu_lite validate` | 1 | Validate stored bytes: validate &lt;node&gt; | always | `k-fsw/app/src/shell/shell_fwu_lite.c` |
@@ -168,13 +168,13 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 
 ## Command registry
 
-What a ground station or another node can ask this one to run over CSP. `Claim` marks a command that changes something and may only be sent by a caller that already holds the right to. `Authority` names the configured ingress policy for an irreversible effect. See [command authority](services/index.md#authority-for-irreversible-commands) for defaults, refusal telemetry and outcome reconciliation.
+What a ground station or another node can ask this one to run over CSP. `Claim` marks a command that changes something and may only be sent by a caller that already holds the right to. `Authority` is `pin` when the first argument is the PIN of the node, and otherwise names the configured ingress policy for an irreversible effect. See [command authority](services/index.md#authority-for-irreversible-commands) for defaults, refusal telemetry and outcome reconciliation.
 
 | ID | Command | Args | Claim | Authority | What it does | Built when | Defined in |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `noop` | 0 | - | - | Round trip with no effect. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 2 | `info` | 0 | - | - | Report uptime and storage state. | always | `k-fsw/app/src/commands/command_definitions.c` |
-| 3 | `reboot` | 1 | yes | reboot | Reset this node after a short delay: reboot &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 3 | `reboot` | 1 | yes | pin | Reset this node after a short delay: reboot &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 4 | `event_stats` | 0 | - | - | Report event record counters. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 5 | `event_tail` | 1 | - | - | Read one recorded event by age, newest is 0. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 6 | `hk_define` | 2 | yes | - | Name what a report collects: &lt;report&gt; "[class=N] [node:]table:offset ...". | always | `k-fsw/app/src/commands/command_definitions.c` |
@@ -190,7 +190,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 21 | `fbo_sched_add` | 3 | yes | - | Release a command later: fbo_sched_add &lt;+s\|&#64;utc&gt; &lt;node&gt; "&lt;command&gt;". | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 22 | `fbo_sched_cancel` | 1 | yes | - | Cancel a scheduled entry: fbo_sched_cancel &lt;index&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 23 | `fbo_sched_clear` | 0 | yes | - | Empty the queue; a release in flight finishes. | always | `kfsw-services/src/fbo/fbo_commands.c` |
-| 24 | `golden_enter` | 1 | yes | activation | Enter recovery in place and restart: golden_enter &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 24 | `golden_enter` | 1 | yes | pin | Enter recovery in place and restart: golden_enter &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 40 | `gpredict_select` | 1 | yes | - | Judge the next bearing by a profile: gpredict_select &lt;index&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 41 | `gpredict_enable` | 2 | yes | - | Allow or forbid selecting a profile: gpredict_enable &lt;index&gt; &lt;1\|0&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 42 | `gpredict_park` | 0 | yes | - | Send the antenna to its park position now. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
@@ -202,7 +202,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | Table | Name | Params | Holds | Built when | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `board` | 12 | Node identity and what the board carries | always | `k-fsw/app/src/parameters/board_table.c` |
-| 2 | `system` | 3 | Boot delay, report period, reboot pin | always | `k-fsw/app/src/parameters/system_table.c` |
+| 2 | `system` | 2 | Boot delay, report period | always | `k-fsw/app/src/parameters/system_table.c` |
 | 3 | `telemetry` | 5 | Uptime, storage and CSP buffers | always | `k-fsw/app/src/parameters/telemetry_table.c` |
 | 4 | `csp` | 17 | CSP counters and the route table | always | `k-fsw/app/src/parameters/csp_table.c` |
 | 5 | `storage` | 4 | Filesystem size, free space, mount | always | `k-fsw/app/src/parameters/storage_table.c` |
@@ -244,7 +244,6 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `board` | 0x04 | `board_reset_cause` (was `reset_cause`) | KFSW_PARAM_X32 | ri | - | Reset cause latched at boot |
 | `board` | 0x08 | `board_shell_enabled` (was `shell_enabled`) | u8 | ri | - | Whether the debug shell is composed |
 | `board` | 0x09 | `board_storage_enabled` (was `storage_enabled`) | u8 | ri | - | Whether persistent storage is composed |
-| `system` | 0x10 | `reboot_pin` | str | wpbc | - | Digits a remote reboot must quote, 1 to 8 of them |
 | `system` | 0x00 | `boot_delay_ms` | u16 | wpbc | ms | Delay before services start on the next boot |
 | `system` | 0x02 | `app_report_ms` | u16 | wpcl | ms | How often the application thread reports it is running |
 | `telemetry` | 0x00 | `tm_uptime_s` (was `uptime_s`) | u32 | r | s | Seconds since boot |

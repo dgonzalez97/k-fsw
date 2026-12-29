@@ -372,9 +372,14 @@ ZTEST(param_retry, test_answers_are_not_retried)
 	}
 	const char *name = "unknown";
 	struct kfsw_param_value value;
-	unsigned int previous_sends = sends;
+	unsigned int previous_sends;
 
+	/* The list leaves out former names, so an unknown name is asked for once. */
+	mode = DISCOVERY_RETRY;
 	zassert_equal(kfsw_param_remote_get(PEER, name, &value), -ENOENT);
+	zassert_equal(lookups, 1);
+	zassert_equal(list_requests, 0);
+	previous_sends = sends;
 	mode = DENIED;
 	zassert_equal(kfsw_param_remote_get(PEER + 1U, "a", &value), -EACCES);
 	zassert_equal(sends, previous_sends);

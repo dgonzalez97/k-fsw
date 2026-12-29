@@ -219,6 +219,36 @@ ZTEST(kfsw_hk_store, test_the_file_is_the_size_it_promised)
 		      "the file is not the size the refusal arithmetic promised");
 }
 
+/* Only as many samples as the interval asks for go to the file at once, also after
+ * the period changes: a shorter one must not write to flash more often.
+ */
+ZTEST(kfsw_hk_store, test_a_new_period_keeps_the_store_interval)
+{
+	const uint32_t interval = 4U * CONFIG_KFSW_HK_PERIOD_FLOOR_MS;
+
+	BUILD_ASSERT(4U * CONFIG_KFSW_HK_PERIOD_FLOOR_MS >= CONFIG_KFSW_HK_STORE_FLOOR_MS);
+	BUILD_ASSERT(CONFIG_KFSW_HK_HISTORY >= 4);
+	define_report(0U);
+	zassert_ok(kfsw_hk_set_period(0U, interval));
+	zassert_ok(kfsw_hk_set_store(0U, interval));
+
+	zassert_ok(kfsw_hk_set_period(0U, CONFIG_KFSW_HK_PERIOD_FLOOR_MS));
+	for (int i = 0; i < 3; i++) {
+		zassert_ok(kfsw_hk_collect(0U));
+		zassert_equal(file_size(STORE_PATH), STORE_HEADER_SIZE,
+			      "sample %d was written before the interval passed", i);
+	}
+	zassert_ok(kfsw_hk_collect(0U));
+	zassert_true(file_size(STORE_PATH) > STORE_HEADER_SIZE, "the batch was not written");
+
+	/* And a longer period stores each sample instead of waiting for four. */
+	zassert_ok(kfsw_hk_set_period(0U, interval));
+	off_t before = file_size(STORE_PATH);
+
+	zassert_ok(kfsw_hk_collect(0U));
+	zassert_true(file_size(STORE_PATH) > before, "the sample waited for a batch");
+}
+
 /* Records go to the slot their sequence number selects. */
 ZTEST(kfsw_hk_store, test_a_record_lands_in_the_slot_its_sequence_names)
 {
@@ -310,6 +340,7 @@ static K_SEM_DEFINE(write_release, 0, 1);
 static K_THREAD_STACK_DEFINE(writer_stack, 3072);
 static struct k_thread writer_thread;
 static bool delay_write;
+static bool fail_write;
 static int collect_result;
 
 ssize_t __real_fs_write(struct fs_file_t *file, const void *data, size_t size);
@@ -323,7 +354,40 @@ ssize_t __wrap_fs_write(struct fs_file_t *file, const void *data, size_t size)
 			return -ETIMEDOUT;
 		}
 	}
+	if (fail_write) {
+		return -EIO;
+	}
 	return __real_fs_write(file, data, size);
+}
+
+/* A write that failed leaves a gap; the samples from before it still read back. */
+ZTEST(kfsw_hk_store, test_a_gap_does_not_hide_the_oldest_samples)
+{
+	const struct kfsw_hk_store_filter all = {.report = 0U};
+	struct kfsw_hk_store_info info;
+	struct kfsw_hk_sample first;
+	struct kfsw_hk_sample sample;
+	uint16_t count = 0U;
+
+	define_report(0U);
+	zassert_ok(kfsw_hk_set_store(0U, CONFIG_KFSW_HK_STORE_FLOOR_MS));
+	zassert_ok(kfsw_hk_collect(0U));
+	zassert_ok(kfsw_hk_get(0U, 0U, &first));
+	zassert_ok(kfsw_hk_collect(0U));
+	fail_write = true;
+	(void)kfsw_hk_collect(0U);
+	(void)kfsw_hk_collect(0U);
+	fail_write = false;
+	zassert_ok(kfsw_hk_collect(0U));
+
+	zassert_ok(kfsw_hk_store_query(0U, &info));
+	zassert_equal(info.records, 3U);
+	zassert_equal(info.oldest, first.sequence);
+	zassert_equal(info.newest, (uint16_t)(first.sequence + 4U));
+	zassert_ok(kfsw_hk_store_count(&all, &count));
+	zassert_equal(count, 3U);
+	zassert_ok(kfsw_hk_store_read(&all, 0U, &sample));
+	zassert_equal(sample.sequence, first.sequence);
 }
 
 static void collect_to_store(void *a, void *b, void *c)

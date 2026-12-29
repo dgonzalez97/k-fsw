@@ -84,8 +84,8 @@ target_sources_ifdef(CONFIG_KFSW_DEBUG_SHELL app PRIVATE
     src/shell/shell_prompt.c
 )
 
-# Runs before Zephyr's default handler so a crash leaves its address behind,
-# then hands over unchanged.
+# Replaces Zephyr's default handler: a crash leaves its address behind and
+# restarts the board instead of halting it.
 target_sources_ifdef(CONFIG_KFSW_LASTWORDS app PRIVATE
     src/fatal.c
 )

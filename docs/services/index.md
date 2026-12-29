@@ -277,7 +277,9 @@ fbo sched status
 so it is unaffected by anything that happens to the wall clock afterwards.
 `@utc` is a UTC second and is refused with `-ENODATA` while the clock has not
 been set this power cycle. The node after the time is where the command runs;
-`0` is this one.
+`0` is this one. A node cannot schedule its own restart or any other
+irreversible command: the add is refused, because nobody is there to authorize it
+when it is released.
 
 Adding, cancelling and clearing are ordinary commands, `fbo_sched_add`,
 `fbo_sched_cancel` and `fbo_sched_clear`, so the ground reaches them over CSP the
@@ -295,8 +297,11 @@ the service refuses a value below the command reply timeout.
 releases, so a forward clock step does not release everything at once.
 
 The queue is a fixed array of `CONFIG_KFSW_FBO_SCHEDULE_ENTRIES` slots (8 by
-default). A full queue refuses with `-ENOSPC`. Cancelling an entry that has
-already run returns `-EALREADY`.
+default). A finished entry keeps its slot, so its result can be read, until it is
+cleared or the queue is full: then a new entry takes the slot of the oldest
+finished one. Entries still waiting or running are never replaced, and a queue
+full of those refuses with `-ENOSPC`. Cancelling an entry that has already run
+returns `-EALREADY`.
 
 With `CONFIG_KFSW_FBO_SCHEDULE_PERSIST` (on by default) the queue survives a
 reset. Every change is saved to `/kfsw/fbo-schedule.dat` before it takes
@@ -320,7 +325,7 @@ happened to each entry while the node was down:
 | scheduled, relative | `dropped`, reported, never released: its clock did not survive the reset |
 | scheduled, absolute | waits as before. Once the clock is set it runs if it is no more than `fbo_sched_latency_s` late, and reports `overdue` otherwise |
 | running | `failed` with outcome unknown: the command may have taken effect, so it is never released again |
-| completed, failed, overdue, cancelled | unchanged, until cleared |
+| completed, failed, overdue, cancelled | unchanged, until cleared or replaced by a new entry in a full queue |
 
 A damaged, truncated or unknown record is ignored with a warning and the queue
 starts empty. Event 8 of the fbo source reports a dropped entry, event 9 a
@@ -374,7 +379,8 @@ only.
 
 At restart the journal validates the header and each slot, skips records with
 bad checksums or incomplete trailing data, and resumes after the largest valid
-sequence. It never reformats a corrupt or incompatible header. Capacity is in
+sequence. A power cut while the file is first created leaves it empty, and the next
+boot creates it again. It never reformats a corrupt or incompatible header. Capacity is in
 the header, so changing it needs a compatible journal. New files use header
 version 2 with unchanged 72-byte record encoding. Version 1 files with the
 configured ordinary capacity remain readable and grow into the added slots.
@@ -1244,8 +1250,21 @@ requirement; an ingress allowlist does not replace authentication.
 Definitions with `KFSW_COMMAND_FLAG_IRREVERSIBLE` require authority before their
 handler runs. Their `authority` field selects reboot, image activation, table
 adoption or the default irreversible class. This also covers future irreversible
-registry commands. Reboot and golden enter are marked in the registry.
-The same policy gates FWU-lite START_FLASHING, standard FTP firmware activation,
+registry commands.
+
+Two rules exist: the PIN of the node, or an allowlist.
+
+**PIN.** Reboot, golden enter, FWU-lite START_FLASHING and Golden replacement need
+the target's PIN, `CONFIG_KFSW_NODE_PIN`: four digits, `1234` by default for
+testing, fixed in the build, which refuses `0000`. A request without a PIN is refused. Any node on any CSP link may quote it, directly or through the OBC, and
+so may the debug shell. Local procedures are refused even with the right PIN. The
+PIN travels in clear and has 10000 values, and wrong tries are counted but not
+slowed down, so it stops mistakes and not an attacker on the link.
+`KFSW_GOLDEN_UPDATE=n` locks Golden whatever the PIN. A registry command asks for
+the PIN with `KFSW_COMMAND_FLAG_PIN`; it is then the first argument.
+
+**Allowlist.** The rest is decided by node and link: standard FTP firmware activation,
+remote writes of parameters that need activation authority, remote clock writes,
 shell FWU finish and shell table load/revert. An ordinary FTP file upload does not adopt
 a table. The libcsp reboot service is not bound by this composition.
 
@@ -1253,8 +1272,7 @@ Each class has a build-time allowlist:
 
 | Kconfig symbol | Effect |
 | --- | --- |
-| `KFSW_AUTHORITY_REBOOT` | Commanded reset |
-| `KFSW_AUTHORITY_ACTIVATION` | FWU swap and golden enter trigger |
+| `KFSW_AUTHORITY_ACTIVATION` | FWU swap over FTP or the shell, and protected parameters |
 | `KFSW_AUTHORITY_TABLE` | Adoption of uploaded parameter tables |
 | `KFSW_AUTHORITY_IRREVERSIBLE` | Other irreversible registry commands |
 
@@ -1276,10 +1294,10 @@ Malformed rules deny the whole class; oversized strings fail the build.
 A bench exception must be built into an explicit profile, for example:
 
 ```kconfig
-CONFIG_KFSW_AUTHORITY_REBOOT="shell,30@LOOP"
+CONFIG_KFSW_AUTHORITY_ACTIVATION="shell,30@LOOP"
 ```
 
-This replaces the reboot defaults. There is no PARAM, command or other runtime
+This replaces the activation defaults. There is no PARAM, command or other runtime
 policy override. A shared HMAC key proves possession of that key, not ownership
 of the source-node address; the deployment must protect its trusted links and
 nodes accordingly.
@@ -1290,7 +1308,7 @@ a warning log with class, command ID, node and ingress. The counter includes
 non-registry activation/table checks and ticket PREPARE refusals. It is separate
 from dispatch-only outcome counters. Event 4 carries command ID and node as
 big-endian u16, DENIED at byte 4, class at 5 (other/reboot/activation/table =
-0/1/2/3), provenance flags at 6 (CSP/HMAC/shell = bits 0/1/2), then nine bytes of
+0/1/2/3, wrong PINs included), provenance flags at 6 (CSP/HMAC/shell = bits 0/1/2), then nine bytes of
 the ingress name, truncated or zero padded. Non-registry operations use command
 ID zero. Existing PARAM offsets are unchanged.
 
@@ -1317,7 +1335,7 @@ final status, whether or not a handler ran.
 ### Ticketed retries
 
 `CONFIG_KFSW_COMMAND_RETRY` lets a remote request end in `--retry`, for example
-`csp reboot 2 0000 --retry`.
+`csp reboot 2 1234 --retry`.
 It is enabled in the Linux image. Both peers must support it and have working
 entropy. An invocation first reserves a ticket, then executes it;
 up to three PREPARE attempts reuse the same request bytes. Irreversible EXECUTE
@@ -1491,13 +1509,15 @@ Table 36 exposes the measurements:
 | `stack_worst_free` | r | Unused bytes on the busiest thread |
 | `stack_worst_size` | r | Stack size of that thread |
 | `stack_sweeps` | r | Sweeps completed |
-| `stack_alerts` | r | Times a sweep first found a thread at the alert level |
+| `stack_alerts` | r | Times a sweep found another thread at the alert level |
 | `stack_threads` | r | Threads the last sweep could read |
 | `stack_running` | r | Whether the periodic sweep is running |
 | `stack_worst_thread` | r | Thread holding the highest stack use |
 
-An event is raised when stack use reaches the alert threshold. Another alert
-requires a sweep below the threshold first.
+An event is raised when a sweep finds more threads at the alert threshold than
+the sweep before. A thread that stays there raises no second event; another
+thread that reaches it does. The event names the busiest thread, and the log
+line also gives the number of threads over the threshold.
 
 From the shell: `resmon show`, `resmon sample` to sweep now, and
 `resmon alert <percent>`.
@@ -1547,7 +1567,8 @@ region and takes what is on flash now as the reference, then writes the
 parameter snapshot, because a reference held only in RAM would be relearned at
 every boot and could never report a mismatch.
 
-A mismatch logs an error and raises an event once per crossing. It re-arms when
+A mismatch logs an error and raises an event once per crossing. So does a region
+with a reference that now reads as empty or cannot be read. It re-arms when
 a sweep finds the region matching again, after a new image is written and
 learned.
 
@@ -1590,8 +1611,9 @@ The bound is read as the parameter's own type, so a fractional bound on an
 integer parameter is refused, and `==` and `!=` are refused on a float. The
 dwell is how many consecutive sweeps must satisfy the comparison, from 1 to 255.
 The action must be a command from the command registry, such as `event_stats`
-or `noop`, with the right arguments; shell commands are not actions. It is
-checked when the file loads, not when it fires.
+or `noop`, with the right arguments; shell commands are not actions. A rule may
+not restart its own node. The action is checked when the file loads, not when it
+fires.
 
 A file with any bad line is refused whole. The previous rules stay in force,
 `limits_parse_errors` rises, and `limits status` and `limits_error_line` name

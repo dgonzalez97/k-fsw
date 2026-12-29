@@ -131,6 +131,44 @@ ZTEST(services_resmon, test_crossing_the_threshold_alerts_once)
 	zassert_equal(after.alerts, before.alerts + 2U);
 }
 
+#define FULL_STACK_BYTES 4096U
+
+static K_THREAD_STACK_ARRAY_DEFINE(full_stacks, 2, FULL_STACK_BYTES);
+static struct k_thread full_threads[2];
+
+static void never_runs(void *first, void *second, void *third)
+{
+	ARG_UNUSED(first);
+	ARG_UNUSED(second);
+	ARG_UNUSED(third);
+}
+
+ZTEST(services_resmon, test_a_second_thread_at_the_threshold_alerts_too)
+{
+	struct kfsw_resmon_status before;
+	struct kfsw_resmon_status after;
+
+	for (size_t index = 0U; index < ARRAY_SIZE(full_threads); index++) {
+		k_thread_create(&full_threads[index], full_stacks[index], FULL_STACK_BYTES,
+				never_runs, NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_FOREVER);
+	}
+	zassert_ok(kfsw_resmon_set_alert_percent(98U));
+	(void)kfsw_resmon_sample();
+	kfsw_resmon_get_status(&before);
+
+	for (uint32_t index = 0U; index < ARRAY_SIZE(full_threads); index++) {
+		/* A byte written near the end leaves the mark of a full stack. */
+		((uint8_t *)full_threads[index].stack_info.start)[16] = 0U;
+		(void)kfsw_resmon_sample();
+		(void)kfsw_resmon_sample();
+		kfsw_resmon_get_status(&after);
+		zassert_equal(after.alerts, before.alerts + index + 1U, "thread %u", index);
+	}
+	for (size_t index = 0U; index < ARRAY_SIZE(full_threads); index++) {
+		k_thread_abort(&full_threads[index]);
+	}
+}
+
 ZTEST(services_resmon, test_start_and_stop_are_safe)
 {
 	zassert_equal(kfsw_resmon_stop(), -EALREADY);

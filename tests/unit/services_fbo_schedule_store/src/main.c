@@ -145,7 +145,7 @@ static const struct kfsw_command_definition_set set = {
 
 static void *setup(void)
 {
-	const struct kfsw_command_definition_set *sets[] = {&set};
+	const struct kfsw_command_definition_set *sets[] = {&set, &kfsw_fbo_command_definitions};
 	const struct flash_area *area;
 
 	zassert_ok(
@@ -347,6 +347,43 @@ ZTEST(fbo_schedule_store, test_a_relative_entry_runs_without_storage)
 	zassert_equal(atomic_get(&handler_calls), 1, "a relative entry did not run");
 	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_COMPLETED);
 	zassert_true(read_status().save_failures > failures, "the failed saves were not counted");
+}
+
+/* The ground must not be told the queue is empty while the entries still wait. */
+ZTEST(fbo_schedule_store, test_an_unsaved_clear_reports_failure)
+{
+	struct kfsw_command_result result;
+	uint16_t index = add_absolute(START_UTC + 3600, "count");
+
+	write_budget = 0;
+	zassert_equal(kfsw_command_invoke("fbo_sched_clear", NULL, 0U, &result), -EIO);
+	zassert_equal(result.status, KFSW_COMMAND_FAILED);
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_SCHEDULED);
+
+	write_budget = -1;
+	zassert_ok(kfsw_command_invoke("fbo_sched_clear", NULL, 0U, &result));
+	zassert_equal(result.status, KFSW_COMMAND_OK);
+	zassert_equal(read_status().entries, 0U);
+}
+
+/* An add that cannot be saved changes nothing, the result it would replace included. */
+ZTEST(fbo_schedule_store, test_an_unsaved_add_keeps_the_old_result)
+{
+	uint16_t index = UINT16_MAX;
+
+	for (uint16_t entry = 0U; entry < CONFIG_KFSW_FBO_SCHEDULE_ENTRIES; entry++) {
+		(void)add_absolute(START_UTC + 3600 + entry, "count");
+	}
+	zassert_ok(kfsw_fbo_schedule_cancel(1U));
+	write_budget = 0;
+	zassert_equal(kfsw_fbo_schedule_add(KFSW_FBO_TIME_ABSOLUTE, START_UTC + 7200, 0U, "count",
+					    &index),
+		      -EIO);
+	zassert_equal(read_entry(1U).status, KFSW_FBO_ENTRY_CANCELLED);
+	zassert_equal(read_entry(1U).due_utc, START_UTC + 3601);
+
+	write_budget = -1;
+	zassert_equal(add_absolute(START_UTC + 7200, "count"), 1U);
 }
 
 ZTEST(fbo_schedule_store, test_a_cancel_survives_a_reset)

@@ -19,6 +19,7 @@ static struct kfsw_fwu_lite_message reply;
 static struct kfsw_fwu_status status;
 static unsigned int stream_writes;
 static int erase_error;
+static uint16_t owner;
 static uint32_t transfer;
 
 int __real_stream_flash_buffered_write(struct stream_flash_ctx *ctx, const uint8_t *data,
@@ -41,6 +42,7 @@ static void before(void *fixture)
 		.size = sizeof(image), .block_size = BLOCK, .digest_present = true};
 	size_t hash_size;
 	ARG_UNUSED(fixture);
+	owner = 16U;
 	erase_error = 0;
 	zassert_ok(kfsw_fwu_get_status(&status));
 	if (status.handle.generation != 0U) {
@@ -74,7 +76,7 @@ static uint8_t ask(uint16_t peer)
 
 static void begin(void)
 {
-	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OK);
+	zassert_equal(ask(owner), KFSW_FWU_LITE_STATUS_OK);
 	request.generation = reply.generation;
 	request.data = NULL;
 	request.data_size = 0U;
@@ -98,6 +100,10 @@ static void control(uint8_t opcode)
 	request.crc32 = 0U;
 	request.data = NULL;
 	request.data_size = 0U;
+	if (opcode == KFSW_FWU_LITE_OP_START_FLASHING) {
+		request.data = (const uint8_t *)CONFIG_KFSW_NODE_PIN;
+		request.data_size = KFSW_AUTHORITY_PIN_SIZE;
+	}
 	request.request_id++;
 }
 
@@ -106,7 +112,7 @@ static void complete(void)
 	begin();
 	for (size_t offset = 0; offset < sizeof(image); offset += BLOCK) {
 		block(offset, MIN(BLOCK, sizeof(image) - offset));
-		zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OK);
+		zassert_equal(ask(owner), KFSW_FWU_LITE_STATUS_OK);
 	}
 }
 
@@ -418,25 +424,52 @@ ZTEST(services_fwu_lite, test_null_arguments)
 	zassert_equal(kfsw_fwu_session_lookup(NULL, &status), -EINVAL);
 }
 
-ZTEST(services_fwu_lite, test_activation_requires_ingress_independent_of_authentication)
+/* The PIN decides. Node number, link and packet authentication do not. */
+ZTEST(services_fwu_lite, test_activation_needs_the_pin_from_any_node)
 {
 	complete();
 	control(KFSW_FWU_LITE_OP_VERIFY);
 	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OK);
 	control(KFSW_FWU_LITE_OP_START_FLASHING);
 	struct kfsw_command_source source = {
-		.node = 16U, .via_csp = true, .authenticated = true, .interface = "LOOP"};
+		.node = 16U, .via_csp = true, .authenticated = true, .interface = "KISS"};
+	uint32_t before = kfsw_authority_refusals();
+	const char *const wrong[] = {"0001", "1000", "abcd"};
+	for (size_t i = 0U; i < ARRAY_SIZE(wrong); i++) {
+		request.data = (const uint8_t *)wrong[i];
+		zassert_ok(kfsw_fwu_lite_handle_source(&source, &request, &reply, receipt));
+		zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER);
+	}
+	/* A sender from v1.2.5 quotes none. */
+	request.data = NULL;
+	request.data_size = 0U;
 	zassert_ok(kfsw_fwu_lite_handle_source(&source, &request, &reply, receipt));
 	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER);
-	zassert_ok(kfsw_fwu_get_status(&status));
-	zassert_equal(status.state, KFSW_FWU_VERIFIED);
-	source.interface = "KISS";
+	zassert_equal(kfsw_authority_refusals() - before, 4U);
+	control(KFSW_FWU_LITE_OP_START_FLASHING);
+	/* The right PIN does not hand over another node's transfer. */
 	source.node = 17U;
 	zassert_ok(kfsw_fwu_lite_handle_source(&source, &request, &reply, receipt));
 	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER);
-	zassert_ok(kfsw_fwu_lite_handle_peer(16U, &request, &reply, receipt));
+	zassert_ok(kfsw_fwu_lite_handle_source(NULL, &request, &reply, receipt));
 	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OWNER);
-	zassert_equal(ask(16U), KFSW_FWU_LITE_STATUS_OK);
+	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_equal(status.state, KFSW_FWU_VERIFIED);
+	source.node = 16U;
+	source.interface = "CAN9";
+	zassert_ok(kfsw_fwu_lite_handle_source(&source, &request, &reply, receipt));
+	zassert_equal(reply.status, KFSW_FWU_LITE_STATUS_OK);
+}
+
+ZTEST(services_fwu_lite, test_a_node_outside_the_old_list_updates_with_the_pin)
+{
+	owner = 17U;
+	complete();
+	control(KFSW_FWU_LITE_OP_VERIFY);
+	zassert_equal(ask(17U), KFSW_FWU_LITE_STATUS_OK);
+	control(KFSW_FWU_LITE_OP_START_FLASHING);
+	zassert_equal(ask(17U), KFSW_FWU_LITE_STATUS_OK);
+	zassert_equal(status.state, KFSW_FWU_READY);
 }
 
 ZTEST(services_fwu_lite, test_interrupted_activation_generation_is_unknown)

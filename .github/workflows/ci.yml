@@ -32,6 +32,7 @@ jobs:
         uses: ./k-fsw/.github/actions/workspace
         with:
           requirements: k-fsw/tools/ci/requirements.txt
+          cache-part: ${{ matrix.target }}
 
       - name: Validate west manifest
         run: west manifest --validate
@@ -91,8 +92,12 @@ jobs:
         run: ./k-fsw/tests/zephyr-patch.sh
 
   unit:
-    name: UNIT / Twister
+    name: UNIT / Twister ${{ matrix.part }} of 4
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
 
     steps:
       - name: Check out K-FSW
@@ -104,9 +109,30 @@ jobs:
         uses: ./k-fsw/.github/actions/workspace
         with:
           requirements: k-fsw/tools/ci/analysis-requirements.txt
+          cache-part: ${{ matrix.part }}
 
       - name: Run unit tests
-        run: ./k-fsw/tools/ci/unit.sh
+        run: ./k-fsw/tools/ci/unit.sh --subset ${{ matrix.part }}/4
+
+      - name: List every suite the parts must cover
+        if: matrix.part == 1
+        env:
+          KFSW_TWISTER_OUT_DIR: ${{ github.workspace }}/build/unit-plan
+        run: |
+          ./k-fsw/tools/ci/unit.sh --dry-run
+          python3 k-fsw/tools/ci/unit-parts.py list build/unit-plan/testplan.json build/unit-parts/plan.txt
+
+      - name: Record the suites this part ran
+        run: >-
+          python3 k-fsw/tools/ci/unit-parts.py list
+          build/twister/twister.json build/unit-parts/unit-${{ matrix.part }}.txt
+
+      - name: Upload the list of suites
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-parts-unit-${{ matrix.part }}
+          path: build/unit-parts/
+          retention-days: 1
 
       - name: Analyse unit-test C compilation variants
         run: ./k-fsw/tools/ci/codechecker.sh --tests-only build/twister
@@ -115,7 +141,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: codechecker-tests-report
+          name: codechecker-tests-report-${{ matrix.part }}
           path: |
             build/codechecker-tests/html
             build/codechecker-tests/reports.txt
@@ -128,7 +154,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: twister-diagnostics
+          name: twister-diagnostics-${{ matrix.part }}
           path: |
             build/twister/twister.log
             build/twister/twister.json
@@ -252,8 +278,12 @@ jobs:
       (github.event_name == 'pull_request' &&
        (github.base_ref == 'develop' || github.base_ref == 'main')) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    name: UNDEFINED / UBSan
+    name: UNDEFINED / UBSan ${{ matrix.part }} of 4
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
 
     steps:
       - name: Check out K-FSW
@@ -263,19 +293,61 @@ jobs:
 
       - name: Set up the workspace
         uses: ./k-fsw/.github/actions/workspace
+        with:
+          cache-part: ${{ matrix.part }}
 
       - name: Run the suites under UBSan
-        run: ./k-fsw/tools/ci/ubsan.sh
+        run: ./k-fsw/tools/ci/ubsan.sh --subset ${{ matrix.part }}/4
+
+      - name: Record the suites this part ran
+        run: >-
+          python3 k-fsw/tools/ci/unit-parts.py list
+          build/ubsan/twister.json build/unit-parts/ubsan-${{ matrix.part }}.txt
+
+      - name: Upload the list of suites
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-parts-ubsan-${{ matrix.part }}
+          path: build/unit-parts/
+          retention-days: 1
 
       - name: Upload UBSan diagnostics
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: ubsan-diagnostics
+          name: ubsan-diagnostics-${{ matrix.part }}
           path: |
             build/ubsan/twister.log
             build/ubsan/**/handler.log
           if-no-files-found: ignore
+
+  # The parts are only as good as their sum: every suite in the plan must have
+  # run in exactly one part of each job.
+  unit-total:
+    needs: [unit, ubsan]
+    if: ${{ !cancelled() && needs.unit.result == 'success' }}
+    name: UNIT / every suite ran once
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out K-FSW
+        uses: actions/checkout@v7
+        with:
+          path: k-fsw
+
+      - name: Collect the lists
+        uses: actions/download-artifact@v7
+        with:
+          pattern: unit-parts-*
+          path: parts
+          merge-multiple: true
+
+      - name: Compare the unit parts with the plan
+        run: python3 k-fsw/tools/ci/unit-parts.py check parts/plan.txt parts/unit-*.txt
+
+      - name: Compare the UBSan parts with the plan
+        if: needs.ubsan.result != 'skipped'
+        run: python3 k-fsw/tools/ci/unit-parts.py check parts/plan.txt parts/ubsan-*.txt
 
   robot:
     if: >-

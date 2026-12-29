@@ -30,7 +30,7 @@ KFSW_IMAGE_VERSION=fwu-can-after \
 KFSW_SYSBUILD=1 \
 KFSW_MCUBOOT_KEY="$HOME/.config/kfsw/mcuboot-signing-key.pem" \
 KFSW_BUILD_DIR="$B/after" \
-KFSW_EXTRA_CONF_FILE="$P/nucleo-mcuboot.conf;$P/nucleo-mcuboot-fwu.conf;$P/nucleo-mcuboot-fwu-lite.conf;$P/nucleo-can.conf" \
+KFSW_EXTRA_CONF_FILE="$P/nucleo-mcuboot.conf;$P/nucleo-mcuboot-fwu.conf;$P/nucleo-mcuboot-fwu-lite.conf;$P/nucleo-can.conf;$H/can-authority.conf" \
 KFSW_EXTRA_DTC_OVERLAY_FILE="$P/nucleo-mcuboot-flash.overlay;$P/nucleo-mcuboot.overlay;$P/nucleo-mcuboot-fwu.overlay;$P/nucleo-can.overlay" \
 KFSW_MCUBOOT_DTC_OVERLAY_FILE="$P/nucleo-mcuboot-flash.overlay" \
   k-fsw/tools/build.sh nucleo_l496zg
@@ -38,6 +38,8 @@ KFSW_MCUBOOT_DTC_OVERLAY_FILE="$P/nucleo-mcuboot-flash.overlay" \
 
 Build the baseline with `KFSW_IMAGE_VERSION=fwu-can-before` in `$B/before`.
 Both images must include the slot-file support and use the same signing key.
+`can-authority.conf` lets ground node 17 activate updates; without it the first
+upload is refused. `can-images.sh` builds all three images this way.
 These labels identify bench images; release images use their release version.
 
 Install and confirm the baseline before running the test. Back up the board
@@ -61,7 +63,7 @@ python k-fsw/tests/hil/fwu/can-update.py \
 `KFSW_DEBUG_SERIAL` must be the ST-LINK `/dev/serial/by-id/...` path. The output
 directory must be new. This fixture's ground overlay provides 2 MiB of LittleFS
 space for the candidate and readbacks; the board's storage geometry is unchanged.
-Use `--reboot-pin` if the board's PIN differs from `0000`. The ground profile
+Use `--reboot-pin` if the board's PIN differs from `1234`. The ground profile
 uses 1,000 clock ticks per second for SocketCAN's transmit-completion polling.
 
 `can-up.sh` sets `can0`'s `txqueuelen` to 1000 and checks the value before

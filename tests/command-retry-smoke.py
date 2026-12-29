@@ -73,7 +73,7 @@ def main():
             node.send('param set cmd_timeout_ms 1000')
             node.command('param get cmd_timeout_ms', r'cmd_timeout_ms = 1000')
             # A reboot is the kind of request a retry must not run twice.
-            offset = node.send('csp reboot 2 0000 --retry')
+            offset = node.send('csp reboot 2 1234 --retry')
             prepared_requests = []
             executed_requests = []
             peer_invocations = 0
@@ -99,7 +99,7 @@ def main():
             assert len(executed_requests) == 1
             assert peer_invocations == 1
 
-            offset = node.send('csp reboot 2 0000 --retry')
+            offset = node.send('csp reboot 2 1234 --retry')
             requests = []
             for header, data in packets(port, 3):
                 if header['destination'] == 2 and header['dport'] == 11:

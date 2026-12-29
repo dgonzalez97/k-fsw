@@ -2,7 +2,6 @@
 """Measure a loaded CAN node and reset interrupted secondary-slot updates."""
 
 import argparse
-import contextlib
 from contextlib import ExitStack
 from datetime import datetime, timezone
 import importlib.util
@@ -11,11 +10,8 @@ import os
 import json
 import re
 from pathlib import Path
-import socket
-import struct
 import subprocess
 import sys
-import threading
 import time
 
 import serial
@@ -214,31 +210,6 @@ def boot_attempts_max(board):
     return int(match[1])
 
 
-@contextlib.contextmanager
-def other_traffic(interface):
-    """Send a frame no node listens to every 2 ms, at the lowest priority."""
-    if interface is None:
-        yield
-        return
-    stop = threading.Event()
-    frame = struct.pack("=IB3x8s", 0x7FF, 1, bytes(8))
-
-    def send():
-        with socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW) as link:
-            link.bind((interface,))
-            while not stop.wait(0.002):
-                with contextlib.suppress(OSError):
-                    link.send(frame)
-
-    thread = threading.Thread(target=send, daemon=True)
-    thread.start()
-    try:
-        yield
-    finally:
-        stop.set()
-        thread.join()
-
-
 def define_remote_report(board, interface=None, attempts=3):
     """Define a report on the ground node; return how many tries it took.
 
@@ -248,7 +219,7 @@ def define_remote_report(board, interface=None, attempts=3):
     about as long; with other traffic it takes 2 ms.
     """
     command = f"hk define 1 {bench.GROUND}:1:0 {bench.GROUND}:5:0"
-    with other_traffic(interface):
+    with bench.other_traffic(interface):
         for attempt in range(1, attempts + 1):
             reply = board.run(command)
             if "defines 2 values" in reply:
@@ -472,7 +443,8 @@ def main():
                 if record["revision_after_load"] != record["revision_before"]:
                     raise RuntimeError("Running revision changed during load")
             if args.interruptions:
-                interruptions(board, ground, output / "candidate.bin", output)
+                with bench.other_traffic(args.interface):
+                    interruptions(board, ground, output / "candidate.bin", output)
             board.run("csp interfaces")
             ground.run("csp interfaces")
         for name in files:

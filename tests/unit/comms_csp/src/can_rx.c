@@ -250,7 +250,8 @@ static void flood(bool isr, unsigned int round)
 	}
 
 	zassert_equal(can_iface.drop, round * (FLOOD_KEYS - PARTIAL_LIMIT));
-	zassert_equal(can_iface.frame, 0U);
+	/* Opening a held packet again means its first copy lost its end. */
+	zassert_equal(can_iface.frame, (round - 1U) * PARTIAL_LIMIT);
 	zassert_equal(can_iface.rx_error, 0U);
 	kfsw_csp_get_counters(&counters);
 	zassert_equal(counters.last_can_error, CSP_DBG_CAN_ERR_RX_OUT);
@@ -259,12 +260,12 @@ static void flood(bool isr, unsigned int round)
 static void check_refresh(bool isr)
 {
 	flood(isr, 1U);
-	csp_packet_t *pending = can_data.pbufs;
+	uint32_t newest = can_data.pbufs->cfpid;
 
 	for (unsigned int round = 2U; round <= 3U; round++) {
 		k_sleep(K_MSEC(REFRESH_INTERVAL_MS));
 		flood(isr, round);
-		zassert_equal(can_data.pbufs, pending);
+		zassert_equal(can_data.pbufs->cfpid, newest);
 	}
 }
 
@@ -312,6 +313,70 @@ ZTEST(comms_csp_can_rx, test_partial_expiry_task)
 ZTEST(comms_csp_can_rx, test_partial_expiry_isr)
 {
 	check_expiry(true);
+}
+
+/* The frame that completes the packet make_begin() opened. */
+static struct begin_frame make_end(uint16_t dst, uint8_t sender, uint8_t counter, uint8_t fill)
+{
+	struct begin_frame frame = {0};
+
+	if (csp_conf.version == 1) {
+		frame.id = CFP_MAKE_SRC(REMOTE_ADDRESS) | CFP_MAKE_DST(dst) | CFP_MAKE_TYPE(1) |
+			   CFP_MAKE_REMAIN(0) | CFP_MAKE_ID(counter);
+	} else {
+		frame.id = (2U << CFP2_PRIO_OFFSET) | ((uint32_t)dst << CFP2_DST_OFFSET) |
+			   ((uint32_t)sender << CFP2_SENDER_OFFSET) |
+			   ((uint32_t)(counter & CFP2_SC_MASK) << CFP2_SC_OFFSET) |
+			   (1U << CFP2_FC_OFFSET) | (CFP2_END_MASK << CFP2_END_OFFSET);
+	}
+	memset(frame.data, fill, BEGIN_DATA_BYTES);
+	frame.dlc = BEGIN_DATA_BYTES;
+	return frame;
+}
+
+/* The packet counter in the frame identifier wraps, so a packet that lost its end
+ * meets a later one with the same key. The later one is complete and must arrive.
+ */
+static void check_begin_replaces_leftover(bool isr)
+{
+	struct begin_frame begin = make_begin(LOCAL_ADDRESS, REMOTE_ADDRESS, 1);
+	struct begin_frame end = make_end(LOCAL_ADDRESS, REMOTE_ADDRESS, 1, 0x5a);
+	uint8_t expected[BEGIN_DATA_BYTES];
+	csp_packet_t *packet;
+	csp_socket_t socket = {0};
+
+	socket.opts = CSP_SO_CONN_LESS;
+	zassert_equal(csp_bind(&socket, 10), CSP_ERR_NONE);
+	zassert_equal(csp_listen(&socket, 1), CSP_ERR_NONE);
+
+	/* The first packet's last frame never arrives. */
+	zassert_equal(receive(&begin, isr), CSP_ERR_NONE);
+	zassert_equal(receive(&begin, isr), CSP_ERR_NONE);
+	zassert_equal(can_iface.frame, 1U, "the lost packet was not counted");
+	zassert_equal(receive(&end, isr), CSP_ERR_NONE);
+	zassert_is_null(can_data.pbufs);
+	zassert_equal(can_iface.rx_error, 0U);
+
+	zassert_equal(csp_route_work(), CSP_ERR_NONE);
+	packet = csp_recvfrom(&socket, 0);
+	zassert_not_null(packet, "the complete packet was lost with the leftover");
+	memset(expected, 0x5a, sizeof(expected));
+	zassert_equal(packet->length, BEGIN_DATA_BYTES);
+	zassert_mem_equal(packet->data, expected, sizeof(expected));
+	zassert_equal(packet->id.src, REMOTE_ADDRESS);
+	zassert_equal(packet->id.sport, 11);
+	csp_buffer_free(packet);
+	zassert_equal(csp_socket_close(&socket), CSP_ERR_NONE);
+}
+
+ZTEST(comms_csp_can_rx, test_begin_replaces_leftover_task)
+{
+	check_begin_replaces_leftover(false);
+}
+
+ZTEST(comms_csp_can_rx, test_begin_replaces_leftover_isr)
+{
+	check_begin_replaces_leftover(true);
 }
 
 ZTEST_SUITE(comms_csp_can_rx, NULL, suite_setup, before, after, NULL);

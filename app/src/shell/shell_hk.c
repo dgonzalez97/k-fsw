@@ -31,17 +31,29 @@ static int setting_result(const struct shell *sh, int result)
 	return result;
 }
 
-static int parse_u32(const struct shell *sh, const char *text, uint32_t *out, const char *what)
+/* A value above the limit is refused: cut down to size it would name another report. */
+static int parse_max(const struct shell *sh, const char *text, uint32_t *out, uint32_t maximum,
+		     const char *what)
 {
 	int parse_error = 0;
 	unsigned long parsed = shell_strtoul(text, 0, &parse_error);
 
-	if ((parse_error != 0) || (parsed > UINT32_MAX)) {
+	if ((parse_error != 0) || (parsed > maximum)) {
 		shell_error(sh, "Invalid %s: %s", what, text);
 		return -EINVAL;
 	}
 	*out = (uint32_t)parsed;
 	return 0;
+}
+
+static int parse_u32(const struct shell *sh, const char *text, uint32_t *out, const char *what)
+{
+	return parse_max(sh, text, out, UINT32_MAX, what);
+}
+
+static int parse_report(const struct shell *sh, const char *text, uint32_t *report)
+{
+	return parse_max(sh, text, report, CONFIG_KFSW_HK_REPORTS - 1U, "report");
 }
 
 /* Parsing is shared with the command service in hk_entries.c. */
@@ -126,7 +138,7 @@ static int cmd_hk_define(const struct shell *sh, size_t argc, char **argv)
 	}
 #endif
 
-	result = parse_u32(sh, argv[1], &report, "report");
+	result = parse_report(sh, argv[1], &report);
 	if (result != 0) {
 		return result;
 	}
@@ -139,7 +151,7 @@ static int cmd_hk_define(const struct shell *sh, size_t argc, char **argv)
 		}
 		first_entry++;
 	}
-	if (report >= CONFIG_KFSW_HK_REPORTS || argc <= first_entry) {
+	if (argc <= first_entry) {
 		return -EINVAL;
 	}
 	count = argc - first_entry;
@@ -180,7 +192,7 @@ static int cmd_hk_clear(const struct shell *sh, size_t argc, char **argv)
 #else
 	ARG_UNUSED(argc);
 #endif
-	result = parse_u32(sh, argv[1], &report, "report");
+	result = parse_report(sh, argv[1], &report);
 	if (result != 0) {
 		return result;
 	}
@@ -266,7 +278,7 @@ static int cmd_hk_collect(const struct shell *sh, size_t argc, char **argv)
 	int result;
 
 	ARG_UNUSED(argc);
-	result = parse_u32(sh, argv[1], &report, "report");
+	result = parse_report(sh, argv[1], &report);
 	if (result != 0) {
 		return result;
 	}
@@ -313,7 +325,7 @@ static int cmd_hk_get(const struct shell *sh, size_t argc, char **argv)
 	uint32_t wanted = 1U;
 	int result;
 
-	result = parse_u32(sh, argv[1], &report, "report");
+	result = parse_report(sh, argv[1], &report);
 	if (result != 0) {
 		return result;
 	}
@@ -350,7 +362,7 @@ static int cmd_hk_period(const struct shell *sh, size_t argc, char **argv)
 #else
 	ARG_UNUSED(argc);
 #endif
-	result = parse_u32(sh, argv[1], &report, "report");
+	result = parse_report(sh, argv[1], &report);
 	if (result != 0) {
 		return result;
 	}
@@ -379,7 +391,7 @@ static int cmd_hk_store(const struct shell *sh, size_t argc, char **argv)
 
 	ARG_UNUSED(argc);
 
-	if ((parse_u32(sh, argv[1], &report, "report") != 0) ||
+	if ((parse_report(sh, argv[1], &report) != 0) ||
 	    (parse_u32(sh, argv[2], &interval, "interval") != 0)) {
 		return -EINVAL;
 	}
@@ -407,7 +419,7 @@ static int cmd_hk_store_clear(const struct shell *sh, size_t argc, char **argv)
 
 	ARG_UNUSED(argc);
 
-	if (parse_u32(sh, argv[1], &report, "report") != 0) {
+	if (parse_report(sh, argv[1], &report) != 0) {
 		return -EINVAL;
 	}
 	result = kfsw_hk_clear_store((uint8_t)report);
@@ -433,8 +445,8 @@ static int cmd_hk_beacon(const struct shell *sh, size_t argc, char **argv)
 
 	ARG_UNUSED(argc);
 
-	if ((parse_u32(sh, argv[1], &report, "report") != 0) ||
-	    (parse_u32(sh, argv[2], &node, "node") != 0) ||
+	if ((parse_report(sh, argv[1], &report) != 0) ||
+	    (parse_max(sh, argv[2], &node, UINT16_MAX, "node") != 0) ||
 	    (parse_u32(sh, argv[3], &interval, "interval") != 0)) {
 		return -EINVAL;
 	}
@@ -486,7 +498,7 @@ static int parse_filter(const struct shell *sh, size_t argc, char **argv,
 			struct kfsw_hk_store_filter *filter)
 {
 	uint32_t report;
-	int result = parse_u32(sh, argv[1], &report, "report");
+	int result = parse_report(sh, argv[1], &report);
 
 	if (result != 0) {
 		return result;
@@ -496,14 +508,20 @@ static int parse_filter(const struct shell *sh, size_t argc, char **argv,
 	for (size_t index = 2U; index < argc; index++) {
 		const char *argument = argv[index];
 		const char *value = strchr(argument, '=');
+		uint32_t limit = UINT32_MAX;
 		uint32_t parsed;
 
+		if ((strncmp(argument, "from=", 5U) == 0) || (strncmp(argument, "to=", 3U) == 0)) {
+			limit = UINT16_MAX;
+		} else if (strncmp(argument, "skip=", 5U) == 0) {
+			limit = UINT8_MAX;
+		}
 		if (value == NULL) {
 			shell_error(sh, "Expected name=value, got %s", argument);
 			return -EINVAL;
 		}
 		value++;
-		result = parse_u32(sh, value, &parsed, "value");
+		result = parse_max(sh, value, &parsed, limit, "value");
 		if (result != 0) {
 			return result;
 		}

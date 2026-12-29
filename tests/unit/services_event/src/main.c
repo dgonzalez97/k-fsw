@@ -214,6 +214,41 @@ ZTEST(services_event, test_visit_walks_oldest_first_and_honours_early_stop)
 	kfsw_event_visit(NULL, &seen);
 }
 
+struct busy_visit {
+	uint32_t seen;
+	uint32_t last;
+	bool skipped;
+};
+
+/* The first two visits record an event each, as a busy node does while its list prints. */
+static bool emit_while_visiting(const struct kfsw_event_record *record, void *context)
+{
+	struct busy_visit *visit = context;
+
+	if ((visit->seen != 0U) && (record->id != visit->last + 1U)) {
+		visit->skipped = true;
+	}
+	visit->last = record->id;
+	visit->seen++;
+	if (visit->seen <= 2U) {
+		emit_numbered((uint16_t)(999U + visit->seen));
+	}
+	return true;
+}
+
+ZTEST(services_event, test_an_event_during_a_visit_hides_no_other)
+{
+	struct busy_visit visit = {0};
+
+	kfsw_event_clear();
+	for (uint16_t index = 0U; index < CONFIG_KFSW_EVENT_RING_DEPTH; index++) {
+		emit_numbered(1000U - CONFIG_KFSW_EVENT_RING_DEPTH + index);
+	}
+	kfsw_event_visit(emit_while_visiting, &visit);
+	zassert_false(visit.skipped, "a held event was skipped before %u", visit.last);
+	zassert_true(visit.seen >= CONFIG_KFSW_EVENT_RING_DEPTH, "saw %u", visit.seen);
+}
+
 ZTEST(services_event, test_names_are_reported_for_shell_output)
 {
 	zassert_equal(strcmp(kfsw_event_source_name(KFSW_EVENT_SOURCE_FTP), "ftp"), 0);
