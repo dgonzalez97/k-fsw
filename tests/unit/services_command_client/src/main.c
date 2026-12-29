@@ -206,6 +206,8 @@ ZTEST(command_client, test_reversible_execution_retains_ticket_retries)
 	lose_execution = true;
 	zassert_equal(kfsw_command_invoke_remote_retry(2U, "read", NULL, 0U, &result), -ETIMEDOUT);
 	zassert_equal(executions, 3U);
+	/* The ticket was granted, which must not read as the command's own success. */
+	zassert_equal(result.status, KFSW_COMMAND_UNAVAILABLE);
 }
 
 ZTEST_SUITE(command_client, NULL, setup, before, NULL, NULL);
