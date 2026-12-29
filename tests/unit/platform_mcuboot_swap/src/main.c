@@ -211,14 +211,15 @@ ZTEST(mcuboot_swap, test_resume_before_golden_choice)
 ZTEST(mcuboot_swap, test_real_signed_golden_selection)
 {
 	const off_t flight = PARTITION_OFFSET(slot0_partition);
-	struct boot_rsp rsp;
+	struct boot_rsp rsp = {0};
 
 	PUT(FLIGHT, 0, old_image);
 	put(STAGED, 0, NULL, 0U);
 	set_budget(0U);
 	zassert_true(boot(&rsp));
 	zassert_equal(rsp.br_image_off, DT_REG_ADDR(DT_CHOSEN(kfsw_golden_partition)));
-	zassert_mem_equal(rsp.br_hdr, golden_image, sizeof(*rsp.br_hdr));
+	zassert_true(rsp.br_hdr != NULL &&
+		     memcmp(rsp.br_hdr, golden_image, sizeof(*rsp.br_hdr)) == 0);
 	/* Golden runs in place: flight is not touched. */
 	zassert_true(HOLDS(FLIGHT, 0, old_image));
 
