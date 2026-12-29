@@ -152,6 +152,7 @@ static int cmd_hk_define(const struct shell *sh, size_t argc, char **argv)
 		first_entry++;
 	}
 	if (argc <= first_entry) {
+		shell_error(sh, "Name at least one value: [node:]table:offset");
 		return -EINVAL;
 	}
 	count = argc - first_entry;
@@ -294,9 +295,6 @@ static int cmd_hk_collect(const struct shell *sh, size_t argc, char **argv)
 /* One sample, live or read back from the file, printed the same way. */
 static void print_sample(const struct shell *sh, const struct kfsw_hk_sample *sample)
 {
-	char line[3 * 32 + 1];
-	size_t used = 0U;
-
 	/* Name the flags instead of printing the hex byte. */
 	shell_print(sh, "seq %u  at %u%s  %u values%s  %u bytes", sample->sequence, sample->seconds,
 		    ((sample->flags & KFSW_HK_FLAG_CLOCK_UNSET) != 0U) ? " (no clock)" : "",
@@ -304,18 +302,14 @@ static void print_sample(const struct shell *sh, const struct kfsw_hk_sample *sa
 		    ((sample->flags & KFSW_HK_FLAG_INCOMPLETE) != 0U) ? " (incomplete)" : "",
 		    sample->length);
 
-	/* The values as they go out, so a bench can compare a frame against the
-	 * parameters it was built from.
+	/* The values as they go out, all of them on one line, so a bench can compare
+	 * a frame against the parameters it was built from.
 	 */
+	shell_fprintf(sh, SHELL_NORMAL, "  ");
 	for (size_t index = KFSW_HK_HEADER_SIZE; index < sample->length; index++) {
-		if ((used + 3U) >= sizeof(line)) {
-			break;
-		}
-		used += (size_t)snprintk(&line[used], sizeof(line) - used, "%02x",
-					 sample->data[index]);
+		shell_fprintf(sh, SHELL_NORMAL, "%02x", sample->data[index]);
 	}
-	line[used] = '\0';
-	shell_print(sh, "  %s", line);
+	shell_fprintf(sh, SHELL_NORMAL, "\n");
 }
 
 static int cmd_hk_get(const struct shell *sh, size_t argc, char **argv)
