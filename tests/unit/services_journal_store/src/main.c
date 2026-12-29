@@ -74,10 +74,11 @@ ZTEST(journal_store, test_restart_retains_boot_payload_and_times)
 	zassert_equal(record.sequence, 2);
 }
 
-ZTEST(journal_store, test_table_scrub_and_limits_sources_survive_reopen)
+ZTEST(journal_store, test_newer_sources_survive_reopen)
 {
 	static const enum kfsw_event_source sources[] = {
-		KFSW_EVENT_SOURCE_TABLE, KFSW_EVENT_SOURCE_SCRUB, KFSW_EVENT_SOURCE_LIMITS};
+		KFSW_EVENT_SOURCE_TABLE, KFSW_EVENT_SOURCE_SCRUB, KFSW_EVENT_SOURCE_LIMITS,
+		KFSW_EVENT_SOURCE_FWU, KFSW_EVENT_SOURCE_HEALTH};
 	struct kfsw_journal_record record = {
 		.boot = 1U,
 		.event = {.severity = KFSW_EVENT_ERROR,
@@ -127,7 +128,7 @@ ZTEST(journal_store, test_next_record_by_sequence)
 
 ZTEST(journal_store, test_unknown_sources_are_corrupt_even_with_a_valid_crc)
 {
-	static const uint16_t invalid_sources[] = {0U, 11U, 200U};
+	static const uint16_t invalid_sources[] = {0U, KFSW_EVENT_SOURCE_LAST + 1U, 200U};
 	struct kfsw_journal_record record = {
 		.boot = 1U,
 		.event = {.severity = KFSW_EVENT_ERROR},

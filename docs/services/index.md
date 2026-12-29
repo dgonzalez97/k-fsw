@@ -1808,7 +1808,7 @@ event    source=ftp id=1 payload={node:2, bytes:256, crc32:0x0ce9d363}
 
 Sequence gaps identify missing events.
 
-There are ten sources, numbered 1 to 10, and `kfsw_event_emit()` refuses any
+There are twelve sources, numbered 1 to 12, and `kfsw_event_emit()` refuses any
 other:
 
 | Source | Name | Records |
@@ -1816,13 +1816,15 @@ other:
 | 1 | `boot` | The reset cause |
 | 2 | `command` | Every recorded dispatch, with ID, node and status |
 | 3 | `ftp` | Completed and failed transfers |
-| 4 | `app` | Health faults and module events |
+| 4 | `app` | Module events |
 | 5 | `fbo` | File based operations |
 | 6 | `gndwdt` | Ground watchdog expiry |
 | 7 | `resmon` | Stack alerts |
 | 8 | `table` | Table file loads, rejections and reverts |
 | 9 | `scrub` | Image mismatches |
 | 10 | `limits` | Rules that fired |
+| 11 | `fwu` | Golden image updates |
+| 12 | `health` | Health faults |
 
 IDs and payload layouts are declared in each producer's public header. Payloads
 are stored as given; a producer that sends one over a link writes it
