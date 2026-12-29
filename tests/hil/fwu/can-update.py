@@ -2,6 +2,7 @@
 """Test FTP and FWU lite uploads, slot readback, revert and confirmation over CAN."""
 
 import argparse
+import contextlib
 from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
@@ -11,9 +12,12 @@ from pathlib import Path
 import re
 import select
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import termios
+import threading
 import time
 
 import serial
@@ -119,6 +123,35 @@ def check_can(state, interface):
             f"{interface} txqueuelen is {txqueuelen}; needs {MIN_TXQUEUELEN}. "
             "Run sudo bash k-fsw/tests/hil/stm32/nucleo-l496zg/can-up.sh 500000 normal "
             f"for can0, or sudo ip link set dev {interface} txqueuelen {MIN_TXQUEUELEN}")
+
+
+@contextlib.contextmanager
+def other_traffic(interface):
+    """Send a frame no node listens to every 2 ms, at the lowest priority.
+
+    A PCAN-USB holds the echo of a sent frame for 10 ms on a quiet bus, and the
+    ground sends one frame per echo. Other traffic brings that down to 2 ms.
+    """
+    if interface is None:
+        yield
+        return
+    stop = threading.Event()
+    frame = struct.pack("=IB3x8s", 0x7FF, 1, bytes(8))
+
+    def send():
+        with socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW) as link:
+            link.bind((interface,))
+            while not stop.wait(0.002):
+                with contextlib.suppress(OSError):
+                    link.send(frame)
+
+    thread = threading.Thread(target=send, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
 
 
 def remote_revision(ground):
@@ -252,6 +285,7 @@ def run_test(arguments, output):
         ground.run("csp routes", "0/0 -> CAN direct")
         ground.run("csp interfaces", f"CAN addr={GROUND}/")
         board.run("csp interfaces", "CAN addr=2/")
+        stack.enter_context(other_traffic(arguments.interface))
         check_link(ground, board)
         original_revision = remote_revision(ground)
         if original_revision == arguments.revision:

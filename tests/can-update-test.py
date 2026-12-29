@@ -90,6 +90,7 @@ class Phases(unittest.TestCase):
             for name in ('check_can', 'check_link', 'activate', 'stop_process'):
                 stack.enter_context(patch.object(update, name))
             stack.enter_context(patch.object(update, 'source_identities', return_value={}))
+            traffic = stack.enter_context(patch.object(update, 'other_traffic'))
             stack.enter_context(patch.object(update, 'Console', side_effect=[board, ground]))
             stack.enter_context(patch.object(update, 'check_trial', side_effect=trial))
             stack.enter_context(patch.object(update, 'remote_revision', side_effect=['baseline', 'baseline', 'candidate']))
@@ -101,6 +102,7 @@ class Phases(unittest.TestCase):
             stack.enter_context(patch.object(update.subprocess, 'run'))
             stack.enter_context(patch.object(update.subprocess, 'Popen'))
             update.run_test(self.args, self.root)
+            traffic.assert_called_once_with('can0')
 
     def phases(self):
         return json.loads((self.root / 'phases.json').read_text())
