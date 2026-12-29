@@ -11,7 +11,7 @@ send_fixture()
 {
 	if [[ "$1" == write ]]; then
 		printf '%s\n' 'kfsw:~$ param set 2 log_level 5' >>"$log"
-		[[ "$scenario" == no-refusal ]] || printf '\033[33m[WARNING] param set: node 2 did not answer\033[0m\r\n' >>"$log"
+		[[ "$scenario" == no-refusal ]] || printf '\033[33m[WARNING] param set: node 2 refused the value\033[0m\r\n' >>"$log"
 		[[ "$scenario" != false-success ]] || printf '%s\n' '2:log_level = 5' >>"$log"
 	else
 		case "$scenario" in
@@ -27,7 +27,7 @@ for scenario in preserved reset stale prefix false-success no-refusal; do
 	printf '%s\n' '2:log_level = 3' 'K-FSW status' >"$log"
 	result=0
 	csp_refusal_check "$log" "$$" send_fixture write read \
-		'param set: node 2 did not answer' '2:log_level = 5' \
+		'param set: node 2 refused the value' '2:log_level = 5' \
 		'2:log_level = 3' >/dev/null || result=$?
 	if [[ "$scenario" == preserved ]]; then
 		[[ "$result" == 0 ]]

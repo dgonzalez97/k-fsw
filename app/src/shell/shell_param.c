@@ -541,6 +541,10 @@ static int cmd_param_set(const struct shell *sh, size_t argc, char **argv)
 				    node);
 			return result;
 		}
+		if (result == -ERANGE) {
+			shell_error(sh, "param set: node %u refused the value '%s'", node, text);
+			return result;
+		}
 		if (kfsw_shell_no_answer(result)) {
 			return kfsw_shell_remote_failed(sh, "param set", node, result);
 		}

@@ -22,6 +22,7 @@ enum response_mode {
 	GOOD,
 	PUSH_OK,
 	PUSH_DENIED,
+	PUSH_REFUSED,
 	PUSH_BAD,
 	PUSH_TIMEOUT,
 	LIST_NO_END,
@@ -147,7 +148,9 @@ csp_packet_t *__wrap_csp_read(csp_conn_t *connection, uint32_t timeout)
 	zassert_not_null(packet);
 	if (mode >= PUSH_OK && mode <= PUSH_BAD) {
 		packet->data[0] = PARAM_PUSH_RESPONSE;
-		packet->data[1] = mode == PUSH_OK ? PARAM_FLAG_END : KFSW_PARAM_PUSH_DENIED;
+		packet->data[1] = mode == PUSH_OK        ? PARAM_FLAG_END
+				  : mode == PUSH_REFUSED ? KFSW_PARAM_PUSH_REFUSED
+							 : KFSW_PARAM_PUSH_DENIED;
 		packet->length = mode == PUSH_BAD ? 3 : 2;
 		return packet;
 	}
@@ -208,8 +211,9 @@ ZTEST(param_replies, test_push_denial_preserves_cache)
 	struct kfsw_param_value value = values[0];
 	value.scalar.u32 = 999;
 	int buffers = csp_buffer_remaining();
-	const enum response_mode modes[] = {PUSH_DENIED, PUSH_BAD, PUSH_TIMEOUT, PUSH_OK};
-	const int results[] = {-EPERM, -EBADMSG, -ETIMEDOUT, 0};
+	const enum response_mode modes[] = {PUSH_DENIED, PUSH_REFUSED, PUSH_BAD, PUSH_TIMEOUT,
+					    PUSH_OK};
+	const int results[] = {-EPERM, -ERANGE, -EBADMSG, -ETIMEDOUT, 0};
 	for (size_t i = 0; i < ARRAY_SIZE(modes); i++) {
 		mode = modes[i];
 		zassert_equal(kfsw_param_remote_set(PEER, "a", &value), results[i]);

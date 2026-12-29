@@ -749,6 +749,35 @@ static void check_authority_push(uint16_t source, const char *ingress, uint8_t r
 	zassert_equal(kfsw_param_take_persistent_accepted(), accepted);
 }
 
+/* A refused value is answered only for a sender that knows the answer. */
+static void check_refusal_reply(uint8_t flags, bool answered)
+{
+	csp_packet_t *packet = csp_buffer_get(CSP_BUFFER_SIZE);
+	param_queue_t queue = {0};
+	uint16_t node = 7;
+	uint32_t refused = 1; /* validate_timeout() asks for 7200 or more */
+	uint32_t before = writable;
+	param_t param = {.id = KFSW_PARAM_ID(1, 0),
+			 .node = &node,
+			 .type = PARAM_TYPE_UINT32,
+			 .array_size = 1,
+			 .array_step = sizeof(refused)};
+
+	zassert_not_null(packet);
+	packet->data[0] = PARAM_PUSH_REQUEST_V2;
+	packet->data[1] = flags;
+	param_queue_init(&queue, &packet->data[2], CSP_BUFFER_SIZE - 6, 0, PARAM_QUEUE_TYPE_SET, 2);
+	zassert_ok(param_queue_add(&queue, &param, -1, &refused));
+	packet->length = queue.used + 2;
+	send_encoded(packet, answered);
+	if (answered) {
+		zassert_equal(reply_command, PARAM_PUSH_RESPONSE);
+		zassert_equal(reply_flags, KFSW_PARAM_PUSH_REFUSED);
+		zassert_equal(reply_length, 2);
+	}
+	zassert_equal(writable, before);
+}
+
 static void check_authority(void)
 {
 	static uint16_t peer = 42;
@@ -969,6 +998,9 @@ ZTEST(services_param_worker, test_blocked_sampling_keeps_router_running_and_queu
 #endif
 	check_cached_response();
 	check_authority();
+	check_refusal_reply(KFSW_PARAM_PUSH_TELL, true);
+	check_refusal_reply(0, false);
+	check_refusal_reply(KFSW_PARAM_PUSH_TELL | PARAM_FLAG_NOACK, false);
 #if CONFIG_KFSW_BUTTON_TEST
 	check_leds();
 #endif
