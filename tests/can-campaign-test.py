@@ -48,11 +48,18 @@ class Campaign(unittest.TestCase):
 
     def openocd(self, stlink, log, commands):
         for command in commands:
-            if command.startswith('flash write_image'):
+            if command.startswith('flash erase_address'):
                 if self.restore_error:
                     raise self.restore_error
+                self.board = b'\xff' * campaign.FLASH_SIZE
+            elif command.startswith('flash write_image'):
                 self.writes += 1
-                self.board = braced(command).read_bytes()
+                data = braced(command).read_bytes()
+                start = int(command.split()[-2], 16) - campaign.FLASH_BASE
+                self.assertEqual(start % 8, 0)
+                for offset in range(0, len(data), 8):
+                    self.assertNotEqual(data[offset:offset + 8], b'\xff' * 8, 'erased cell written')
+                self.board = self.board[:start] + data + self.board[start + len(data):]
             elif command.startswith('dump_image'):
                 braced(command).write_bytes(self.board)
 
@@ -86,6 +93,17 @@ class Campaign(unittest.TestCase):
         self.assertTrue(record['baseline_installed'] and record['candidate_installed'])
         self.assertEqual(record['restored_sha256'], record['backup_sha256'])
         self.assertEqual(self.board, flash_with(BASELINE))
+
+    def test_restore_leaves_erased_cells_alone(self):
+        flash = bytearray(flash_with(BASELINE))
+        flash[0xf0000:0xf0010] = b'storage record!!'
+        flash[0xf0020:0xf0024] = b'more'
+        flash[-8:] = b'the end!'
+        self.board = bytes(flash)
+        record = self.run_campaign()
+        self.assertEqual(record['restoration'], 'PASS')
+        self.assertEqual(self.board, bytes(flash))
+        self.assertEqual(self.writes, 4)
 
     def test_wrong_baseline_starts_nothing(self):
         self.board = flash_with(b'something else')

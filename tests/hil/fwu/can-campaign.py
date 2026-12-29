@@ -20,6 +20,7 @@ FLASH_SIZE = 0x100000
 PRIMARY = 0x10000
 SLOT_SIZE = 0x58000
 SETTLE_SECONDS = 10
+ERASED = b"\xff" * 8
 STOP_TIMEOUT = 10
 PR_SET_CHILD_SUBREAPER = 36
 PR_GET_CHILD_SUBREAPER = 37
@@ -63,10 +64,33 @@ def require_installed(flash, image, name):
         raise RuntimeError(f"Primary slot does not hold the {name} image")
 
 
+def programmed_runs(data):
+    """Return the parts of a flash image that hold data, as (start, end)."""
+    runs, start = [], None
+    for offset in range(0, len(data) + 8, 8):
+        used = offset < len(data) and data[offset:offset + 8] != ERASED
+        if used and start is None:
+            start = offset
+        elif not used and start is not None:
+            runs.append((start, offset))
+            start = None
+    return runs
+
+
 def restore(stlink, backup, output):
+    # Writing 0xFF counts as programming a cell on the STM32L4. The storage area
+    # then refuses new files, so erased cells are left alone.
     restored = output / "restored.bin"
+    parts = output / "restore-parts"
+    parts.mkdir()
+    data = backup.read_bytes()
+    writes = []
+    for start, end in programmed_runs(data):
+        part = parts / f"{start:06x}.bin"
+        part.write_bytes(data[start:end])
+        writes.append(f"flash write_image {openocd_path(part)} {FLASH_BASE + start:#x} bin")
     openocd(stlink, output / "restore.log", [
-        f"flash write_image erase {openocd_path(backup)} {FLASH_BASE:#x} bin",
+        f"flash erase_address {FLASH_BASE:#x} {FLASH_SIZE:#x}", *writes,
         f"verify_image {openocd_path(backup)} {FLASH_BASE:#x} bin",
         f"dump_image {openocd_path(restored)} {FLASH_BASE:#x} {FLASH_SIZE:#x}"])
     data = restored.read_bytes()
