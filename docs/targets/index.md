@@ -12,6 +12,7 @@ for example `rpi_pico_w` maps to `rpi_pico/rp2040/w`.
 | --- | --- | --- | --- |
 | `linux` | `native_sim/native/64` | Full reference composition, including the journal, HK store, command retry and FWU | Software tests in CI |
 | `nucleo_l496zg` | `nucleo_l496zg` | Full MCU composition; shell on the ST-LINK, CSP on USART3 | CI build; boot, storage, UART/KISS, CSP, remote parameters and FTP on the bench |
+| `nucleo_f746zg` | `nucleo_f746zg` | CSP node 3 with parameters and commands, no storage | Software build only; not run on the board |
 | `frdm_k64f` | `frdm_k64f/mk64f12` | Shell only until tag 2.0 | Boot and shell on the board |
 | `rpi_pico_w` | `rpi_pico/rp2040/w` | Core services; USB shell, UART0 CSP, persistent LittleFS | Software build only; service HIL not run |
 

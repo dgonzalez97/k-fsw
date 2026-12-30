@@ -114,6 +114,10 @@ fails, the shell says the change is only in RAM; retry with `hk save`. A
 rejected settings file is kept until a save replaces it. Restoring settings
 keeps the existing sample files and their sequence numbers.
 
+If a saved report names a parameter that this image no longer has, only that
+report is left out. The others are restored, the log names the report, `hk show`
+gives load error -116, and the file is kept until the next save.
+
 A restart needs no other node: a report that reads from one is saved with the
 size of each value. Files saved before v1.2.5 have no sizes. If such a file
 names another node, startup continues without its reports, `hk show` gives load
@@ -706,8 +710,9 @@ one.
 | 67 | module | `button` | `kfsw-modules/button-test/parameters/` |
 
 A table is registered only when its service or module is enabled. The `fwu`
-table is read-only. Core tables are in the application because the platform
-and comms layers cannot depend on the parameter service.
+table is read-only except for the FWU lite timeout and retries. Core tables
+are in the application because the platform and comms layers cannot depend on
+the parameter service.
 
 ### Write modes
 
@@ -786,7 +791,7 @@ and `param_requests_dropped` increases.
 Remote reads retry only `-ETIMEDOUT`, with at most three total read attempts
 inside the caller's original deadline, including mutex waits. The default
 budget is `CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS + CONFIG_KFSW_PARAM_TIMEOUT_MS`
-(1000 ms). A retry may request earlier batches again, so the values are not one
+(10000 + 1000 ms). A retry may request earlier batches again, so the values are not one
 snapshot. Other errors return at once. Remote writes are single-shot.
 
 On the requesting node, read-only `param_read_resends` (table 26, offset `0x20`,
@@ -1873,8 +1878,7 @@ unchanged even at their minimum settings. This adds six event records, six
 journal queue records, six journal metadata entries and six log records at the
 defaults. The existing journal pending record and writer are reused. The Pico W
 composition provisionally keeps eight ordinary log messages plus six evidence
-slots to fit its RAM budget. The application command registry has 18 entries
-to include the two bounded journal-loss replies. Rate
+slots to fit its RAM budget. Rate
 limiting, repeat aggregation and console timing are outside this policy.
 
 Read another node's events with `event stats <node>` and

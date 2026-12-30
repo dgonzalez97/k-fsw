@@ -157,12 +157,12 @@ kfsw:~$ csp ping 16
 `unknown`. `comms uart info` and `csp interfaces` show the traffic and counters.
 
 Then try a parameter over the radio. Set `log_level` to another value between
-0 and 4 and read it back, then send an invalid value; the node should go back
-to its default of `1`. Don't run `param save` during this test.
+0 and 4 and read it back, then send an invalid value; the node should refuse
+it and keep the last one. Don't run `param save` during this test.
 
 ```text
 kfsw-gnd-uhf# param listall 2
-kfsw-gnd-uhf# param get 2 node_id
+kfsw-gnd-uhf# param get 2 board_node_id
 kfsw-gnd-uhf# param get 2 log_level
 kfsw-gnd-uhf# param set 2 log_level 3
 kfsw-gnd-uhf# param get 2 log_level

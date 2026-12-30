@@ -175,6 +175,7 @@ a status the ground sees.
 cFE leaves image selection to the PSP and the bootloader, and records the
 reset type it finds. K-FSW makes the boot chain part of the framework:
 MCUboot with signed images and trial swaps, an update service that writes the
-inactive slot, a boot budget that counts unexplained resets, and a Golden
-recovery image it installs when the budget runs out. @ref firmware_update and
+inactive slot, a boot budget that counts every start of the application, and a
+Golden recovery image that MCUboot starts in place when the budget runs out.
+@ref firmware_update and
 @ref fault_recovery explain it.

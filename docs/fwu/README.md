@@ -535,7 +535,7 @@ sudo ip link set can0 txqueuelen 1000
    The reply is `rebooting in 500 ms`. The node does not restart at once: it
    waits for its watchdog, about 20 s on the bench, and then MCUboot takes about
    40 s to swap the slots and start the application as a trial. Allow about a
-   minute in total. `<pin>` is the node's reboot pin; the compiled default is
+   minute in total. `<pin>` is the node PIN; the compiled default is
    `1234`.
 
    Keep the bus quiet until the node answers again. On 20 November the ground

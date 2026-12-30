@@ -67,11 +67,11 @@ west manifest --validate
 ```
 
 ```bash
-./k-fsw/tools/k-ground run kfsw-gnd-uhf
+./k-fsw/tools/k-ground run kfsw-gnd-uhf --link-listen uhf-ops
 ```
 
 ```bash
-./k-fsw/tools/k-ground run kfsw-ops
+./k-fsw/tools/k-ground run kfsw-ops --link-connect uhf-ops
 ```
 
 Run `csp ping 16` from the operator node. The
@@ -99,9 +99,10 @@ RDP handles retransmission.
 
 Send a signed image over FTP or FWU lite, boot it, then confirm it. FTP uploads
 to `/firmware.bin` schedule a test boot after verification. FWU lite
-separates upload from `fwu flash`.
+separates upload from `fwu_lite flash`.
 
-Golden-image selection is not implemented. See the [update guide](docs/fwu/README.md).
+On the MCUboot targets, a permanent Golden image takes over when the boot
+budget runs out or the application image is invalid. See the [update guide](docs/fwu/README.md).
 
 ![Firmware update over a radio link](docs/media/firmware-update-over-radio.gif)
 
@@ -119,13 +120,14 @@ See [targets](docs/targets/index.md).
 | --- | --- | --- | --- | --- |
 | `linux` | `native_sim/native/64` | x86-64 host | KISS over a PTY; optional CAN via SocketCAN | Reference services and optional profiles |
 | `nucleo_l496zg` | STM32 Nucleo L496ZG | Arm Cortex-M4 | KISS on USART3; optional CAN on PD0/PD1 | Reference services and optional profiles |
+| `nucleo_f746zg` | STM32 Nucleo F746ZG | Arm Cortex-M7 | CAN and UART/KISS through profiles | Second CSP node and Golden prototype; software builds only, HIL NOT RUN |
 | `frdm_k64f` | NXP FRDM-K64F | Arm Cortex-M4 | OpenSDA UART console | Shell only; full services deferred to 2.0 |
 | `rpi_pico_w` | Raspberry Pi Pico W | Arm Cortex-M0+ | USB CDC ACM console | Core services, UART0 CSP and persistent LittleFS; recorded software build success, service HIL NOT RUN |
 
 ### Identifying a board
 
 The ID is shown by `status` and
-`version`, and the ground can read it with `param get <node> hw_id`:
+`version`, and the ground can read it with `param get <node> board_hw_id`:
 
 ```text
 @BOOT sw=v1.0.1 board=nucleo_l496zg/stm32l496xx unit=203037324d46500c0010001f ...

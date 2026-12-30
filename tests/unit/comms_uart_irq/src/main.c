@@ -246,15 +246,20 @@ static csp_packet_t *packet(size_t length)
 	return result;
 }
 
-static int send(size_t link, size_t length)
+static int send_from(size_t link, size_t length, int from_me)
 {
 	csp_packet_t *out = packet(length);
-	int result = interfaces[link].nexthop(&interfaces[link], 8, out, 1);
+	int result = interfaces[link].nexthop(&interfaces[link], 8, out, from_me);
 
 	if (result != CSP_ERR_NONE) {
 		csp_buffer_free(out);
 	}
 	return result;
+}
+
+static int send(size_t link, size_t length)
+{
+	return send_from(link, length, 1);
 }
 
 static int reference_tx(void *driver, const uint8_t *data, size_t length)
@@ -374,22 +379,70 @@ ZTEST(comms_uart_irq, test_pl011_stuck_busy_deadline_still_runs)
 	zassert_equal(send(0, 8), CSP_ERR_TX);
 }
 
+static void fill_queue(void)
+{
+	for (size_t i = 0; i < CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH; i++) {
+		zassert_ok(send(0, 8));
+	}
+}
+
 ZTEST(comms_uart_irq, test_full_queue_refuses_whole_frame_and_preserves_ownership)
 {
 	int free_before = csp_buffer_remaining();
 	int64_t start;
 
-	for (size_t i = 0; i < CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH; i++) {
-		zassert_ok(send(0, 8));
-	}
+	fill_queue();
+	/* A forwarded packet comes from the router, which never waits. */
 	start = k_uptime_get();
-	zassert_equal(send(0, 8), CSP_ERR_TX);
+	zassert_equal(send_from(0, 8, 0), CSP_ERR_TX);
 	zassert_true(k_uptime_get() - start < 20);
 	zassert_equal(atomic_get(&transports[0].rejected), 1);
 	zassert_equal(hardware[0].wire_length, 0U);
 	zassert_equal(csp_buffer_remaining(), free_before);
 	drain(0);
 	zassert_equal(atomic_get(&transports[0].completed), CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH);
+}
+
+static void drain_link(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+	hardware[0].wire_idle = true;
+	if (hardware[0].tx_enabled) {
+		hardware[0].callback(&devices[0], hardware[0].callback_data);
+	}
+}
+static K_TIMER_DEFINE(drain_timer, drain_link, NULL);
+
+ZTEST(comms_uart_irq, test_local_sender_waits_for_a_free_frame)
+{
+	const unsigned int frames = CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH * 5U;
+
+	/* The link sends while an answer longer than the queue is produced. */
+	k_timer_start(&drain_timer, K_USEC(200), K_USEC(200));
+	for (unsigned int i = 0; i < frames; i++) {
+		zassert_ok(send(0, 8), "frame %u was lost", i);
+	}
+	k_sleep(K_MSEC(CONFIG_KFSW_CSP_UART_TX_DEADLINE_MS));
+	k_timer_stop(&drain_timer);
+	zassert_equal(atomic_get(&transports[0].rejected), 0);
+	zassert_equal(atomic_get(&transports[0].completed), frames);
+}
+
+ZTEST(comms_uart_irq, test_wait_for_a_free_frame_is_bounded)
+{
+	int64_t start;
+	int64_t waited;
+
+	fill_queue();
+	start = k_uptime_get();
+	zassert_equal(send(0, 8), CSP_ERR_TX);
+	waited = k_uptime_get() - start;
+	/* The link stops first when a frame outlives its deadline. */
+	zassert_between_inclusive(
+		waited,
+		MIN(CONFIG_KFSW_CSP_UART_TX_SLOT_WAIT_MS, CONFIG_KFSW_CSP_UART_TX_DEADLINE_MS) - 2,
+		CONFIG_KFSW_CSP_UART_TX_SLOT_WAIT_MS + 5);
+	zassert_equal(atomic_get(&transports[0].rejected), 1);
 }
 
 ZTEST(comms_uart_irq, test_invalid_size_is_rejected)
@@ -730,7 +783,8 @@ ZTEST(comms_uart_irq, test_owner_arbitration_quarantine_and_link_dispatch)
 	if (CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH > 1) {
 		zassert_ok(send(0, 8));
 	} else {
-		zassert_equal(send(0, 8), CSP_ERR_TX);
+		/* A local sender would wait until the deadline stops this idle link. */
+		zassert_equal(send_from(0, 8, 0), CSP_ERR_TX);
 	}
 	drain(0);
 	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_FREE);

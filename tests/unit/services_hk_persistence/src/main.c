@@ -878,3 +878,44 @@ ZTEST(kfsw_hk_persistence, test_a_saved_width_of_zero_is_refused)
 	zassert_equal(kfsw_hk_persist_load(), -EBADMSG);
 	zassert_false(kfsw_hk_restore_pending());
 }
+
+/* A new image may drop a parameter that one saved report names. */
+ZTEST(kfsw_hk_persistence, test_a_missing_parameter_costs_only_its_own_report)
+{
+	const struct kfsw_hk_entry entry = {.param_id = KFSW_PARAM_ID(TEST_TABLE, 0x00)};
+	struct kfsw_hk_entry read_back[CONFIG_KFSW_HK_ENTRIES];
+	struct kfsw_hk_stats stats;
+	uint8_t saved[256];
+	uint8_t kept[256];
+	size_t count = ARRAY_SIZE(read_back);
+	size_t size;
+
+	define_report(0U);
+	define_report(1U);
+	zassert_ok(kfsw_hk_persist_save());
+	size = read_file(saved, sizeof(saved));
+	/* The last entry in the file is the second one of report 1. */
+	zassert_equal(sys_get_be16(&saved[size - 2U]), KFSW_PARAM_ID(TEST_TABLE, 0x02));
+	sys_put_be16(KFSW_PARAM_ID(TEST_TABLE, 0x7F), &saved[size - 2U]);
+	seal(saved, size);
+	restart_with(saved, size);
+
+	zassert_ok(kfsw_hk_persist_load());
+	zassert_ok(kfsw_hk_get_definition(0U, read_back, &count), "the good report was lost");
+	zassert_equal(count, 2U);
+	count = ARRAY_SIZE(read_back);
+	zassert_equal(kfsw_hk_get_definition(1U, read_back, &count), -ENOENT);
+	zassert_ok(kfsw_hk_get_stats(&stats));
+	zassert_equal(stats.last_load_error, -ESTALE, "the loss was not reported");
+	zassert_true(stats.settings_dirty);
+	zassert_equal(stats.reports, 1U);
+	zassert_equal(read_file(kept, sizeof(kept)), size, "loading changed the file");
+	zassert_mem_equal(kept, saved, size);
+
+	/* The next change is saved; reports set from the ground outlive a reset. */
+	zassert_ok(kfsw_hk_define(1U, &entry, 1U));
+	zassert_ok(kfsw_hk_persist_load());
+	zassert_ok(kfsw_hk_get_stats(&stats));
+	zassert_equal(stats.last_load_error, 0);
+	zassert_equal(stats.reports, 2U);
+}

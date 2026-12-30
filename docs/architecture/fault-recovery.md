@@ -138,7 +138,7 @@ An invalid Golden falls back to a valid primary. If both images are invalid,
 MCUboot panics and its 30 s IWDG resets it without writing the early store.
 By default neither the application nor the hook writes Golden. B020 adds
 `CONFIG_KFSW_GOLDEN_UPDATE` (default n): confirmed flight, with no pending swap,
-may accept an explicit ground replacement through B041 activation authority.
+may accept an explicit ground replacement that quotes the node PIN.
 Golden itself cannot contain this writer. Stage in slot1 and verify the full
 signature, partition bound and Golden-linked reset vector before any erase.
 The FWU lock protects staging until copying completes. The header is written

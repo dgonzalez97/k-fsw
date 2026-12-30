@@ -1,7 +1,8 @@
 # Project status {#project_status}
 
-Linux and NUCLEO-L496ZG are the reference targets. FRDM-K64F and Pico W
-have shell bring-up support.
+Linux and NUCLEO-L496ZG are the reference targets. NUCLEO-F746ZG builds as a
+second CSP node. FRDM-K64F runs a shell only. Pico W builds with the core
+services, which have not been run on the board.
 
 ## Recorded status
 
@@ -14,7 +15,7 @@ under `tests/hil/`; use @ref testing to find the relevant fixture.
 | Holybro | Bidirectional CSP, remote parameters, file round trips | No RF range or endurance qualification |
 | Radio encryption | Native peers: AES-256-GCM, key changes, plaintext refusal, replay rejection | Encrypted Holybro acceptance pending |
 | Firmware update | `db64963`: radio upload, boot, and confirmation | Signature checked by MCUboot |
-| Recovery image | `bc6bf7c`: installed on command over the console, swapped in by the bootloader, and reachable over CAN with the recovery parameter set | The automatic path needs an image that boots unconfirmed repeatedly, which a working revert prevents, so it is unproven on the bench |
+| Recovery image | `bc6bf7c`, with the earlier mechanism that copied Golden into a slot: installed on command over the console, swapped in by the bootloader, and reachable over CAN with the recovery parameter set | The automatic path needs an image that boots unconfirmed repeatedly, which a working revert prevents, so it is unproven on the bench. MCUboot now runs Golden in place; HIL for that is NOT RUN |
 | CAN firmware update | `e21233f`: FTP and FWU lite uploads, both slot readbacks, a trial reverted without confirmation, then confirmed and rebooted | NUCLEO at 500 kbit/s; the acceptance leaves the board on the candidate, so the baseline is reinstalled between runs |
 | Housekeeping | `54ac87f`: collection, radio retrieval, and Yamcs archive | Measurements cover one report and bench |
 | Watchdog and health | Reset after starving the watchdog; runs with healthy and overdue components | STM32 watchdog cannot be disarmed once started |
@@ -22,7 +23,7 @@ under `tests/hil/`; use @ref testing to find the relevant fixture.
 | Reset diagnostics | `e21233f`: the note says the reset was commanded and carries the previous uptime, the restart is counted, and the retained log ring continues its numbering with records from before the reset still readable | A power cycle clears RAM, so nothing is retained across one |
 | Procedures | `e21233f` on the hosted target: `on-error` continue and stop, the `if-event` skip guard, `wait`, `stop` cancelling a wait, a missing procedure refused, and the line counters | Not yet run on a board |
 | Button and LEDs | Debounce, press counts, and observed LED operation | Optional profile |
-| FRDM-K64F / Pico W | Boot and shell commands | Services disabled in bring-up profiles |
+| FRDM-K64F / Pico W | Boot and shell commands | Recorded with services disabled. Pico W has since gained the core services; HIL for them is NOT RUN |
 
 ## Flash and RAM budget
 
@@ -33,23 +34,25 @@ that is meant to move them.
 
 | Section | Bytes |
 | --- | --- |
-| `text` | 183,908 |
-| `rodata` | 73,196 |
-| `datas` | 2,254 |
-| `bss` | 77,821 |
-| `noinit` | 155,156 |
+| `text` | 203,332 |
+| `rodata` | 80,780 |
+| `datas` | 2,273 |
+| `bss` | 83,701 |
+| `noinit` | 131,344 |
 
-That is 264,572 bytes of the 983,040-byte flash region, 26.9 per cent, and
-236,308 bytes of the 327,680-byte RAM, 72.1 per cent. Measured on `716e8b5`.
+That is 291,608 bytes of the 983,040-byte flash region, 29.7 per cent, and
+218,384 bytes of the 262,144-byte main RAM region, 83.3 per cent. SRAM2, the
+other 64 KiB, holds the RAM volume and the reset note. Measured on `75fd3b9`.
+The `716e8b5` image used 264,572 bytes of flash and 236,308 bytes of RAM.
 The figure is the plain image; a signed image under MCUboot is measured against
 its slot instead, which is a different denominator and a different number.
 
 The September size work took `text` down to 138,628 bytes. Composing the
 diagnostics layer, meaning last words, the retained log ring, the hardware
 watchdog and health, spent 8,860 of that back. Everything added since has spent
-the rest: `text` is 45,280 bytes above that September figure.
+the rest: `text` is 64,704 bytes above that September figure.
 
-Levers, each measured on its own against that image:
+Levers, each measured on its own against the `716e8b5` image:
 
 | Lever | Bytes of `text` | State |
 | --- | --- | --- |
@@ -63,9 +66,11 @@ Levers, each measured on its own against that image:
 
 - `@READY` marks completed startup. `@SERVICES` reports startup failures;
   runtime liveness is handled by health monitoring.
-- Routes are fixed once the CSP router starts. There is no automatic failover.
+- Routes are fixed once the CSP router starts; a saved route table applies at
+  the next boot. There is no automatic failover.
 - Optional radio encryption authenticates packets and rejects wire replays.
-  Other links need their own access policy. Legacy commands can run twice if
+  On other links the node PIN and the ingress allowlists guard the protected
+  actions, and neither authenticates the sender. Legacy commands can run twice if
   resent. A request sent with `--retry` suppresses duplicates within one
   invocation; starting it again is a new operation.
 - The ordinary event ring and retained reset notes are held in RAM. The

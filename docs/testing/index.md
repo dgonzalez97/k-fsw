@@ -206,8 +206,9 @@ verification gaps. Coverage describes available tests; it does not report
 physical execution.
 
 `tests/requirements/` maps a few requirements to named test cases.
-`software.json` selects four hosted Robot cases (boot and ready, parameters
-across a restart, watchdog recovery and corrupt LittleFS); `l496.json` selects
+`software.json` selects twelve hosted Robot cases (boot and ready, parameters
+across a restart, watchdog recovery, corrupt LittleFS and eight interrupted
+uploads); `l496.json` selects
 two physical ones on the NUCLEO (boot and ready, the reset reason and log across
 a reset).
 `tools/ci/robot-counts.py` checks a Robot report against a selection: each
@@ -442,7 +443,7 @@ The board suite runs the following cases in order.
    their baselines. Each skips without its inputs.
 2. Robot's `board`, `board-uart`, `board-can` and `radio` shapes.
 3. The standalone watchdog, health, MCUboot rollback, Golden automatic
-   install, Golden hang in its trial and confirmed forms, damaged Golden,
+   start, Golden hang in its trial and confirmed forms, damaged Golden,
    Golden recovery, CAN limit (`tests/hil/limits/released-over-can.sh`) and
    CAN mesh checks.
 4. The FRDM shell check, when its probe and serial path are present.

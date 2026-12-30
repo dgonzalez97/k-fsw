@@ -358,9 +358,10 @@ The unit suites cover the service and the slots on `native_sim`:
 ./k-fsw/tools/ci/unit.sh --test kfsw.services.startup_supervision
 ```
 
-`tests/unit/services_startup_supervision` is six scenarios, allowed only on
-`native_sim/native/64`: healthy stages, an expired stage, a blocked queue,
-a busy queue, a failed takeover and a refused feed.
+`tests/unit/services_startup_supervision` is allowed only on
+`native_sim/native/64`. It covers healthy stages, an expired stage, a blocked
+queue, a busy queue, a failed takeover, a refused feed, a full or duplicate
+registration, a failed heartbeat start and a build without the heartbeat.
 
 The second covers the slots: ok, overdue and absent states, the age
 advancing, slots independent of registration order, and fixed offsets.

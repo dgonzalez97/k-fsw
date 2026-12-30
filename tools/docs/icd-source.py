@@ -202,6 +202,9 @@ def set_name(text):
 def arity(minimum, optional):
     try:
         low = int(re.sub(r"[^0-9]", "", minimum or "")) - 1
+        if re.match(r"\s*[A-Za-z_]", optional or ""):
+            # The build decides the upper end, as in CONFIG_KFSW_HK_ENTRIES + 3.
+            return f"{low}+" if low else "any"
         extra = int(re.sub(r"[^0-9]", "", optional or ""))
     except ValueError:
         return ""
