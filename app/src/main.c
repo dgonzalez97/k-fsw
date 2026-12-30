@@ -5,6 +5,7 @@
 #include <zephyr/sys/util.h>
 
 #if CONFIG_KFSW_CSP
+#include <kfsw/comms/can.h>
 #include <kfsw/comms/csp.h>
 #endif
 #if CONFIG_KFSW_CSP_KISS_UART
@@ -534,6 +535,14 @@ static void stage_csp(struct startup *startup)
 		return;
 	}
 	kfsw_log_info("CSP initialized as node %d", CONFIG_KFSW_CSP_ADDRESS);
+#if CONFIG_KFSW_CSP_CAN
+	struct kfsw_can_info can;
+
+	(void)kfsw_can_get_info(&can);
+	if (!can.started) {
+		kfsw_log_warning("CAN controller did not start; trying again");
+	}
+#endif
 	prepare_csp(startup);
 
 	result = kfsw_csp_start();
@@ -661,6 +670,9 @@ static void start_housekeeping(struct startup *startup)
 	if (hk_status.last_load_error == -EAGAIN) {
 		/* Startup must not depend on another node; the HK thread asks it. */
 		kfsw_log_info("HK: saved reports wait for another node");
+	} else if (hk_status.last_load_error == -ESTALE) {
+		/* A new image may drop a parameter. That must not keep it unconfirmed. */
+		kfsw_log_warning("HK: a saved report names a missing parameter");
 	} else if (hk_status.last_load_error != 0) {
 		startup->failures++;
 		kfsw_log_error("HK restore failed (%d); using defaults", hk_status.last_load_error);

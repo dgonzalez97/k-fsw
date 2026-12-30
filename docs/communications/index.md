@@ -51,10 +51,13 @@ node 2.
 | 15 | Housekeeping beacons are sent to it; nothing on a node binds it | `KFSW_HK_BEACON_PORT` |
 | 16 | Remote log (log history and journal) | `KFSW_LOG_REMOTE_PORT` |
 
-Every node serves ports 0 and 1; libcsp's ports 2 to 6 are not served. Both
+Every node serves ports 0 and 1; libcsp's ports 2 to 6 are not served. A ping
+sent from one of these ports, 0 to 6, gets no answer: the answer would itself be
+a request, and one packet could go back and forth for ever. Both
 ends of a link must use the same port numbers. libcsp binds 16 ports by
 default, which the service block 8 to 16 already fills, so `app/Kconfig` raises
-`CSP_PORT_MAX_BIND` to 32. A new service takes 17 or above, or port 7. Both
+`CSP_PORT_MAX_BIND` to 32. A new service takes 17 or above. Port 7 is the
+warm peer link (`CONFIG_KFSW_WARM_CSP_PORT`) when that is built. Both
 CSP 1 and CSP 2 carry a six bit port, and libcsp places an outgoing source port
 at `CSP_PORT_MAX_BIND + 1 + i` for each of `CSP_CONN_MAX` connections, so 32
 keeps those inside 63.
@@ -185,8 +188,9 @@ multi-interface test below shows the layout.
 
 On Linux the same code runs against host devices. A KISS UART is a native_sim
 pseudo-terminal, and a CAN interface is a SocketCAN device named at run time
-with `--can-if`, `vcan0` for tests or `can0` for an adapter. K-FSW has no ZMQ
-interface; two Linux nodes talk through a PTY pair or a virtual CAN bus.
+with `--can-if`, `vcan0` for tests or `can0` for an adapter. Two Linux
+nodes talk through a PTY pair, a virtual CAN bus or, with the optional ZMQ
+interface, a proxy.
 
 ## Interrupt UART transport
 
@@ -241,7 +245,8 @@ All operational defaults below are **PROVISIONAL, pending owner approval**:
 | Kconfig suffix (`KFSW_CSP_UART_`) | Default | Meaning |
 | --- | --- | --- |
 | `TX_QUEUE_DEPTH` | 4 frames | Includes the active frame, per link |
-| `TX_CALLER_WAIT_MS` | 0 ms | Maximum blocking on the encoder lock; capacity never waits |
+| `TX_CALLER_WAIT_MS` | 0 ms | Maximum blocking on the encoder lock |
+| `TX_SLOT_WAIT_MS` | 200 ms | Maximum wait of a local sender for a free frame when the queue is full |
 | `TX_DEADLINE_MS` | 1000 ms | Admission through final wire completion, including queue time |
 | `RX_BATCH_SIZE` | 256 bytes | Static deferred RX storage and maximum reads per work invocation |
 | `RX_ISR_BUDGET_US` | 100 us | RX notification target, excluding simultaneous TX service |
@@ -259,6 +264,11 @@ own final accounting. `rx_passes` counts deferred RX batches on this backend.
 Counters wrap at 32 bits and diagnostic snapshots are not transactional.
 Nonzero encoder lock waits use Zephyr timeouts, including tick rounding and
 scheduler latency; the provisional zero-wait default avoids blocking.
+
+An answer of many packets, such as a log read, is produced faster than the UART
+sends it, so a local sender waits for a free frame instead of losing the rest of
+the answer. The CSP router never waits: forwarded packets and ping replies are
+rejected at once when the queue is full, and count in `rejected`.
 
 Board verification has **NOT RUN** for this change. With the existing dedicated
 UART wiring, record `comms uart info` before and after bidirectional
@@ -373,7 +383,8 @@ dissector do not match K-FSW's default CSP 2 configuration. The adapted
 
 The fork's `csp-kiss` entry point supports only CSP 2. It works directly on the native Linux
 PTY or a serial KISS link. It implements ping, CMP interface statistics,
-node discovery, remote log retrieval and passive capture.
+node discovery and passive capture. Its `logs` command still sends version 1
+of the log protocol, which current nodes ignore; read logs with `log remote`.
 
 From `k-fsw`, with Rust 1.88 or newer installed:
 
@@ -459,14 +470,19 @@ the KISS link adds its own checksum. One request is served per connection.
 
 | Message | Fields, in order |
 | --- | --- |
-| Request (12 bytes) | version u8 = 1, minimum severity u8, count u16 (1 to 32), nonce u64 |
-| Reply header (10 bytes) | version u8 = 1, type u8, echoed nonce u64 |
-| Start, type 0 (34 bytes total) | header, first sequence u64, exclusive end sequence u64, overwritten count u64 |
-| Record, type 1 (30 to 220 bytes total) | header, sequence u64, uptime_ms u64, module u8, severity u8, truncated u8 (0/1), text length u8, up to 190 text bytes |
+| Request (13 bytes) | version u8 = 2, stream u8 (0 log, 1 journal), minimum severity u8, count u16 (1 to 32), nonce u64 |
+| Reply header (10 bytes) | version u8 = 2, type u8, echoed nonce u64 |
+| Start, type 0 (35 bytes total) | header, format u8 (0 text, 1 dictionary), first sequence u64, exclusive end sequence u64, overwritten count u64 |
+| Message, type 1 (30 to 220 bytes total) | header, sequence u64, uptime_ms u64, module u8, severity u8, flags u8, length u8, up to 190 data bytes |
+| Journal event, type 3 (49 to 65 bytes total) | header, sequence u64, boot u64, UTC seconds u64, UTC valid u8, uptime_us u64, source u16, ID u16, severity u8, length u8, payload |
 | End, type 2 (13 bytes total) | header, status u8, sent record count u16 |
 
+Message flags: bit 0 truncated, bit 1 the data is a cbprintf package instead
+of text, bit 2 an IEEE CRC32 of the rendered text follows the package and is
+not counted in the length.
+
 End statuses: 0 finished, 1 a requested record was overwritten, 2 no packet
-buffer for a record. Invalid requests receive no response. An exhausted packet
+buffer for a record, 3 the node does not serve that stream. Invalid requests receive no response. An exhausted packet
 pool can also prevent start/end transmission, resulting in a client timeout.
 The nonce distinguishes separate reads; it is not authentication. Module IDs
 use `enum kfsw_log_module` from the services API. Reads do not generate a log
@@ -538,8 +554,8 @@ packets to the router. KISS doesn't guarantee delivery or ordering; K-FSW uses C
 CRC32 to detect corruption and RDP for file transfers.
 
 - KFSW-Linux uses libcsp's Zephyr USART driver on a native_sim PTY.
-- The NUCLEO-L496ZG uses the interrupt UART transport above: USART3 RX bytes
-  are buffered in the interrupt handler and decoded in worker context.
+- The NUCLEO-L496ZG uses the interrupt UART transport above: the USART3
+  interrupt schedules a worker, which reads the bytes and decodes them.
 
 The reference profiles use 115200 8N1 and the Holybro profiles 57600. See the
 [KISS interface](https://github.com/dgonzalez97/kfsw-libcsp/blob/kfsw/include/csp/interfaces/csp_if_kiss.h)
@@ -679,10 +695,17 @@ remote parameter and checks the KISS counters.
 
 Only the encrypted radio link is authenticated by default. libcsp HMAC is
 available as `CONFIG_KFSW_CSP_HMAC`: it signs what the node sends, and
-`CONFIG_KFSW_CSP_HMAC_REQUIRE` then refuses unsigned packets on the ports that
-change state. `config/profiles/radio-crypto.conf` enables signing; the
-reference compositions leave it off. CRC32 only detects accidental corruption,
-and commands have no per-node authorization.
+`CONFIG_KFSW_CSP_HMAC_REQUIRE` then refuses unsigned packets for commands,
+remote execution, file transfer and firmware update. It does not cover remote
+parameter writes. `config/profiles/radio-crypto.conf` enables signing; the
+reference compositions leave it off. CRC32 only detects accidental corruption.
+
+Reboots, image activations and Golden entry need the PIN of the node
+(`CONFIG_KFSW_NODE_PIN`), which travels in clear text. The `KFSW_AUTHORITY_*`
+allowlists admit other protected actions by source node and link. Other
+commands have no per-node authorization. On port 0, a node drops CMP memory
+reads and writes and route changes, and takes a clock write only from an
+allowed source.
 
 The optional host binaries can be fetched and built with `tools/host-tools.sh`
 (Rust required). `KFSW_HOST_TOOLS=1 tools/ci/robot.sh` opts into building them;
@@ -708,17 +731,17 @@ scheduling. The polling interval is **PROVISIONAL: 1 ms**, rounded to ticks.
 Run libcsp's `zmqproxy` with its XSUB endpoint on port 6000 and XPUB endpoint
 on port 7000. Each node needs a distinct `KFSW_CSP_ADDRESS` and the same CSP
 version. These TCP links provide no authentication or encryption; command
-admission still follows the B041 authority policy, whose default ingress
-allowlists already include `ZMQ`.
+admission still follows the authority policy: the node PIN for a reboot, and
+allowlists that include `ZMQ` by default.
 
 The registered interface is always named `ZMQ`, visible in `csp interfaces`,
-`csp ifstat` and ingress provenance. B051's persistent `route_table` can
+`csp ifstat` and ingress provenance. The persistent `csp_route_table` can
 name it; saved routes apply at boot after interface registration. Changing
 endpoints requires rebuilding; changing persisted routes requires rebooting.
 
 `tests/zmq-smoke.sh` builds two Linux nodes and libcsp's actual `zmqproxy`,
 then checks ping, PARAM get/set and an 8 KiB FTP upload/download with byte
-verification in both directions, rejects unauthorized reboots on ZMQ, and
+verification in both directions, refuses a reboot with a wrong PIN, and
 restores a saved ZMQ route after restart. It uses isolated flash files. It is called
 by `tools/ci/integration.sh`, but prints **ZMQ SMOKE: NOT RUN** if libzmq's
 development files or pkg-config are absent. The current workflow installs

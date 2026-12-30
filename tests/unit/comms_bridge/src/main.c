@@ -1,6 +1,7 @@
 #include <string.h>
 #include <zephyr/ztest.h>
 #include <csp/csp.h>
+#include <csp/csp_crc32.h>
 #include <csp/csp_iflist.h>
 #include <kfsw/comms/csp.h>
 
@@ -84,6 +85,46 @@ ZTEST(comms_bridge, test_split_horizon_still_blocks_connected_subnet)
 	can.netmask = KFSW_CSP_HOST_BITS - 2U;
 	check_send(17, 16, &can, NULL);
 	can.netmask = 0;
+}
+
+static void receive_ping(uint16_t src, uint8_t sport, csp_iface_t *ingress)
+{
+	csp_packet_t *packet = csp_buffer_get(1);
+
+	zassert_not_null(packet);
+	packet->id = (csp_id_t){
+		.src = src, .dst = 2, .dport = CSP_PING, .sport = sport, .flags = CSP_FCRC32};
+	packet->length = 1;
+	packet->data[0] = 42;
+	zassert_ok(csp_crc32_append(packet));
+	csp_qfifo_write(packet, ingress, NULL);
+	zassert_ok(csp_route_work());
+}
+
+ZTEST(comms_bridge, test_ping_between_service_ports_is_not_answered)
+{
+	int free_buffers = csp_buffer_remaining();
+	unsigned int before = sent;
+
+	/* From another node, the answer would be a new request to that node. */
+	receive_ping(17, CSP_PING, &can);
+	receive_ping(16, CSP_UPTIME, &kiss);
+	zassert_equal(sent, before);
+
+	/* From this node's own address, the answer would come back over the loopback. */
+	receive_ping(2, CSP_PING, &can);
+	zassert_equal(csp_route_work(), CSP_ERR_TIMEDOUT, "the node answered itself");
+	zassert_equal(csp_buffer_remaining(), free_buffers);
+}
+
+ZTEST(comms_bridge, test_ping_from_a_client_port_is_answered)
+{
+	unsigned int before = sent;
+
+	receive_ping(17, CSP_UPTIME + 1, &can);
+	zassert_equal(sent, before + 1U);
+	zassert_equal(source, 2);
+	zassert_equal(destination, 17);
 }
 
 ZTEST_SUITE(comms_bridge, NULL, setup, NULL, NULL, NULL);

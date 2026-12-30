@@ -383,8 +383,9 @@ itself stays `zephyr.signed.bin`.
 A release also carries `kfsw-<target>-recovery.signed.bin`, built from the same
 tree by `tools/golden.sh` and recorded in `release.json` as `recovery_image`.
 It is the composition in `config/profiles/nucleo-golden.conf`: CSP over the
-UART and CAN links, remote parameters, the command server and both update
-routes, and nothing else. No console, no filesystem, no housekeeping. It exists
+UART and CAN links, remote parameters, the command server, FWU lite,
+remote logs, health and the ground watchdog. No console, no filesystem, no
+housekeeping. It exists
 to be reachable and to take a new image, and `tools/golden.sh` checks that it
 fits the 188 KiB golden partition. A target without that partition has no
 recovery image and `recovery_image` is null.

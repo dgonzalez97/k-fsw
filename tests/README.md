@@ -16,7 +16,7 @@ Run them from the west workspace root:
 ```
 
 - `tools/ci/unit.sh` runs the ztest suites in `tests/unit/` with Twister on
-  `native_sim/native/64`. Results go to `build/twister/`, or to
+  `native_sim/native/64` and `native_sim/native`. Results go to `build/twister/`, or to
   `KFSW_TWISTER_OUT_DIR`.
 - `tools/ci/valgrind.sh` boots KFSW-Linux under Memcheck and keeps the logs in
   `build/valgrind/`.

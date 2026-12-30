@@ -112,9 +112,10 @@ read an image back with FTP.
 ## The boot budget
 
 The boot budget is an NVS record in its own two-page partition
-(`kfsw-platform/src/boot_store.c`), not a file. It is read and written at
-`POST_KERNEL` level, before `main()` mounts the filesystem, so a node whose
-filesystem is broken still counts its boots. It is also kept out of the
+(`kfsw-platform/src/boot_store.c`), not a file. MCUboot reads and writes it
+before it starts the image, so a node whose filesystem is broken still counts
+its boots. On the F746 the record is in the shared ZMS
+store. It is also kept out of the
 parameter snapshot on purpose: restoring an old snapshot must never give back
 attempts the node has already spent. @ref firmware_update explains the budget.
 

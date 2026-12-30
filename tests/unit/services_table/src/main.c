@@ -652,6 +652,45 @@ ZTEST(services_table, test_text_and_data_snapshot_and_defaults)
 }
 #endif
 
+void kfsw_param_table_lock(void);
+void kfsw_param_table_unlock(void);
+void kfsw_param_sample_all(void);
+
+static K_THREAD_STACK_DEFINE(pull_stack, 4096);
+static K_THREAD_STACK_DEFINE(check_stack, 8192);
+static struct k_thread pull_thread;
+static struct k_thread check_thread;
+
+/* A remote read of every value, which samples the table counters as well. */
+static void remote_pull(void *unused1, void *unused2, void *unused3)
+{
+	ARG_UNUSED(unused1);
+	ARG_UNUSED(unused2);
+	ARG_UNUSED(unused3);
+	kfsw_param_table_lock();
+	k_sleep(K_MSEC(20));
+	kfsw_param_sample_all();
+	kfsw_param_table_unlock();
+}
+
+static void validate_file(void *unused1, void *unused2, void *unused3)
+{
+	ARG_UNUSED(unused1);
+	ARG_UNUSED(unused2);
+	ARG_UNUSED(unused3);
+	(void)kfsw_table_validate(TABLE_PATH, NULL);
+}
+
+ZTEST(services_table, test_a_file_check_during_a_remote_read_finishes)
+{
+	k_thread_create(&pull_thread, pull_stack, K_THREAD_STACK_SIZEOF(pull_stack), remote_pull,
+			NULL, NULL, NULL, K_PRIO_PREEMPT(5), 0, K_NO_WAIT);
+	k_thread_create(&check_thread, check_stack, K_THREAD_STACK_SIZEOF(check_stack),
+			validate_file, NULL, NULL, NULL, K_PRIO_PREEMPT(5), 0, K_MSEC(5));
+	zassert_ok(k_thread_join(&pull_thread, K_SECONDS(5)), "the two wait for each other");
+	zassert_ok(k_thread_join(&check_thread, K_SECONDS(5)));
+}
+
 static void table_before(void *fixture)
 {
 	struct kfsw_table_status status;

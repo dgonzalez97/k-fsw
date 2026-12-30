@@ -48,7 +48,7 @@ if [[ ! -x "$executable" ]]; then
 	"$KFSW_ROOT/k-fsw/tools/build.sh" linux
 fi
 grep -Fq 'CONFIG_KFSW_LIMITS=y' "$KFSW_BUILD_DIR/zephyr/.config" ||
-	{ echo "LIMITS RESULT: NOT RUN - this image has no limits service"; exit 0; }
+	{ echo "LIMITS RESULT: FAIL - this image has no limits service" >&2; exit 1; }
 
 # Both files go in before the node boots, so the rule set is the one the
 # service found on its own rather than one a test loaded for it.

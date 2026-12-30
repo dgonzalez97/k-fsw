@@ -59,7 +59,7 @@ A normal Linux image keeps the `kfsw:~$` prompt and `Role: flight`.
 | Layer | Contents | Loaded by |
 | --- | --- | --- |
 | Workspace `.venv` | Python, west and Zephyr tools | Your shell; K-FSW scripts activate it themselves |
-| `ground-station/nodes/*.env` | Role, CSP address, local link and routes | `tools/k-ground` |
+| `ground-station/nodes/*.env` | Role, CSP address and routes | `tools/k-ground` |
 | Holybro bench file | Serial paths and radio settings of one host | Sourced before a hardware test |
 
 From the workspace root:
@@ -355,8 +355,8 @@ shows as an error.
 With no upstream the command is accepted, checked and printed but driven
 nowhere, which is how to watch Gpredict without a rotator attached. Add
 `--rotator-upstream 127.0.0.1:4533` and `--radio-upstream 127.0.0.1:4532` to
-drive the real daemons, and run the proxy on different ports so it can sit in
-front of them.
+drive the real daemons, and run the proxy on different ports with
+`--rotator-port` and `--radio-port` so it can sit in front of them.
 
 `ground-station/tle/tracked.txt` holds the TLEs of the spacecraft in the
 profiles below. Gpredict imports them through its TLE update from local
@@ -554,8 +554,8 @@ needs Rust.
 
 ### Ground nodes on one host
 
-`k-ground run kfsw-gnd-uhf` and `k-ground run kfsw-ops` in two terminals, as
-under Running above, give a gateway and an operator shell joined by a local
+`k-ground run kfsw-gnd-uhf --link-listen uhf-ops` and
+`k-ground run kfsw-ops --link-connect uhf-ops` in two terminals, as above, give a gateway and an operator shell joined by a local
 link. Everything an operator does to a flight node is typed in the `kfsw-ops`
 shell with the node number first: `param get 2 boot_image`, `event tail 2 0`,
 `hk define 2 0 ...`, `ftp put 2 ...`, `csp reboot 2 <pin>`. A node left on
@@ -563,12 +563,13 @@ Golden goes back to the application with the steps in @ref firmware_golden_retur
 
 ### A pass
 
-For a flight node over the radio, add the radio bridge to the gateway (see
-Radio below), start Yamcs and the bridge, and let the Gpredict proxy drive
-the antenna:
+For a flight node over the radio, start Yamcs and let the Gpredict proxy drive
+the antenna. The gateway and `hk-bridge.py` both need the radio's serial device,
+so run one of them at a time:
 
 ```bash
 ./k-fsw/tools/ground/gpredict-proxy.py --profile "LUR-1" \
+    --rotator-port 4543 --radio-port 4542 \
     --rotator-upstream 127.0.0.1:4533 --radio-upstream 127.0.0.1:4532
 ./k-fsw/tools/ground/hk-bridge.py --device "$KGROUND_HOLYBRO_DEVICE" \
     --baud 57600 --node 2 --report 0

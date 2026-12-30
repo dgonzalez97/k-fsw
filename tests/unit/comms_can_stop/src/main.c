@@ -247,38 +247,52 @@ ZTEST(comms_can_stop, test_pending_tx_callback_keeps_context_until_completion)
 	zassert_equal(context_frees, 1U);
 }
 
-ZTEST(comms_can_stop, test_start_failure_and_failed_join_do_not_free_live_rx)
+/* A bus held dominant keeps some controllers from starting. */
+ZTEST(comms_can_stop, test_controller_that_cannot_start_is_tried_again)
 {
 	csp_iface_t *iface;
-	csp_iface_t *second = NULL;
-	csp_iface_t *third = NULL;
 	struct kfsw_can_info info;
 
 	fake_can_start_fake.return_val = -EIO;
-	fail_join = true;
 	track_creation = true;
-	zassert_equal(kfsw_can_open(), -EIO);
+	zassert_ok(kfsw_can_open());
 	track_creation = false;
-	kfsw_can_get_info(&info);
-	zassert_false(info.ready);
 	iface = csp_iflist_get_by_name(CONFIG_KFSW_CSP_CAN_INTERFACE_NAME);
-	zassert_not_null(iface);
-	zassert_equal(context_frees, 0U);
-	zassert_equal(fake_can_remove_rx_filter_fake.call_count, 0U);
+	zassert_not_null(iface, "routes over this interface would be refused");
+	kfsw_can_get_info(&info);
+	zassert_true(info.ready);
+	zassert_false(info.started);
+
+	k_sleep(K_MSEC(2U * CSP_CAN_RX_IDLE_WAKE_MS + 20U));
+	kfsw_can_get_info(&info);
+	zassert_false(info.started);
+	zassert_true(fake_can_start_fake.call_count >= 3U);
+
 	fake_can_start_fake.return_val = 0;
-	zassert_ok(open_interface(1U, "stop-b", &second));
-	zassert_not_equal(open_interface(2U, "stop-c", &third), 0);
-	zassert_is_null(third);
-	zassert_equal(stack_reuses, 0U);
-	last_context = iface->driver_data;
-	context_frees = 0U;
-	k_thread_resume(held_thread);
-	held_thread = NULL;
-	fake_can_stop_fake.return_val = -EALREADY;
+	k_sleep(K_MSEC(CSP_CAN_RX_IDLE_WAKE_MS + 20U));
+	kfsw_can_get_info(&info);
+	zassert_true(info.started);
+	unsigned int starts = fake_can_start_fake.call_count;
+
+	k_sleep(K_MSEC(CSP_CAN_RX_IDLE_WAKE_MS + 20U));
+	zassert_equal(fake_can_start_fake.call_count, starts);
 	zassert_ok(csp_can_stop(iface));
 	zassert_equal(context_frees, 1U);
-	fake_can_stop_fake.return_val = 0;
-	zassert_ok(csp_can_stop(second));
+}
+
+ZTEST(comms_can_stop, test_stop_before_the_controller_started)
+{
+	csp_iface_t *iface = NULL;
+
+	fake_can_start_fake.return_val = -EIO;
+	zassert_ok(open_interface(0U, "stop-a", &iface));
+	zassert_false(csp_can_is_started(iface));
+	fake_can_stop_fake.return_val = -EALREADY;
+	zassert_ok(csp_can_stop(iface));
+	/* Once more after the thread ended: it may have started the controller. */
+	zassert_equal(fake_can_stop_fake.call_count, 2U);
+	zassert_is_null(csp_iflist_get_by_name("stop-a"));
+	zassert_equal(context_frees, 1U);
 }
 
 ZTEST(comms_can_stop, test_invalid_inputs_do_not_touch_controller)

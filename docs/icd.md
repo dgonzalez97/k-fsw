@@ -97,7 +97,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `health watch` | 0-3 | Watch a component nothing reports: watch &lt;name&gt; &lt;ms&gt; confirm | always | `k-fsw/app/src/shell/shell_health.c` |
 | `hk` | - | Housekeeping: collect a set of values in one pass. | always | `k-fsw/app/src/shell/shell_hk.c` |
 | `hk save` | 0 | Save settings; replace a rejected snapshot | always | `k-fsw/app/src/shell/shell_hk.c` |
-| `hk define` | 2-5 | Name a report: define [node] &lt;report&gt; [class=N] &lt;[node:]table:offset&gt; ... [--retry] | always | `k-fsw/app/src/shell/shell_hk.c` |
+| `hk define` | 2+ | Name a report: define [node] &lt;report&gt; [class=N] &lt;[node:]table:offset&gt; ... [--retry] | always | `k-fsw/app/src/shell/shell_hk.c` |
 | `hk clear` | 1-3 | Forget a report: clear [node] &lt;report&gt; [--retry] | always | `k-fsw/app/src/shell/shell_hk.c` |
 | `hk show` | 0 | Show the reports and the counters | always | `k-fsw/app/src/shell/shell_hk.c` |
 | `hk collect` | 1 | Collect now: collect &lt;report&gt; | always | `k-fsw/app/src/shell/shell_hk.c` |
@@ -105,14 +105,14 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `hk period` | 2-4 | Collect repeatedly; 0 to stop: period [node] &lt;report&gt; &lt;ms&gt; [--retry] | always | `k-fsw/app/src/shell/shell_hk.c` |
 | `hk store` | 2 | Keep samples in a file; 0 to stop: store &lt;report&gt; &lt;ms&gt; | always | `k-fsw/app/src/shell/shell_hk.c` |
 | `hk store_clear` | 1 | Stop storing and delete the file: store_clear &lt;report&gt; | always | `k-fsw/app/src/shell/shell_hk.c` |
-| `hk stored` | - | Read stored samples: stored &lt;report&gt; [from=&lt;sequence&gt;] [to=&lt;sequence&gt;] [since=&lt;seconds&gt;] [until=&lt;seconds&gt;] [skip=&lt;flags&gt;] | always | `k-fsw/app/src/shell/shell_hk.c` |
-| `hk extract` | - | Stored samples to a file: extract &lt;report&gt; &lt;path&gt; [from=&lt;sequence&gt;] [to=&lt;sequence&gt;] [since=&lt;seconds&gt;] [until=&lt;seconds&gt;] [skip=&lt;flags&gt;] | always | `k-fsw/app/src/shell/shell_hk.c` |
+| `hk stored` | 1+ | Read stored samples: stored &lt;report&gt; [from=&lt;sequence&gt;] [to=&lt;sequence&gt;] [since=&lt;seconds&gt;] [until=&lt;seconds&gt;] [skip=&lt;flags&gt;] | always | `k-fsw/app/src/shell/shell_hk.c` |
+| `hk extract` | 2+ | Stored samples to a file: extract &lt;report&gt; &lt;path&gt; [from=&lt;sequence&gt;] [to=&lt;sequence&gt;] [since=&lt;seconds&gt;] [until=&lt;seconds&gt;] [skip=&lt;flags&gt;] | always | `k-fsw/app/src/shell/shell_hk.c` |
 | `hk beacon` | 3 | Send unprompted; 0 to stop,  at least: beacon &lt;report&gt; &lt;node&gt; &lt;ms&gt; | always | `k-fsw/app/src/shell/shell_hk.c` |
 | `journal` | - | Persistent event journal. | always | `k-fsw/app/src/shell/shell_journal.c` |
 | `journal remote` | 1-2 | Download another node's newest records: remote &lt;node&gt; [count] | always | `k-fsw/app/src/shell/shell_journal.c` |
-| `journal stats` | - | Journal state, here or on a node: stats | always | `k-fsw/app/src/shell/shell_journal.c` |
-| `journal tail` | - | One saved event by age, newest 0: tail &lt;age&gt; | always | `k-fsw/app/src/shell/shell_journal.c` |
-| `journal time` | - | When a saved event happened: time &lt;age&gt; | always | `k-fsw/app/src/shell/shell_journal.c` |
+| `journal stats` | any | Journal state, here or on a node: stats | always | `k-fsw/app/src/shell/shell_journal.c` |
+| `journal tail` | 1+ | One saved event by age, newest 0: tail &lt;age&gt; | always | `k-fsw/app/src/shell/shell_journal.c` |
+| `journal time` | 1+ | When a saved event happened: time &lt;age&gt; | always | `k-fsw/app/src/shell/shell_journal.c` |
 | `limits` | - | Parameter limits. | always | `k-fsw/app/src/shell/shell_limits.c` |
 | `limits list` | 0 | List the rules in force | always | `k-fsw/app/src/shell/shell_limits.c` |
 | `limits load` | 0-1 | Load a rule file: load [file] | always | `k-fsw/app/src/shell/shell_limits.c` |
@@ -136,7 +136,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `param table` | 1-2 | The parameters of one table, with values: table [node] &lt;id&gt; | always | `k-fsw/app/src/shell/shell_param.c` |
 | `param whichtables` | 0-1 | The tables a node carries, without values: whichtables [node] | always | `k-fsw/app/src/shell/shell_param.c` |
 | `reboot` | 1 | Restart this node; csp reboot for another: reboot &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_system.c` |
-| `remexec` | - | What another node offers: remexec &lt;node&gt; get [command] \| &lt;node&gt; run "&lt;command&gt;" | always | `k-fsw/app/src/shell/shell_remexec.c` |
+| `remexec` | 2+ | What another node offers: remexec &lt;node&gt; get [command] \| &lt;node&gt; run "&lt;command&gt;" | always | `k-fsw/app/src/shell/shell_remexec.c` |
 | `resmon` | - | Resource monitor. | always | `k-fsw/app/src/shell/shell_resmon.c` |
 | `resmon alert` | 1 | Set the stack use that raises an event: alert &lt;percent&gt; | always | `k-fsw/app/src/shell/shell_resmon.c` |
 | `resmon sample` | 0 | Sweep the threads now | always | `k-fsw/app/src/shell/shell_resmon.c` |

@@ -256,7 +256,8 @@ kfsw:~$ csp routes
 11/14 -> KISS_2 via 11
 ```
 
-Routes are set at build time and can't be changed from the shell. Every
+The active routes can't be changed while the node runs. The saved
+`csp_route_table` parameter replaces the built-in routes at the next boot. Every
 request to another node that gets no answer is logged as a warning and kept in
 `log history`, for example `[WARNING] csp ping: node 5 did not answer`. No
 answer can mean no peer, a wrong address or route, framing errors or no free
@@ -344,21 +345,21 @@ kfsw:~$ param whichtables
  id  layer    name          params  kept  holds
 ---  -------  ------------  ------  ----  -----
   1  core     board             11     0  Node identity and what the board carries
-  2  core     system             3     3  Boot delay, report period, reboot pin
+  2  core     system             2     2  Boot delay, report period
   3  core     telemetry          5     0  Uptime, storage and CSP buffers
-  4  core     csp               15     0  CSP counters and the route table
+  4  core     csp               17     1  CSP counters and the route table
   5  core     storage            4     0  Filesystem size, free space, mount
- 25  service  log                5     2  Log levels, colour and counters
+ 25  service  log                8     3  Log levels, colour and counters
 ```
 
 ```text
 kfsw:~$ param listall
 table       addr  name                              type    mode  value
 ----------  ----  --------------------------------  ------  ----  -----
-board       0x00  node_id                           u16     r     1
+board       0x00  board_node_id                     u16     r     1
 system      0x00  boot_delay_ms                     u16     wpb   0
 system      0x02  app_report_ms                     u16     wp    1000
-telemetry   0x00  uptime_s                          u32     r     0
+telemetry   0x00  tm_uptime_s                       u32     r     0
 log         0x00  log_level                         u8      wp    1
 ```
 
@@ -389,8 +390,8 @@ kfsw:~$ param set 2 log_level 2
 kfsw:~$ param table 2 25
 ```
 
-The node is a decimal number. Remote listings show the table number instead
-of its name, because table names are not sent over the link.
+The node is a decimal number. Remote value listings show the table number
+instead of its name; `param whichtables <node>` gives the names.
 
 A node says so when it refuses a value, and keeps the old one:
 
@@ -452,8 +453,9 @@ Paths are virtual and rooted at `/kfsw/ftp` on the node.
 | `ftp stat` | `[node] <path>` | Kind, size and CRC |
 | `ftp mkdir` | `[node] <directory>` | Create a directory |
 | `ftp rm` | `[node] <path>` | Remove a file or empty directory |
-| `ftp put` | `<node> <local> <remote>` | Upload a file |
-| `ftp get` | `<node> <remote> <local>` | Download a file |
+| `ftp put` | `<node> <local> <remote> [gap_ms]` | Upload a file |
+| `ftp get` | `<node> <remote> <local> [gap_ms [offset length]]` | Download a file, or a range of it |
+| `ftp status` | `[node] <client\|server>` | Progress, rate and last error of a transfer |
 | `ftp generate` | `<path> <bytes>` | Create a test file of up to 32768 bytes |
 | `ftp verify` | `<first> <second>` | Compare two local files |
 
@@ -526,7 +528,9 @@ command IDs. A remote request that changes the node can end in `--retry`, for
 example `csp reboot 2 1234 --retry`; see Scripts, below. Remote commands need
 `CONFIG_KFSW_COMMAND_CSP`. The command service does not authenticate callers:
 radio encryption can protect that link, and other interfaces need their own
-access policy.
+access policy. Reboots, activations and Golden entry need the node PIN, and the
+`KFSW_AUTHORITY_*` allowlists cover the other protected actions; see
+@ref services.
 
 ### Identifiers
 
@@ -729,6 +733,7 @@ the ground bridge.
 | `fwu_lite status` | `[node]` | Progress here, or of an upload this node owns |
 | `fwu_lite validate` | `<node>` | Have the node read back and check the stored bytes |
 | `fwu_lite flash` | `<node> [pin]` | Activate a validated image; leave the PIN out only for a node from v1.2.5 or earlier |
+| `fwu_lite golden` | `<node> [pin]` | Replace the Golden image with the validated one, on a node built with `CONFIG_KFSW_GOLDEN_UPDATE` |
 | `fwu_lite abort` | `<node>` | Erase this sender's transfer |
 | `golden status` | none | Whether the golden partition holds an image |
 | `golden enter` | `[node] <pin>` | Enter recovery in place and restart; a hosted ground node sends it to another node |
@@ -772,8 +777,11 @@ watchdog feed                      feed once
 watchdog starve confirm            stop feeding; the board resets
 health status                      whether the watchdog is being fed
 health list                        watched components and deadlines
+health startup                     startup phase, stage, budget and failure
+health timing                      timing samples; needs CONFIG_KFSW_HEALTH_TIMING
 health report <handle>             report a component as alive
 health watch <name> <ms> confirm   watch a component that never reports
+health block-workqueue confirm     block the system workqueue; the board resets
 ```
 
 The `watchdog` commands need `CONFIG_KFSW_WATCHDOG` and a `kfsw,watchdog`

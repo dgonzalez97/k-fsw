@@ -1061,6 +1061,41 @@ ZTEST(services_fwu, test_crc_only_abort_tombstone_rejects_explicit_id_replay)
 	zassert_ok(kfsw_fwu_session_abort(&handle, &status));
 }
 
+extern struct k_mutex fwu_lock;
+static K_THREAD_STACK_DEFINE(poll_stack, 2048);
+static struct k_thread poll_thread;
+
+static void poll_status(void *result, void *unused1, void *unused2)
+{
+	struct kfsw_fwu_status status;
+
+	ARG_UNUSED(unused1);
+	ARG_UNUSED(unused2);
+	*(int *)result = kfsw_fwu_try_get_status(&status);
+}
+
+static int poll_from_another_thread(void)
+{
+	int result = -EINPROGRESS;
+
+	k_thread_create(&poll_thread, poll_stack, K_THREAD_STACK_SIZEOF(poll_stack), poll_status,
+			&result, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
+	zassert_ok(k_thread_join(&poll_thread, K_SECONDS(1)), "the poll waited");
+	return result;
+}
+
+/* Parameter samples poll the state while an erase or a check is running. */
+ZTEST(services_fwu, test_polling_the_state_does_not_wait_for_an_operation)
+{
+	zassert_equal(kfsw_fwu_try_get_status(NULL), -EINVAL);
+	zassert_ok(poll_from_another_thread());
+	zassert_ok(k_mutex_lock(&fwu_lock, K_NO_WAIT));
+	int result = poll_from_another_thread();
+
+	k_mutex_unlock(&fwu_lock);
+	zassert_equal(result, -EBUSY);
+}
+
 ZTEST_SUITE(services_fwu, NULL, fwu_setup, fwu_before, NULL, NULL);
 
 ZTEST(services_fwu_restart, test_restart_is_idle_with_partial_image)

@@ -67,6 +67,6 @@ See @ref getting_started for workspace setup.
 - @ref testing covers software checks and hardware tests.
 - @ref project_status lists bench results and known limits.
 
-Linux and NUCLEO-L496ZG are the reference targets. FRDM-K64F runs a
-shell-only image. Pico W builds with the core services, which have not been run
+Linux and NUCLEO-L496ZG are the reference targets. NUCLEO-F746ZG is a second
+CSP node, not yet run on the board. FRDM-K64F runs a shell-only image. Pico W builds with the core services, which have not been run
 on the board.
