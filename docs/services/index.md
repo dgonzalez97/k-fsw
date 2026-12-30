@@ -1045,7 +1045,8 @@ chosen node: 32 KiB in the Linux composition and in SRAM2 on the NUCLEO,
 
 A transfer that would leave less than `CONFIG_KFSW_FTP_SPACE_MARGIN_BYTES`
 (4096 by default) free on its destination volume is refused with `-ENOSPC`
-before the partial file is created. The firmware upload path writes the slot
+before the partial file is created. When a transfer starts over, the old
+partial counts as free space, because it is deleted first. The firmware upload path writes the slot
 and is not checked.
 
 ### The local node
