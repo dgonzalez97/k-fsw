@@ -12,7 +12,7 @@ manifest:
   projects:
     - name: kfsw-csp-tools
       remote: kfsw
-      revision: 2c85fb2a9aad0edc9556d86d5ad5d9aa89786602
+      revision: d40c792dc96d6d3ed46a6834d8566605510307c0
       path: tools/kfsw-csp-tools
       groups: [host-tools]
 
