@@ -127,7 +127,8 @@ static int run_offered(const struct shell *sh, uint16_t node, size_t argc, char 
 
 	shell_print(sh, "node: %u", node);
 	shell_print(sh, "command: %s", line);
-	if ((reply.status != KFSW_REMEXEC_OK) && (reply.status != KFSW_REMEXEC_FAILED)) {
+	if ((reply.status != KFSW_REMEXEC_OK) && (reply.status != KFSW_REMEXEC_FAILED) &&
+	    (reply.status != KFSW_REMEXEC_TIMEOUT)) {
 		shell_error(sh, "remexec: %s", reply.text);
 		return -EACCES;
 	}
@@ -143,6 +144,11 @@ static int run_offered(const struct shell *sh, uint16_t node, size_t argc, char 
 		shell_print(sh, "output: %u bytes", (unsigned int)reply.size);
 	}
 	print_lines(sh, reply.text);
+	if (reply.status == KFSW_REMEXEC_TIMEOUT) {
+		shell_error(sh, "remexec: ran past its time budget and returned %d",
+			    reply.command_result);
+		return -EIO;
+	}
 	if (reply.status != KFSW_REMEXEC_OK) {
 		shell_error(sh, "remexec: %s, the command returned %d",
 			    kfsw_remexec_status_name(reply.status), reply.command_result);

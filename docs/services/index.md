@@ -1471,10 +1471,19 @@ truncated, and `remexec <node> get <command>` narrows it.
 Execution runs on the remote execution server thread, so a slow handler cannot
 stall the CSP router. A shell handler runs to completion and cannot be
 aborted, so `CONFIG_KFSW_REMEXEC_TIMEOUT_MS` (5000) is the budget the serving
-node measures an execution against and reports as `timeout` afterwards, and
-the client's wait for a reply. A handler that never returns holds the server
-thread: no later request is served, and each client times out. Only the
-allowlist guards against that.
+node measures an execution against. A client waits one second longer, so a
+small overrun is still reported, with the output and the return value:
+
+```text
+node: 18
+command: kernel sleep 1500
+output: 0 bytes
+remexec: ran past its time budget and returned 0
+```
+
+Past that wait the node only seems not to answer. A handler that never returns
+holds the server thread: no later request is served, and each client times
+out. Only the allowlist guards against that.
 
 If the requesting node goes away mid-execution, the command still runs to
 completion. The reply is sent on the connection and discarded by the link,
@@ -1583,6 +1592,11 @@ learned.
 
 From the shell: `scrub status`, `scrub sweep [region]` and
 `scrub learn <region>`.
+
+An update replaces what is in the slots, so a reference learned before it no
+longer matches, and every boot reports the mismatch again. Once the new image
+is confirmed, learn the slots that had a reference, `scrub learn slot0` and
+`scrub learn slot1`.
 
 `KFSW_SCRUB` depends on `KFSW_FWU`, because the secondary image sits where the
 update service writes it. A sweep reads hundreds of kilobytes of flash, so

@@ -34,7 +34,7 @@ def check(pair):
     ground('param get 1 node_id', '1:node_id = 1')
     print('  [ok] the former name node_id still answers over CSP')
 
-    refused = ground('param set 1 limits_interval_ms 50', 'param set: node 1 did not answer')
+    refused = ground('param set 1 limits_interval_ms 50', 'param set: node 1 refused the value')
     assert '1:limits_interval_ms = 50' not in refused, 'rejected write reported success'
     ground('csp ping 1', 'CSP ping 1: success')
     ground('param get 1 limits_interval_ms', '1:limits_interval_ms = 8000')

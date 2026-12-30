@@ -119,7 +119,8 @@ plaintext is rejected, and a missing key or session blocks traffic.
 The link uses AES-256-GCM with a 16-byte tag, and the CSP header is
 authenticated too. Sessions and sequence numbers reject replayed frames, also
 after a reset. A replayed handshake can interrupt a session but can't restore
-an old key; `comms uhf connect` starts a new handshake. With the default 256-byte
+an old key. A node that can't read its partner's packets asks for a new session
+itself, at most once a second, and `comms uhf connect` asks at once. With the default 256-byte
 buffer and CRC32, an encrypted packet carries up to 220 bytes of data. Other
 interfaces are not encrypted.
 

@@ -50,12 +50,12 @@ for value in 0 1; do
 done
 csp_refusal_check "$4" "$5" send_ground \
     "param set $6 csp_packet_trace 2" "param get $6 csp_packet_trace" \
-    "param set: node $6 did not answer" "$6:csp_packet_trace = 2" "$6:csp_packet_trace = 1"
+    "param set: node $6 refused the value" "$6:csp_packet_trace = 2" "$6:csp_packet_trace = 1"
 csp_exchange "$4" "$5" send_ground "param set $6 log_level 3"
 csp_reply_has "$6:log_level = 3"
 csp_refusal_check "$4" "$5" send_ground \
     "param set $6 log_level 5" "param get $6 log_level" \
-    "param set: node $6 did not answer" "$6:log_level = 5" "$6:log_level = 3"
+    "param set: node $6 refused the value" "$6:log_level = 5" "$6:log_level = 3"
 '''.replace('FLIGHT_FD', str(flight_fd)).replace('GROUND_FD', str(ground_fd))
     helper = Path(__file__).resolve().parent / 'support/csp-debug-checks.sh'
     try:

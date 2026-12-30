@@ -422,7 +422,7 @@ for value in 0 1; do
 done
 csp_refusal_check "$work_dir/linux.log" "$linux_pid" send_linux \
 	"param set $node csp_packet_trace 2" "param get $node csp_packet_trace" \
-	"param set: node $node did not answer" "$node:csp_packet_trace = 2" \
+	"param set: node $node refused the value" "$node:csp_packet_trace = 2" \
 	"$node:csp_packet_trace = 1" || fail "packet trace refusal/preservation failed"
 csp_exchange "$work_dir/linux.log" "$linux_pid" send_linux \
 	"param set $node csp_packet_trace $original_packet_trace" && \

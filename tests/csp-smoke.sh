@@ -280,7 +280,7 @@ if grep -Fq "2:tm_csp_buf_free = 0" "$work_dir/node1.log"; then
     fail "the remote buffer count read back as zero, so nothing sampled it"
 fi
 
-wait_for_output "$work_dir/node1.log" "param set: node 2 did not answer" \
+wait_for_output "$work_dir/node1.log" "param set: node 2 refused the value" \
 	"$node1_pid" || fail "invalid remote parameter write was not refused"
 wait_for_output "$work_dir/node1.log" \
     "get: parameter 'missing' not found" "$node1_pid" || \
@@ -288,7 +288,7 @@ wait_for_output "$work_dir/node1.log" \
 # Readback must follow the rejection, rather than match an earlier valid value.
 if ! awk '
     index($0, "2:board_node_id = 2") { checking = 1; next }
-    checking && index($0, "param set: node 2 did not answer") { rejected = 1 }
+    checking && index($0, "param set: node 2 refused the value") { rejected = 1 }
     checking && rejected && index($0, "2:log_level = 3") { preserved = 1 }
     END { exit !(checking && rejected && preserved) }
 ' "$work_dir/node1.log"; then
@@ -337,7 +337,7 @@ node1_expected=(
     "1           0x00  board_node_id"
     "2:test_u32 = 42"
     "2:test_u32 = 1234"
-	"param set: node 2 did not answer"
+	"param set: node 2 refused the value"
 	"2:log_level = 3"
     '2:board_uid = "kfsw-2"'
     "get: parameter 'missing' not found"

@@ -392,6 +392,16 @@ kfsw:~$ param table 2 25
 The node is a decimal number. Remote listings show the table number instead
 of its name, because table names are not sent over the link.
 
+A node says so when it refuses a value, and keeps the old one:
+
+```text
+kfsw:~$ param set 2 boot_attempts_left 4
+param set: node 2 refused the value '4'
+```
+
+Its log has the reason. A node from before this change does not answer a
+refused value, so the ground prints `did not answer`.
+
 ### Saving
 
 | Command | Effect |
