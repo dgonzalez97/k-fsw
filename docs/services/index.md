@@ -1277,6 +1277,10 @@ slowed down, so it stops mistakes and not an attacker on the link.
 `KFSW_GOLDEN_UPDATE=n` locks Golden whatever the PIN. A registry command asks for
 the PIN with `KFSW_COMMAND_FLAG_PIN`; it is then the first argument.
 
+The log names a scheduled command that takes a PIN, or that this node does not
+know, without its arguments. The schedule and `limits.txt` keep the whole line,
+so a PIN written there can be read by whoever can read those files.
+
 **Allowlist.** The rest is decided by node and link: standard FTP firmware activation,
 remote writes of parameters that need activation authority, remote clock writes,
 shell FWU finish and shell table load/revert. An ordinary FTP file upload does not adopt
