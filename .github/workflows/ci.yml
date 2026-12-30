@@ -186,14 +186,12 @@ jobs:
       - name: Run shell, CSP, PARAM, storage, and FTP integration tests
         run: ./k-fsw/tools/ci/integration.sh
 
-  # Keep fast feedback on every PR; run the expensive acceptance and analysis
-  # jobs for integration branches, main pushes, and explicit manual runs.
+  # Run the full suite on both published branches and manual runs.
+  # Only pull requests to other branches use the shorter job set.
   csp-v1:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' &&
-       (github.base_ref == 'develop' || github.base_ref == 'main')) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      github.event_name != 'pull_request' ||
+      github.base_ref == 'develop' || github.base_ref == 'main'
     name: INTEGRATION / CSP 1
     runs-on: ubuntu-24.04
 
@@ -215,10 +213,8 @@ jobs:
 
   analysis:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' &&
-       (github.base_ref == 'develop' || github.base_ref == 'main')) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      github.event_name != 'pull_request' ||
+      github.base_ref == 'develop' || github.base_ref == 'main'
     name: ANALYSIS / CodeChecker
     runs-on: ubuntu-24.04
 
@@ -250,10 +246,8 @@ jobs:
 
   valgrind:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' &&
-       (github.base_ref == 'develop' || github.base_ref == 'main')) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      github.event_name != 'pull_request' ||
+      github.base_ref == 'develop' || github.base_ref == 'main'
     name: MEMORY / Valgrind
     runs-on: ubuntu-24.04
 
@@ -282,10 +276,8 @@ jobs:
 
   ubsan:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' &&
-       (github.base_ref == 'develop' || github.base_ref == 'main')) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      github.event_name != 'pull_request' ||
+      github.base_ref == 'develop' || github.base_ref == 'main'
     name: UNDEFINED / UBSan ${{ matrix.part }} of 4
     runs-on: ubuntu-24.04
     strategy:
@@ -360,10 +352,8 @@ jobs:
 
   robot:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' &&
-       (github.base_ref == 'develop' || github.base_ref == 'main')) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      github.event_name != 'pull_request' ||
+      github.base_ref == 'develop' || github.base_ref == 'main'
     name: ROBOT / dry-run + software
     runs-on: ubuntu-24.04
 

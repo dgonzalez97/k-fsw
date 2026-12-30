@@ -40,15 +40,19 @@ esac
 # follows. Every patch tag would be a wall of near-identical choices.
 versions_to_build()
 {
-	local branch tag major
+	local branch tag major ref
 	if [[ -n "$current" ]]; then
 		printf '%s\t%s\tHEAD\n' "$current" "$current"
 	fi
 	for branch in main develop; do
 		[[ "$branch" != "$current" ]] || continue
-		if git -C "$KFSW_REPO_DIR" rev-parse --verify --quiet "$branch" >/dev/null; then
-			printf '%s\t%s\t%s\n' "$branch" "$branch" "$branch"
-		fi
+		# A full Actions checkout typically has only one local branch.
+		for ref in "refs/heads/$branch" "refs/remotes/origin/$branch"; do
+			if git -C "$KFSW_REPO_DIR" rev-parse --verify --quiet "$ref^{commit}" >/dev/null; then
+				printf '%s\t%s\t%s\n' "$branch" "$branch" "$ref"
+				break
+			fi
+		done
 	done
 	for major in $(git -C "$KFSW_REPO_DIR" tag --list 'v[0-9]*' |
 		sed -n 's/^v\([0-9]\+\)\..*/\1/p' | sort -un); do

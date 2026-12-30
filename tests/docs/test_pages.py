@@ -36,11 +36,23 @@ class Pages(unittest.TestCase):
         return subprocess.run([self.repo / script], cwd=self.workspace, env={**self.env, **env},
                               text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
+    def test_develop_push_runs_the_full_software_workflow(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        self.assertEqual(set(workflow["on"]["push"]["branches"]), {"main", "develop"})
+        self.assertIn("workflow_dispatch", workflow["on"])
+        self.assertIn("pull_request", workflow["on"])
+        for job in ("csp-v1", "analysis", "valgrind", "ubsan", "robot"):
+            condition = " ".join(workflow["jobs"][job]["if"].split())
+            self.assertEqual(condition, "github.event_name != 'pull_request' || "
+                             "github.base_ref == 'develop' || github.base_ref == 'main'", job)
+
     def test_only_main_can_publish(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/pages.yml").read_text())
         self.assertEqual(set(workflow["on"]["push"]["branches"]), {"main", "develop"})
         self.assertIn("workflow_dispatch", workflow["on"])
         self.assertIn("github.ref", workflow["concurrency"]["group"])
+        self.assertEqual(workflow["concurrency"]["cancel-in-progress"],
+                         "${{ github.ref == 'refs/heads/develop' }}")
         build, deploy = (workflow["jobs"][job] for job in ("build", "deploy"))
         self.assertEqual(build.get("permissions", workflow["permissions"]), {"contents": "read"})
         site = next(step for step in build["steps"] if step.get("run") == "./k-fsw/tools/docs/site.sh")
@@ -61,8 +73,11 @@ class Pages(unittest.TestCase):
 
     def test_reports_follow_the_checked_out_revision_or_fail(self):
         self.copy("tools/docs/site.sh", "docs/theme/kfsw-versions.js", "west.yml")
-        # Simulate both local branches and expose the requested worktree ref in the manual.
+        # A detached checkout can have only the remote-tracking branch.
         self.script(self.workspace / "git", """
+if [[ "$3" == rev-parse && "${6:-}" == refs/heads/* && -n "${REMOTE_ONLY:-}" ]]; then
+    exit 1
+fi
 if [[ "$3 $4" == "worktree add" && "$7" == */k-fsw ]]; then
     mkdir -p "$7/tools/docs"
     cp "$2/west.yml" "$7"
@@ -84,6 +99,9 @@ fi
                 self.assertEqual(result.returncode, 0, result.stdout)
                 self.assertEqual(json.loads((site / "versions.json").read_text())["default"], slug)
                 self.assertEqual((site / slug / "index.html").read_text().strip(), "HEAD")
+        result = self.invoke("tools/docs/site.sh", KFSW_SITE_REF="refs/heads/main", REMOTE_ONLY="1")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("refs/remotes/origin/develop", (site / "develop/index.html").read_text())
         result = self.invoke("tools/docs/site.sh", KFSW_SITE_REF="refs/heads/main", NO_INDEX="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("could not build main", result.stdout)
@@ -135,6 +153,7 @@ exit "${STATUS:-0}"
         result = self.invoke("tools/ci/coverage.sh")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("below the", result.stdout)
+        self.assertFalse((self.workspace / "build/coverage/html/index.html").exists())
         (reports / "coverage/index.html").write_text("")
         result = self.invoke("tools/ci/coverage.sh")
         self.assertNotEqual(result.returncode, 0)
