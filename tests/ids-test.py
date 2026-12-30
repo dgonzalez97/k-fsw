@@ -100,6 +100,23 @@ class Ids(unittest.TestCase):
                                                'KFSW_LOG_MODULE_BOOT = 0,', 1))
         self.assert_failure('LOG_MODULE: 0 is given out twice')
 
+    def test_parameter_member_of_another_type(self):
+        for kind, good, bad in (('U32', 'changed', 'changed_text'),
+                                ('STRING', 'default_text', 'default_value.u32'),
+                                ('DATA', 'validate_data', 'validate')):
+            for member, passes in ((good, True), (bad, False)):
+                self.write('kfsw-services/src/late_table.c',
+                           'const struct kfsw_param_definition late[] = {\n'
+                           '\t{\n\t\t.name = "a",\n'
+                           f'\t\t.type = KFSW_PARAM_{kind},\n'
+                           f'\t\t.{member} = x,\n\t}},\n}};\n')
+                with self.subTest(kind=kind, member=member):
+                    if passes:
+                        self.assertEqual(self.run_check().returncode, 0)
+                    else:
+                        self.assert_failure(f'a KFSW_PARAM_{kind} parameter sets .'
+                                            + member.partition('.')[0])
+
     def test_tests_and_comments_are_ignored(self):
         self.write('k-fsw/app/tests/fixture.c', '#define KFSW_COMMAND_ID_FIXTURE 1U\n')
         self.write('k-fsw/app/src/note.c', '/*\n#define KFSW_COMMAND_ID_OLD 1U\n*/\n')
