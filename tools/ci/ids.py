@@ -5,6 +5,10 @@ Parameter tables, commands, event sources and log modules are numbers two nodes
 must agree on. The bands live in kfsw-services/include/kfsw/services/ids.h;
 this reads them from there and checks every repository of the workspace.
 
+It also refuses a parameter definition that sets the default, validator or
+change callback of another type. These members share storage, so the wrong one
+would be read as the right one.
+
 Usage: ids.py [workspace]
 """
 
@@ -37,6 +41,10 @@ TABLE_FIELD = re.compile(r"\.table\s*=\s*([A-Z0-9_]+?)U?\s*[,}]")
 SOURCE_ENUM = re.compile(r"^[ \t]*(KFSW_EVENT_SOURCE_\w+)\s*=\s*(\d+)U?\s*,", re.MULTILINE)
 LOG_ENUM = re.compile(r"enum\s+kfsw_log_module\s*\{(.*?)\}", re.DOTALL)
 BAND_NAME = re.compile(r"_(CORE|SERVICE|MODULE)_(FIRST|LAST)$")
+
+PARAM_TYPE = re.compile(r"\.type\s*=\s*(\w+)")
+PARAM_MEMBER = re.compile(r"\.(default_value|validate|changed|apply|(?:default|validate|changed)"
+                          r"_(?:text|data))\s*(?:\.\w+\s*)?=")
 
 
 class Found:
@@ -109,6 +117,56 @@ def collect(workspace):
             else:
                 problems.append(f"{path}: table {token} is not a number this check can read")
     return found, problems
+
+
+def enclosing_block(text, position):
+    """The initializer around a position, without the blocks nested in it."""
+    depth = 0
+    start = position
+    while start > 0:
+        start -= 1
+        if text[start] == "}":
+            depth += 1
+        elif text[start] == "{":
+            if depth == 0:
+                break
+            depth -= 1
+    kept = []
+    depth = 0
+    for char in text[start + 1:]:
+        if char == "}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif char == "{":
+            depth += 1
+        elif depth == 0:
+            kept.append(char)
+    return "".join(kept)
+
+
+def check_param_members(workspace):
+    """Each parameter definition sets only the members its type reads."""
+    failures = []
+    count = 0
+    for _repository, path, text in sources(workspace):
+        clean = strip_comments(text)
+        for match in PARAM_TYPE.finditer(clean):
+            members = PARAM_MEMBER.findall(enclosing_block(clean, match.start()))
+            if not members:
+                continue
+            count += 1
+            name = match.group(1)
+            line = clean.count("\n", 0, match.start()) + 1
+            if not name.startswith("KFSW_PARAM_"):
+                failures.append(f"{path}:{line}: type {name} is not one this check can read")
+                continue
+            kind = {"KFSW_PARAM_STRING": "text", "KFSW_PARAM_DATA": "data"}.get(name, "")
+            for member in members:
+                suffix = member.rpartition("_")[2] if member.endswith(("_text", "_data")) else ""
+                if suffix != kind:
+                    failures.append(f"{path}:{line}: a {name} parameter sets .{member}")
+    return failures, count
 
 
 def log_modules(workspace):
@@ -184,12 +242,16 @@ def main(argv):
                 failures.append(f"LOG_MODULE: {value} is given out twice: {', '.join(names)}")
         counts.append(f"{len(modules)} log modules")
 
+    member_failures, definitions = check_param_members(workspace)
+    failures.extend(member_failures)
+
     if failures:
         print("IDS RESULT: FAIL")
         for line in failures:
             print(f"  {line}")
         return 1
     print(f"IDS: {', '.join(counts)}, each unique and in its band")
+    print(f"IDS: {definitions} parameter definitions set only members of their own type")
     return 0
 
 
