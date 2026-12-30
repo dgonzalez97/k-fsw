@@ -28,12 +28,24 @@ cleanup()
 }
 trap cleanup EXIT
 
+# In Pages the manual and both reports must describe the checked-out commit.
+# A manual dispatch on a tag or feature branch uses a separate preview directory.
+current=""
+case "${KFSW_SITE_REF:-}" in
+	refs/heads/main|refs/heads/develop) current="${KFSW_SITE_REF#refs/heads/}" ;;
+	?*) current=preview ;;
+esac
+
 # One entry per release line, newest tag in it, plus the two branches a reader
 # follows. Every patch tag would be a wall of near-identical choices.
 versions_to_build()
 {
 	local branch tag major
+	if [[ -n "$current" ]]; then
+		printf '%s\t%s\tHEAD\n' "$current" "$current"
+	fi
 	for branch in main develop; do
+		[[ "$branch" != "$current" ]] || continue
 		if git -C "$KFSW_REPO_DIR" rev-parse --verify --quiet "$branch" >/dev/null; then
 			printf '%s\t%s\t%s\n' "$branch" "$branch" "$branch"
 		fi
@@ -71,7 +83,7 @@ add_worktree() # repository, ref, destination
 			return 1
 		fi
 	fi
-	git -C "$1" worktree add --detach --quiet "$3" "$2"
+	git -C "$1" worktree add --detach --quiet "$3" "$2" || return 1
 	worktrees+=("$1:$3")
 }
 
@@ -103,8 +115,8 @@ build_version() # slug, ref
 		return 1
 	}
 	mkdir -p "$KFSW_SITE_OUTPUT/$slug"
-	cp -r "$tree/out/docs/html/." "$KFSW_SITE_OUTPUT/$slug/"
-	return 0
+	cp -r "$tree/out/docs/html/." "$KFSW_SITE_OUTPUT/$slug/" || return 1
+	[[ -s "$KFSW_SITE_OUTPUT/$slug/index.html" ]]
 }
 
 # A tag's own Doxyfile knows nothing about the selector, so the script is added
@@ -129,6 +141,9 @@ while IFS=$'\t' read -r slug label ref; do
 		inject_selector "$slug"
 		built+=("$slug:$label")
 		[[ -z "$default" ]] && default="$slug"
+	elif [[ "$slug" == "$current" ]]; then
+		echo "SITE RESULT: FAIL (could not build $slug from HEAD)"
+		exit 1
 	else
 		skipped+=("$slug")
 	fi
