@@ -331,6 +331,47 @@ ZTEST(services_ftp_client, test_lost_file_put_receipt_remains_timeout)
 	lost_put_result("ordinary.bin", -ETIMEDOUT);
 }
 
+static uint32_t offered_size;
+
+static int offer_then_go_silent(struct kfsw_ftp_link *link, struct kfsw_ftp_link_frame *frame)
+{
+	ARG_UNUSED(link);
+	if (__wrap_kfsw_ftp_link_receive_fake.call_count > 1U) {
+		return -ETIMEDOUT;
+	}
+	memset(frame, 0, sizeof(*frame));
+	frame->message.opcode = KFSW_FTP_OP_GET_INFO;
+	frame->message.request_id = sent_request.request_id;
+	frame->message.total_size = offered_size;
+	return 0;
+}
+
+/* The old partial is deleted before the first byte, so its space is free. */
+ZTEST(services_ftp_client, test_a_partial_does_not_take_the_space_of_its_own_restart)
+{
+	static const char partial[] = KFSW_FTP_ROOT_PATH "/large.bin.part";
+	struct kfsw_ftp_transfer_result result;
+	uint8_t block[256] = {0};
+	struct fs_statvfs volume;
+	struct fs_file_t file;
+
+	zassert_ok(fs_statvfs(KFSW_FTP_ROOT_PATH, &volume));
+	offered_size = (uint32_t)(volume.f_bfree * volume.f_frsize * 3U / 5U);
+	offered_size -= offered_size % sizeof(block);
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, partial, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC));
+	for (uint32_t written = 0U; written < offered_size; written += sizeof(block)) {
+		zassert_equal(fs_write(&file, block, sizeof(block)), sizeof(block));
+	}
+	zassert_ok(fs_close(&file));
+
+	__wrap_kfsw_ftp_link_receive_fake.custom_fake = offer_then_go_silent;
+	/* Accepted, and then the scripted peer sends no data. */
+	zassert_equal(kfsw_ftp_get(REMOTE_NODE, "large.bin", "large.bin", &result), -ETIMEDOUT);
+	(void)fs_unlink(partial);
+	(void)fs_unlink(KFSW_FTP_ROOT_PATH "/large.bin.part.map");
+}
+
 ZTEST(services_ftp_client, test_authority_denial_wire_status_is_distinct)
 {
 	zassert_equal(kfsw_ftp_errno_to_wire_status(-EACCES), KFSW_FTP_STATUS_DENIED);

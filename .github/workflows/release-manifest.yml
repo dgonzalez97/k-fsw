@@ -21,7 +21,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up the workspace
-        timeout-minutes: 15
+        timeout-minutes: 30
         uses: ./k-fsw/.github/actions/workspace
         with:
           requirements: k-fsw/tools/ci/requirements.txt

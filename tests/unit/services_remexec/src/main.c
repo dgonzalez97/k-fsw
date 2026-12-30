@@ -164,6 +164,16 @@ ZTEST(services_remexec, test_an_unmarked_command_is_refused_with_its_reason)
 	zassert_str_equal(kfsw_remexec_last_refusal(), reply.text);
 }
 
+/* The log and the parameter are readable without a PIN. */
+ZTEST(services_remexec, test_a_kept_refusal_leaves_the_arguments_out)
+{
+	kfsw_remexec_run_local("reboot 4321", &reply);
+	zassert_equal(reply.status, KFSW_REMEXEC_NOT_OFFERED);
+	zassert_not_null(strstr(reply.text, "'reboot 4321'"), "the requester sees the whole line");
+	zassert_str_equal(kfsw_remexec_last_refusal(),
+			  "'reboot' is not offered for remote execution");
+}
+
 ZTEST(services_remexec, test_a_marked_command_runs_and_reports_its_own_outcome)
 {
 	kfsw_remexec_run_local("quiet", &reply);

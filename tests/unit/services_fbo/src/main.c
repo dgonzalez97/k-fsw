@@ -223,6 +223,23 @@ ZTEST(services_fbo, test_continue_preserves_first_failure)
 	zassert_equal(atomic_get(&commands), 1);
 }
 
+/* The guard covers the next line, also when that line is too long to run. */
+ZTEST(services_fbo, test_a_guard_skips_a_line_that_is_too_long)
+{
+	struct kfsw_fbo_status start;
+	struct kfsw_fbo_status end;
+	char text[CONFIG_KFSW_FBO_LINE_MAX + 64];
+	size_t used = strlen(strcpy(text, "if-event 9 999 skip\n"));
+
+	memset(&text[used], 'x', CONFIG_KFSW_FBO_LINE_MAX);
+	strcpy(&text[used + CONFIG_KFSW_FBO_LINE_MAX], "\ncount\n");
+	zassert_ok(kfsw_fbo_get_status(&start));
+	run_text(text, 0);
+	zassert_ok(kfsw_fbo_get_status(&end));
+	zassert_equal(end.lines_skipped - start.lines_skipped, 1);
+	zassert_equal(atomic_get(&commands), 1);
+}
+
 ZTEST(services_fbo, test_line_limit_is_reported)
 {
 	run_text("count\ncount\ncount\ncount\ncount\ncount\ncount\ncount\ncount\n", -E2BIG);

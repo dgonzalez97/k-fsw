@@ -88,8 +88,8 @@ class CspToolsTest(unittest.TestCase):
 
     @staticmethod
     def log_replies(payload):
-        header = b'\x01' + payload[4:12]
-        start = header[:1] + b'\x00' + header[1:] + struct.pack('>QQQ', 1, 2, 0)
+        header = b'\x02' + payload[5:13]
+        start = header[:1] + b'\x00' + header[1:] + struct.pack('>BQQQ', 0, 1, 2, 0)
         record = header[:1] + b'\x01' + header[1:] + struct.pack('>QQBBBB', 1, 55, 0, 2, 0, 1) + b'x'
         end = header[:1] + b'\x02' + header[1:] + b'\x00\x00\x01'
         return start, record, end

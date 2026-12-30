@@ -117,7 +117,9 @@ def tests(ground, flight, bridge, key, reboot):
     ground.run("param listall 2", "uhf_replays", timeout=60)
     ground.run("param get 2 uhf_key_hex", 'uhf_key_hex = ""')
     result = ground.run("param set 2 uhf_encrypt_enable 0", timeout=30)
-    if "failed" not in result.lower() and "error" not in result.lower():
+    # Flight drops a remote write to a local-only parameter without a reply; the
+    # writes and reads that follow show that the link still works.
+    if "uhf_encrypt_enable = 0" in result:
         raise RuntimeError("Remote radio-disable write was not refused")
     flight.run("param get uhf_encrypt_enable", "uhf_encrypt_enable = 1")
     start = len(bridge.frames[0])
@@ -151,7 +153,7 @@ def tests(ground, flight, bridge, key, reboot):
     print("Wrong key and plaintext rejection: PASS", flush=True)
 
     if reboot:
-        flight.reboot("0000")
+        flight.reboot(os.environ.get("KFSW_REBOOT_PIN", "1234"))
         flight.run("param get uhf_key_set", "uhf_key_set = 1")
         current = flight.run("param get log_level")
         match = re.search(r"log_level = (\d+)", current)

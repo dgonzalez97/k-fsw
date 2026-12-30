@@ -36,7 +36,7 @@ jobs:
       # ZMS sector-close fix was missing and the coverage suites failed here and
       # nowhere else.
       - name: Set up the workspace
-        timeout-minutes: 15
+        timeout-minutes: 30
         uses: ./k-fsw/.github/actions/workspace
         with:
           packages: doxygen

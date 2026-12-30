@@ -754,3 +754,47 @@ ZTEST(kfsw_ftp_server, test_busy_acceptor_answers_status_while_worker_is_active)
 	zassert_equal(status.request_id, 54321);
 	kfsw_ftp_status_end(true, 0);
 }
+
+/* The last reply of a transfer was lost, so the partial is whole and starts
+ * over. It is deleted first, so its own bytes are free for the new copy.
+ */
+ZTEST(kfsw_ftp_server, test_a_partial_does_not_take_the_space_of_its_own_restart)
+{
+	static const char target[] = KFSW_FTP_STORAGE_ROOT "/large.bin";
+	static const char partial[] = KFSW_FTP_STORAGE_ROOT "/large.bin.part";
+	const uint32_t whole_crc = 0xC0FFEEU;
+	uint8_t block[256] = {0};
+	struct fs_statvfs volume;
+	struct fs_file_t file;
+	uint32_t total;
+
+	zassert_ok(fs_statvfs(target, &volume));
+	total = (uint32_t)(volume.f_bfree * volume.f_frsize * 3U / 5U);
+	total -= total % sizeof(block);
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, partial, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC));
+	for (uint32_t written = 0U; written < total; written += sizeof(block)) {
+		zassert_equal(fs_write(&file, block, sizeof(block)), sizeof(block));
+	}
+	zassert_ok(fs_close(&file));
+	zassert_ok(kfsw_ftp_partial_note_write(target, total, whole_crc));
+
+	given_request(KFSW_FTP_OP_PUT_REQUEST, "/large.bin");
+	link_fake.request.total_size = total;
+	link_fake.request.crc32 = whole_crc;
+	link_fake.request.flags = KFSW_FTP_FLAG_RESUME;
+	serve();
+	zassert_equal(link_fake.response[0].opcode, KFSW_FTP_OP_PUT_READY, "refused with status %u",
+		      link_fake.response[0].status);
+	zassert_equal(link_fake.response[0].offset, 0U);
+
+	/* What does not fit even without the partial is still refused. */
+	given_request(KFSW_FTP_OP_PUT_REQUEST, "/large.bin");
+	link_fake.request.total_size = (uint32_t)(volume.f_bfree * volume.f_frsize);
+	link_fake.request.crc32 = whole_crc;
+	serve();
+	zassert_equal(link_fake.response[0].opcode, KFSW_FTP_OP_PUT_RESULT);
+	zassert_equal(link_fake.response[0].status, KFSW_FTP_STATUS_NO_SPACE);
+	(void)fs_unlink(partial);
+	kfsw_ftp_partial_note_remove(target);
+}

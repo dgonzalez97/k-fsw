@@ -280,4 +280,16 @@ ZTEST(command_authority, test_refusal_event_and_log_preserve_ingress_facts)
 	zassert_equal(calls, 0U);
 }
 
+/* Logs are readable without a PIN, so a scheduled line must not show one. */
+ZTEST(command_authority, test_log_length_leaves_a_pin_out)
+{
+	zassert_equal(kfsw_command_log_length("reboot 1234"), 6);
+	zassert_equal(kfsw_command_log_length("  reboot\t1234"), 8);
+	zassert_equal(kfsw_command_log_length("elsewhere 1234"), 9,
+		      "an unknown command may take a PIN on its own node");
+	zassert_equal(kfsw_command_log_length("reboo 1234"), 5);
+	zassert_equal(kfsw_command_log_length("other 7 on"), 10);
+	zassert_equal(kfsw_command_log_length(""), 0);
+}
+
 ZTEST_SUITE(command_authority, NULL, setup, before, NULL, NULL);
