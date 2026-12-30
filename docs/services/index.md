@@ -1452,6 +1452,9 @@ failure:
 remexec: 'storage test' is not offered for remote execution
 ```
 
+The log and the parameter table keep only the first word of the refused line,
+because an argument may be a PIN.
+
 A command line is at most 64 bytes and must be printable ASCII; a longer or
 malformed one is refused with its own reason. One server thread serves one
 connection at a time, with a listen backlog of one, so a second request waits
