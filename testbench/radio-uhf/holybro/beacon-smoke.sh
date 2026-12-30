@@ -138,7 +138,7 @@ sleep 3
 # An interval below the floor must be refused.
 printf '%s\r\n' 'hk beacon 0 16 250' >"$debug_serial"
 sleep 2
-if grep -qa 'beacon for report 0: -34' "$work_dir/nucleo.log"; then
+if grep -qa 'beacon interval must be 0 or at least' "$work_dir/nucleo.log"; then
 	printf '  [ok]   an interval under the floor is refused\n'
 else
 	fail "an interval under the floor was accepted"

@@ -136,7 +136,7 @@ tests:
     evidence:
       - "Pass marker CAN RESULT: PASS."
       - "CSP ping 2 and CSP ping 17 succeed."
-      - "Remote node_id is 2 and last_can_error=0."
+      - "Remote board_node_id is 2 and last_can_error=0."
       - "Process log virtual-can.out."
 
   - id: can.hosted-mixed-routes
@@ -285,7 +285,7 @@ tests:
       - "The check is on hardware. native_sim does not keep .noinit."
     evidence:
       - "Pass marker DIAGNOSTICS RESET SMOKE RESULT: PASS."
-      - "Lines for a commanded reset, a counted restart, continued ring numbering, and the window moving with the ring."
+      - "Lines for a commanded reset, a counted restart, continued ring numbering, messages from before the reset, and the window moving with the ring."
 
   - id: diagnostics.linux-hk-replay
     suite: Diagnostics
@@ -1208,7 +1208,7 @@ tests:
       - "The hosted image used by param-tables-smoke.sh is available."
     evidence:
       - "Pass marker PARAM TABLES RESULT: PASS."
-      - "Listing lines board 0x00 node_id, telemetry 0x00 uptime_s, and log 0x00 log_level."
+      - "Listing lines board 0x00 board_node_id, telemetry 0x00 tm_uptime_s, and log 0x00 log_level."
 
   - id: param-tables.write-behaviour
     suite: Param-Tables
@@ -1225,7 +1225,7 @@ tests:
       - "The hosted image used by param-tables-smoke.sh is available."
     evidence:
       - "Pass marker PARAM TABLES RESULT: PASS."
-      - "Modes r for uptime_s, wpb for boot_delay_ms, and wp for app_report_ms."
+      - "Modes r for tm_uptime_s, wpb for boot_delay_ms, and wp for app_report_ms."
 
   - id: param-tables.nucleo-uart
     suite: Param-Tables
@@ -1275,7 +1275,7 @@ tests:
       - "Hosted ground dependencies are available."
       - "The ground pair is opened at 4800 baud."
     evidence:
-      - "Table 4 lines for 0x00 tx_packets and 0x14 interfaces."
+      - "Table 4 lines for 0x00 csp_tx_packets and 0x14 csp_interfaces."
 
   - id: param-tables.boot-diagnostics-remote
     suite: Param-Tables
@@ -1310,7 +1310,7 @@ tests:
     evidence:
       - "param_read_resends increases after the read."
       - "Link stats show param_reply_dropped 1 and at least two param pulls."
-      - "The recovered node_id is 1."
+      - "The recovered board_node_id is 1."
 
   - id: remexec.allowlist
     suite: Remexec
@@ -1402,7 +1402,7 @@ tests:
       - "The hosted Linux CSP console can be opened."
     evidence:
       - "Reply that parameter missing is not found."
-      - "Reply that node_id is read-only."
+      - "Reply that board_node_id is read-only."
 
   - id: terminal.storage
     suite: Terminal
@@ -1542,7 +1542,7 @@ tests:
       - "An FTDI UART adapter and the NUCLEO-F746ZG debug serial are available."
     evidence:
       - "Pass marker UART CSP HIL RESULT: PASS."
-      - "CSP debug RDP and packet results, pings of nodes 3 and 1, and node_id 3."
+      - "CSP debug RDP and packet results, pings of nodes 3 and 1, and board_node_id 3."
       - "A SKIP line for storage info, storage test, mount point, and FTP transfers."
 
 # Standalone bench entry points; wrappers and Python entry points each have an entry.
@@ -2350,8 +2350,8 @@ tests:
       restore recorded firmware after destructive modes.
     evidence:
     - 'Pass marker DIAGNOSTICS RESET SMOKE RESULT: PASS.'
-    - Lines for a commanded reset, a counted restart, continued ring numbering, and the window moving with
-      the ring.
+    - Lines for a commanded reset, a counted restart, continued ring numbering, messages from before
+      the reset, and the window moving with the ring.
 
   - id: script.tests.hil.stm32.nucleo-l496zg.stack-margin
     kind: script

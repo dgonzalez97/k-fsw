@@ -275,7 +275,8 @@ wait_for_output "$work_dir/ground.log" "Stored image verified" "$ground_pid" 120
 
 banner "Flash and reboot"
 printf '%s\n' "fwu_lite flash $FLIGHT_NODE ${KFSW_REBOOT_PIN:-1234}" >&3
-wait_for_output "$work_dir/ground.log" "image ready; swap scheduled: yes" "$ground_pid" 120 || \
+wait_for_output "$work_dir/ground.log" \
+	"Node $FLIGHT_NODE activation accepted; swap scheduled: yes" "$ground_pid" 120 || \
 	fail "the node did not schedule a swap"
 
 printf '%s\r' "reboot ${KFSW_REBOOT_PIN:-1234}" >"$debug_serial"

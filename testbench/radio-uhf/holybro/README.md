@@ -7,7 +7,10 @@ needs `nucleo-radio-crypto.overlay` and `crypto-flight.conf`, and the ground
 build `crypto-ground.conf`. This bench uses flight node 2, radio ground node 17
 and CAN ground node 16, with the UART at 57600 baud.
 
-Create a key file, then run the test against a confirmed flight image:
+Both builds read the same HMAC key from `CONFIG_KFSW_CSP_HMAC_KEY_FILE` and
+fail without it; see [Radio encryption](../../../docs/communications/index.md#radio-encryption).
+
+Create a radio key file, then run the test against a confirmed flight image:
 
 ```bash
 umask 077
@@ -21,8 +24,8 @@ python k-fsw/testbench/radio-uhf/holybro/crypto-smoke.py \
 Both serial paths must be `/dev/serial/by-id/` paths. The test sets the key,
 checks both directions, checks that remote writes to radio settings are
 refused, replays captured traffic, tries a wrong key and plaintext, and reboots
-the flight node. The key stays configured afterwards. Logs hide the key, but
-keep the key file private.
+the flight node with `KFSW_REBOOT_PIN` (`1234` if unset). The key stays
+configured afterwards. Logs hide the key, but keep the key file private.
 
 To run it without hardware, replace `--serial` and `--radio` with `--flight`
 and a native flight executable configured as node 2, crypto partner 17, with the prompt

@@ -522,7 +522,7 @@ sudo ip link set can0 txqueuelen 1000
    fwu_lite flash <node> <pin>
    ```
 
-   The output is `Node <node> image ready; swap scheduled: yes`, then
+   The output is `Node <node> activation accepted; swap scheduled: yes`, then
    `No reset requested; check target boot behavior before resetting`. This
    command does not reset the node.
 

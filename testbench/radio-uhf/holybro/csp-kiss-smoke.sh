@@ -282,17 +282,17 @@ wait_for_output "$work_dir/nucleo.log" "CSP ping 16: success" \
 	fail "NUCLEO node 2 could not ping k-ground node 16 over Holybro"
 
 printf '%s\n' 'param listall 2' 'param get 2 log_level' >&3
-# Remote listings show table numbers: node_id is offset 0 of the board table and
+# Remote listings show table numbers: board_node_id is offset 0 of the board table and
 # log_level offset 0 of the log table.
 wait_for_output "$work_dir/ground.log" "1           0x00  board_node_id" "$ground_pid" || \
-	fail "the production NUCLEO parameter list is missing node_id"
+	fail "the production NUCLEO parameter list is missing board_node_id"
 wait_for_output "$work_dir/ground.log" "25          0x00  log_level" "$ground_pid" || \
 	fail "the production NUCLEO parameter list is missing log_level"
 # Identity as text, which needs the whole string path to survive the radio.
 wait_for_output "$work_dir/ground.log" "1           0x10  board_uid" "$ground_pid" || \
-	fail "the production NUCLEO parameter list is missing uid"
+	fail "the production NUCLEO parameter list is missing board_uid"
 wait_for_output "$work_dir/ground.log" "4           0x20  csp_route_table" "$ground_pid" || \
-	fail "the production NUCLEO parameter list is missing route_table"
+	fail "the production NUCLEO parameter list is missing csp_route_table"
 # Change a writable setting from the ground and read the image identity.
 printf '%s\n' 'param get 2 boot_image' 'param set 2 ftp_timeout_ms 20000' \
 	'param get 2 ftp_timeout_ms' >&3
@@ -341,7 +341,7 @@ validate_log_callback "$alternate_log_level" || \
 
 csp_refusal_check "$work_dir/ground.log" "$ground_pid" send_ground \
 	'param set 2 log_level 5' 'param get 2 log_level' \
-	'param set: node 2 did not answer' '2:log_level = 5' \
+	'param set: node 2 refused the value' '2:log_level = 5' \
 	"2:log_level = $alternate_log_level" || \
 	fail "invalid remote log_level was acknowledged or changed the prior value"
 csp_exchange "$work_dir/ground.log" "$ground_pid" send_ground \
