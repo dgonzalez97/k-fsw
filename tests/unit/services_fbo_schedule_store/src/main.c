@@ -255,12 +255,99 @@ ZTEST(fbo_schedule_store, test_an_empty_store_loads_an_empty_queue)
 	zassert_equal(read_status().entries, 0U);
 }
 
-/* A relative entry's clock did not survive the reset, so it cannot be due. */
-ZTEST(fbo_schedule_store, test_a_relative_entry_is_dropped_and_reported)
+static uint16_t add_relative(int64_t delay_s)
 {
 	uint16_t index = UINT16_MAX;
 
-	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0U, "count", &index));
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, delay_s, 0U, "count", &index),
+		   "a relative entry was refused");
+	return index;
+}
+
+/* A reset ends a relative entry, so nothing about one is worth a flash write. */
+ZTEST(fbo_schedule_store, test_a_relative_entry_never_writes_the_record)
+{
+	struct fs_dirent found;
+	uint16_t index;
+
+	(void)fs_unlink(RECORD_PATH);
+	index = add_relative(10);
+	mono_offset_ms += 10 * MSEC_PER_SEC;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_COMPLETED);
+	zassert_ok(kfsw_fbo_schedule_cancel(add_relative(3600)));
+	mono_offset_ms += 10 * MSEC_PER_SEC;
+	index = add_relative(5);
+	mono_offset_ms += (int64_t)(5U + kfsw_fbo_schedule_get_latency_s() + 1U) * MSEC_PER_SEC;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_OVERDUE);
+	zassert_true(kfsw_fbo_schedule_clear() > 0);
+	zassert_equal(fs_stat(RECORD_PATH, &found), -ENOENT, "the record was written");
+
+	(void)add_relative(10);
+	zassert_ok(kfsw_fbo_schedule_reload());
+	zassert_equal(read_status().entries, 0U, "a relative entry outlived the reset");
+}
+
+/* The record holds the absolute entries and no trace of the relative ones. */
+ZTEST(fbo_schedule_store, test_the_record_leaves_relative_entries_out)
+{
+	uint16_t relative = add_relative(3600);
+	uint16_t absolute = add_absolute(START_UTC + 3600, "count");
+
+	zassert_ok(kfsw_fbo_schedule_reload());
+	zassert_equal(read_status().entries, 1U);
+	zassert_equal(read_entry(absolute).status, KFSW_FBO_ENTRY_SCHEDULED);
+	zassert_not_equal(relative, absolute);
+}
+
+/* A finished result that gave its slot to a relative entry must not come back. */
+ZTEST(fbo_schedule_store, test_a_result_replaced_by_a_relative_entry_stays_gone)
+{
+	uint16_t index;
+
+	for (uint16_t entry = 0U; entry < CONFIG_KFSW_FBO_SCHEDULE_ENTRIES; entry++) {
+		(void)add_absolute(START_UTC + 3600 + entry, "count");
+	}
+	zassert_ok(kfsw_fbo_schedule_cancel(1U));
+	index = add_relative(3600);
+	zassert_equal(index, 1U);
+	zassert_ok(kfsw_fbo_schedule_reload());
+	zassert_equal(read_status().entries, CONFIG_KFSW_FBO_SCHEDULE_ENTRIES - 1U);
+}
+
+/* One pass can report an absolute entry overdue and release a relative one. */
+ZTEST(fbo_schedule_store, test_an_overdue_mark_is_saved_beside_a_relative_release)
+{
+	uint16_t absolute = add_absolute(START_UTC + 10, "count");
+	uint16_t relative = add_relative(10);
+
+	k_sched_lock();
+	utc_now = START_UTC + 10 + kfsw_fbo_schedule_get_latency_s() + 1;
+	mono_offset_ms += 10 * MSEC_PER_SEC;
+	k_sched_unlock();
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(read_entry(relative).status, KFSW_FBO_ENTRY_COMPLETED);
+	zassert_equal(read_entry(absolute).status, KFSW_FBO_ENTRY_OVERDUE);
+
+	/* Without a clock the pass cannot mark it again. */
+	clock_set = false;
+	zassert_ok(kfsw_fbo_schedule_reload());
+	zassert_equal(read_entry(absolute).status, KFSW_FBO_ENTRY_OVERDUE,
+		      "the overdue mark was not saved");
+}
+
+/* Firmware before this one saved relative entries too. */
+ZTEST(fbo_schedule_store, test_a_relative_entry_in_an_older_record_is_dropped_and_reported)
+{
+	uint8_t record[RECORD_MAX];
+	uint16_t index = add_absolute(START_UTC + 10, "count");
+	size_t size = read_record(record, sizeof(record));
+
+	/* The kind is the second byte of the first entry, after an 8 byte header. */
+	record[9] = KFSW_FBO_TIME_RELATIVE;
+	sys_put_be32(crc32_ieee(record, size - sizeof(uint32_t)), &record[size - sizeof(uint32_t)]);
+	write_record(record, size);
 	zassert_ok(kfsw_fbo_schedule_reload());
 
 	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_DROPPED,
@@ -269,10 +356,6 @@ ZTEST(fbo_schedule_store, test_a_relative_entry_is_dropped_and_reported)
 	mono_offset_ms += 60 * MSEC_PER_SEC;
 	k_sleep(K_MSEC(SWEEP_MS));
 	zassert_equal(atomic_get(&handler_calls), 0, "a dropped entry ran");
-
-	/* The drop itself was saved: a second reset reports the same. */
-	zassert_ok(kfsw_fbo_schedule_reload());
-	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_DROPPED);
 }
 
 ZTEST(fbo_schedule_store, test_an_absolute_entry_due_within_the_buffer_runs_once)
@@ -330,11 +413,15 @@ ZTEST(fbo_schedule_store, test_absolute_release_expires_while_saving)
 
 ZTEST(fbo_schedule_store, test_relative_release_expires_while_saving)
 {
-	uint16_t index;
+	uint16_t index = add_relative(10);
 
-	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0U, "count", &index));
+	/* The overdue absolute entry is what this pass has to save. */
+	(void)add_absolute(START_UTC + 10, "count");
 	advance_mono_ms = (int64_t)kfsw_fbo_schedule_get_latency_s() * MSEC_PER_SEC + 1;
+	k_sched_lock();
+	utc_now = START_UTC + 10 + kfsw_fbo_schedule_get_latency_s() + 1;
 	mono_offset_ms += 10 * MSEC_PER_SEC;
+	k_sched_unlock();
 	k_sleep(K_MSEC(SWEEP_MS));
 	zassert_equal(atomic_get(&handler_calls), 0);
 	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_OVERDUE);
@@ -478,7 +565,7 @@ ZTEST(fbo_schedule_store, test_a_relative_entry_runs_without_storage)
 
 	zassert_equal(atomic_get(&handler_calls), 1, "a relative entry did not run");
 	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_COMPLETED);
-	zassert_true(read_status().save_failures > failures, "the failed saves were not counted");
+	zassert_equal(read_status().save_failures, failures, "a relative entry was saved");
 }
 
 /* The ground must not be told the queue is empty while the entries still wait. */

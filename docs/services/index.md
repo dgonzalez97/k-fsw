@@ -349,10 +349,17 @@ returns `-EALREADY`.
 
 With `CONFIG_KFSW_FBO_SCHEDULE_PERSIST` (on by default), the scheduler writes
 a versioned, big-endian record with a CRC32 to a temporary file, then renames
-it over `/kfsw/fbo-schedule.dat`. If saving an add, cancel or clear affecting
-a scheduled absolute entry fails, the queue stays unchanged. Relative
-entries keep working in RAM after a storage error. The scheduler logs and
-counts save failures.
+it over `/kfsw/fbo-schedule.dat`. The record holds absolute entries only. If
+saving an add, cancel or clear affecting a scheduled absolute entry fails, the
+queue stays unchanged. A relative entry stays in RAM: a reset ends it anyway, so
+a limits rule that releases often does not wear the flash. The scheduler logs
+and counts save failures.
+
+The `released` event (event 4 of the fbo source) is recorded just before the
+command is called, so a command that never returns still leaves its trace. The
+last deadline check comes after it. If that check stops the entry, the command
+did not run: an `overdue` event (event 5) follows, or the entry goes back to
+`scheduled` and is released again later.
 
 With persistence enabled, the scheduler must save an absolute entry as
 `running` before dispatch. If that save fails, the entry reports `failed`
@@ -365,10 +372,12 @@ happened to each entry while the node was down:
 
 | Saved as | After the reset |
 | --- | --- |
-| scheduled, relative | `dropped`, reported, never released: its clock did not survive the reset |
+| scheduled, relative | `dropped`, reported, never released. Only firmware that still saved relative entries leaves one |
 | scheduled, absolute | waits for UTC, then follows the same admission deadline as before the reset |
 | running | `failed` with outcome unknown: the command may have taken effect, so it is never released again |
 | completed, failed, overdue, cancelled | unchanged, until cleared or replaced by a new entry in a full queue |
+
+A relative entry is gone after a reset, whatever its state, and no event says so.
 
 A damaged, truncated or unknown record is ignored with a warning and the queue
 starts empty. Event 8 of the fbo source reports a dropped entry, event 9 a
