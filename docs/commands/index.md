@@ -229,9 +229,12 @@ counters.
 kfsw:~$ csp routes
 0/0 -> KISS direct
 kfsw:~$ csp ping 2
+0/0 -> KISS direct
 CSP ping 2: success
 rtt_ms: ...
 ```
+
+The first line of a ping is the route it uses.
 
 `csp debug on` logs each packet's source and destination node and port,
 priority, flags, size and interface, so the trace also lands in `log history`.
@@ -273,19 +276,25 @@ restarts this one:
 
 ```text
 kfsw:~$ csp reboot 2 4321
+request: 4 ticket: 0000000000000000
 reboot: denied, wrong pin
 
 kfsw:~$ csp reboot 2 1234
+request: 5 ticket: 0000000000000000
 node: 2
+outcome: accepted
 rebooting in 500 ms
 ```
+
+The ticket is zero unless the command ends in `--retry`.
 
 The pin has four digits and is set in the build with `CONFIG_KFSW_NODE_PIN`
 (`1234` by default, for testing; `0000` is refused by the build). It cannot be read or changed at run time. It is text, so
 `0007` doesn't match `7`. Any node that quotes it may restart this one. It
 travels in clear text, so anyone listening on the link can learn it.
 
-After a restart the boot table shows why the previous run ended:
+After a restart the boot table shows why the previous run ended, on a node with
+`CONFIG_KFSW_LASTWORDS` (the NUCLEO-L496ZG and the Pico W):
 
 ```text
 kfsw:~$ param table 2 32
@@ -402,9 +411,12 @@ instead of its name; `param whichtables <node>` gives the names.
 A node says so when it refuses a value, and keeps the old one:
 
 ```text
-kfsw:~$ param set 2 boot_attempts_left 4
-param set: node 2 refused the value '4'
+kfsw:~$ param set 2 log_level 9
+param set: node 2 refused the value '9'
 ```
+
+`refused write (activation authority)` instead means that this node may not
+write that parameter; see @ref ground.
 
 Check the remote log for the reason. Older firmware may drop rejected writes
 without replying. In that case the ground station prints `did not answer`.
@@ -497,9 +509,11 @@ Each entry starts with its kind:
 kfsw:~$ ftp ls /
 FTP ls 1 /
 dir           0 build
+dir           0 limits
+dir           0 procedures
 dir           0 boot
 dir           0 tmp
-entries: 3
+entries: 5
 ```
 
 ```text
@@ -527,6 +541,9 @@ node: 2
 uptime_ms: 4140
 storage: ready
 free_bytes: 12288
+revisions:
+  k-fsw: 3516c1a1
+  ...
 ```
 
 Each of these is a command of the command service, sent over CSP port 11; the

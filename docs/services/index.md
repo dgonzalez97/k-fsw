@@ -211,10 +211,15 @@ and renamed over it, so an interrupted extract leaves the previous one.
 Written under `/kfsw/hk` it is downloadable straight away, because file transfer
 already serves that directory read-only:
 
-```bash
-hk extract 0 /kfsw/hk/pass.bin since=1790744000
-ftp get 1 /hk/pass.bin ./pass.bin
+```text
+kfsw:~$ hk store 0 60000
+kfsw:~$ hk extract 0 /kfsw/hk/pass.bin since=1790744000
+kfsw-ops# ftp get 1 /hk/pass.bin /pass.bin
 ```
+
+The extract runs on the node and needs a report that is being stored, at an
+interval of at least `CONFIG_KFSW_HK_STORE_FLOOR_MS` (10000 ms by default).
+Without one it fails with `-2`.
 
 An extract counts the selection before writing and refuses with `-EAGAIN` if
 the ring moved between the two passes.
@@ -1085,7 +1090,7 @@ transfer failure events and increment failure counters. Mkdir and rm have no tra
 `ftp rm [node] <path>` removes one file or empty directory and frees its storage.
 Directories with entries are refused without deleting their contents. The storage
 root is never removable. A missing path returns `NOT_FOUND` (`-ENOENT`). A non-empty
-directory returns `-ENOTEMPTY` locally and the existing `IO_ERROR` (`-EIO`) remotely.
+directory returns `-ENOTEMPTY` locally and remotely.
 
 Paths are virtual and rooted at `/kfsw/ftp` on each node:
 
@@ -1372,7 +1377,9 @@ All default to `shell,ground@CAN,ground@KISS,ground@ZMQ,obc@CAN`.
 `ground` resolves to `KFSW_AUTHORITY_GROUND_NODE`; `obc` resolves to
 `KFSW_AUTHORITY_OBC_NODE`. The node defaults **16 (ground)** and **1 (OBC)** and
 the ground link names **CAN, KISS and ZMQ** are **PROVISIONAL**. Mission profiles
-must set the actual nodes and ingress names. OBC authority is CAN only.
+must set the actual nodes and ingress names. The other reference ground nodes,
+`kfsw-gnd-can` (17) and `kfsw-ops` (19), are not on the list; @ref ground says
+what that means for an operator. OBC authority is CAN only.
 Unknown ingress, wrong node, wrong link, CSP LOOP, local service calls and
 procedures are refused by default. A call from the actual UART debug-shell instance supplies explicit
 shell provenance. Synthetic remote-execution/capture shells do not; node zero or a local procedure does not acquire shell access.
@@ -1925,7 +1932,8 @@ Table 35 exposes:
 
 Set the timeout with `param set ground_wtd_timeout 86400` locally or
 `param set 2 ground_wtd_timeout 86400` remotely. The timeout keeps wire ID
-`35:0x04`; its former name was `gndwdt_timeout_s`. The countdown uses `35:0x18`.
+`35:0x04`. The older name `gndwdt_timeout_s` is not accepted. The countdown uses
+`35:0x18`.
 
 `gndwdt show`, `gndwdt on`, `gndwdt off` and `gndwdt timeout <seconds>` act on
 the local countdown. Changing the timeout or re-enabling the watchdog does not

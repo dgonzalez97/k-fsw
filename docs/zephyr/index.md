@@ -80,7 +80,7 @@ source .venv/bin/activate
 west build -t menuconfig -d build/nucleo_l496zg
 ```
 
-![The chooser on a configured build directory](media/menuconfig-root.png)
+![The chooser on a configured build directory](../media/menuconfig-root.png)
 
 Arrow keys move, space toggles, `/` searches the whole tree and `?` shows where
 a symbol is defined and what depends on it. `west build -t guiconfig` opens the
@@ -102,18 +102,18 @@ are five menus, one per repository:
 `Modules`, next to the HALs and the Zephyr modules, each one named after the
 repository it comes from and the path it was resolved to.
 
-![The K-FSW repositories under the Modules menu](media/menuconfig-modules.png)
+![The K-FSW repositories under the Modules menu](../media/menuconfig-modules.png)
 
 Inside a menu the options are nested the way they depend on each other, so
 turning off a service takes its ports, stacks and limits with it. `C` adds the
 symbol name to each line, which is what a `.conf` file wants:
 
-![The services menu with symbol names shown](media/menuconfig-services.png)
+![The services menu with symbol names shown](../media/menuconfig-services.png)
 
 `?` on any line answers where the value came from, down to the file and line
 that defines it and the menu path that reaches it:
 
-![Symbol information for a single option](media/menuconfig-symbol.png)
+![Symbol information for a single option](../media/menuconfig-symbol.png)
 
 ### Keeping what you chose
 

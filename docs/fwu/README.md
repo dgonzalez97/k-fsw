@@ -343,8 +343,9 @@ mcuboot
 
 Check the running version over the link with `csp ident 2`. A completed upload
 does not prove that the candidate booted. Check node health and read back the
-previous image before accepting the candidate. From a ground node, confirm it
-through the boot table:
+previous image before accepting the candidate. Confirm it through the boot table
+from ground node 16, `kfsw-gnd-uhf`. The node refuses this write from any other
+ground node unless its build allows it (@ref ground):
 
 ```text
 param set 2 boot_confirmed 1
@@ -558,7 +559,10 @@ sudo ip link set can0 txqueuelen 1000
    started. Do not go on to step 7. Read the log for the cause, then repeat from
    step 4.
 
-7. Confirm the application:
+7. Confirm the application. The flight build has to allow the ground node to do
+   this: node 17, `kfsw-gnd-can`, needs `17@CAN` in
+   `CONFIG_KFSW_AUTHORITY_ACTIVATION`, as in `tests/hil/fwu/can-authority.conf`.
+   Without it the write is refused with `activation authority`.
 
    ```text
    param set <node> boot_confirmed 1

@@ -389,8 +389,7 @@ dissector do not match K-FSW's default CSP 2 configuration. The adapted
 
 The fork's `csp-kiss` entry point supports only CSP 2. It works directly on the native Linux
 PTY or a serial KISS link. It implements ping, CMP interface statistics,
-node discovery and passive capture. Its `logs` command still sends version 1
-of the log protocol, which current nodes ignore; read logs with `log remote`.
+node discovery, log reads and passive capture.
 
 From `k-fsw`, with Rust 1.88 or newer installed:
 
@@ -406,6 +405,7 @@ terminal. One program uses that PTY at a time:
 ```bash
 ./tools/kfsw-linux csp --device /dev/pts/7 ping --node 1 --count 5
 ./tools/kfsw-linux csp --device /dev/pts/7 ifstat --node 1 --interface KISS
+./tools/kfsw-linux csp --device /dev/pts/7 logs --node 1 --output logs.jsonl
 ./tools/kfsw-linux csp --device /dev/pts/7 dump --seconds 10 --pcap-file traffic.pcap
 ```
 

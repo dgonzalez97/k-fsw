@@ -204,7 +204,8 @@ kfsw:~$
 ```
 
 The native UART driver also prints a PTY for CSP. Keep using the current
-terminal for the shell.
+terminal for the shell. A `reboot` restarts the program, which can open another
+PTY, so look at the new line before you connect to it again.
 
 After `@READY`, try:
 
@@ -241,7 +242,7 @@ build directory that has already been built:
 west build -t menuconfig -d build/linux
 ```
 
-![The chooser on a configured build directory](media/menuconfig-root.png)
+![The chooser on a configured build directory](../media/menuconfig-root.png)
 
 It covers every option the build knows, K-FSW's and Zephyr's: this
 application is the first entry, and the four other K-FSW repositories are under
