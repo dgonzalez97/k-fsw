@@ -163,6 +163,8 @@ def main():
     parser.add_argument('--executable', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    if not __debug__:
+        parser.error('run with assertions enabled')
     args.executable = args.executable.resolve()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)

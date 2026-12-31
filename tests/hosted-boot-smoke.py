@@ -10,6 +10,8 @@ parser.add_argument('--executable', required=True)
 parser.add_argument('--output', type=Path, required=True)
 parser.add_argument('--restart', action='store_true')
 args = parser.parse_args()
+if not __debug__:
+    parser.error('run with assertions enabled')
 # Each invocation starts from erased flash, even when Robot reuses its output directory.
 args.output.mkdir(parents=True, exist_ok=True)
 run = Path(tempfile.mkdtemp(prefix='run-', dir=args.output))

@@ -1,5 +1,8 @@
 import importlib.util
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -12,6 +15,23 @@ spec.loader.exec_module(fixture)
 
 
 class NativeBootTests(unittest.TestCase):
+    def test_optimized_python_rejects_smoke_checks_before_creating_output(self):
+        tests = Path(__file__).resolve().parents[1]
+        cases = [('hosted-boot-smoke.py', '--restart'), ('recovery-smoke.py', 'watchdog'),
+                 ('recovery-smoke.py', 'filesystem')]
+        for script, case in cases:
+            for flags, level in [(['-O'], ''), ([], '1')]:
+                with self.subTest(case=case, flags=flags), tempfile.TemporaryDirectory() as root:
+                    result = subprocess.run(
+                        [sys.executable, *flags, tests / script, case,
+                         '--executable', 'unused', '--output', 'run'],
+                        env={**os.environ, 'PYTHONOPTIMIZE': level}, cwd=root,
+                        capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn('run with assertions enabled', result.stderr)
+                    self.assertNotIn('RESULT: PASS', result.stdout)
+                    self.assertFalse((Path(root) / 'run').exists())
+
     def boot(self, expected, services):
         with tempfile.TemporaryDirectory() as directory:
             node = fixture.NativeNode('/unused', Path(directory) / 'node',
