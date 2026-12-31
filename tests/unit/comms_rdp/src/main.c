@@ -239,6 +239,30 @@ static void open_listener(void)
 	zassert_ok(csp_bind(&listener, PORT));
 }
 
+ZTEST(comms_rdp, test_a_server_port_in_use_is_refused_and_can_be_tried_again)
+{
+	static csp_socket_t second;
+
+	zassert_equal(kfsw_csp_listen(&second, PORT, CSP_SO_CRC32REQ), -EADDRINUSE);
+	zassert_ok(csp_socket_close(&listener));
+	zassert_ok(kfsw_csp_listen(&second, PORT, CSP_SO_CRC32REQ));
+	zassert_equal(second.opts, CSP_SO_CRC32REQ);
+	csp_conn_t *client = csp_connect(CSP_PRIO_NORM, NODE, PORT, 0, CSP_O_CRC32);
+	csp_packet_t *packet = csp_buffer_get(0);
+
+	zassert_not_null(client);
+	zassert_not_null(packet);
+	packet->length = 1U;
+	csp_send(client, packet);
+	csp_conn_t *server = csp_accept(&second, 100);
+
+	zassert_not_null(server, "the reopened port took no connection");
+	csp_close(client);
+	csp_close(server);
+	zassert_ok(csp_socket_close(&second));
+	open_listener();
+}
+
 /* The connection must be refused cleanly, not lose a buffer on every try. */
 ZTEST(comms_rdp, test_connect_without_buffers_returns_every_buffer)
 {

@@ -55,6 +55,14 @@ ZTEST(comms_csp_state, test_rejects_operations_before_init)
 	zassert_equal(kfsw_csp_interface_stats_read(1, "KISS", 10, &stats), -ENETDOWN);
 }
 
+ZTEST(comms_csp_state, test_a_server_port_is_not_opened_before_init)
+{
+	csp_socket_t socket = {0};
+
+	zassert_equal(kfsw_csp_listen(&socket, 12U, CSP_SO_CRC32REQ), -EACCES);
+	zassert_is_null(socket.rx_queue);
+}
+
 ZTEST(comms_csp_state, test_hides_interfaces_and_routes_before_init)
 {
 	size_t interface_visits = 0U;
