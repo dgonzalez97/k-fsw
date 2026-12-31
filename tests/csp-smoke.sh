@@ -125,6 +125,11 @@ node1_pty="$(sed -n 's/^uart_1 connected to pseudotty: //p' \
 node2_pty="$(sed -n 's/^uart_1 connected to pseudotty: //p' \
     "$work_dir/node2.log" | head -1)"
 
+if [[ "$mode" == smoke ]]; then
+    python3 "$KFSW_REPO_DIR/tests/kiss-recovery.py" "$node1_pty" "$csp_version" ||
+        fail "node 1 did not recover at the next KISS delimiter"
+fi
+
 socat -d -d "$node1_pty,raw,echo=0" "$node2_pty,raw,echo=0" \
     >"$work_dir/socat.log" 2>&1 &
 bridge_pid=$!

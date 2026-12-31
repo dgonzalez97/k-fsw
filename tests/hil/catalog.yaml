@@ -1028,7 +1028,7 @@ tests:
     test: CSP Services Keep Their Remote Regression Checks
     purpose: >
       Runs the hosted two-node CSP smoke over a pseudo-terminal and checks
-      the remote parameter, file transfer, and log replies.
+      KISS recovery before the remote parameter, file transfer and log replies.
     tags: [software, csp, param, ftp, log]
     requirements: []  # no selection in k-fsw tests/requirements
     hardware: ["none"]
@@ -1037,14 +1037,14 @@ tests:
     preconditions:
       - "Hosted ground dependencies are available."
     evidence:
+      - "Each valid ping gets one reply after shared or doubled KISS delimiters."
       - "Pass marker CSP RESULT: PASS."
 
   - id: ground.csp1-params
     suite: Ground
     test: CSP 1 Nodes Exchange Remote Parameters
     purpose: >
-      Repeats the two-node smoke with CSP version 1 and checks the remote
-      parameter replies.
+      Checks KISS recovery and remote parameter replies with two CSP 1 nodes.
     tags: [software, csp1, csp, param]
     requirements: []  # no selection in k-fsw tests/requirements
     hardware: ["none"]
@@ -1053,6 +1053,7 @@ tests:
     preconditions:
       - "Hosted ground dependencies are available."
     evidence:
+      - "Each valid ping gets one reply after shared or doubled KISS delimiters."
       - "Pass marker CSP RESULT: PASS."
 
   - id: hk.beacon
