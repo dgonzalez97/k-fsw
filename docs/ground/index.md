@@ -598,6 +598,7 @@ with the PIN of the flight node (`CONFIG_KFSW_NODE_PIN` in the flight build):
 - changing the ground watchdog, `param set 2 ground_wtd_timeout 86400 <pin>`, or
   switching the limits, `param set 2 limits_enabled 0 <pin>`;
 - replacing the limits rules, `limits load 2 <pin> <file>`;
+- stopping a procedure, `fbo stop 2 <pin>`;
 - uploading firmware, `ftp put 2 <file> /firmware.bin <pin>`, and
   `fwu_lite flash 2 <pin>`.
 

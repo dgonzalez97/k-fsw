@@ -565,7 +565,8 @@ as in `csp reboot 2 1234 --retry`. See Scripts below. Remote commands need
 command socket requires a valid tag on the payload. The tag does not cover
 the source address. Radio encryption protects its own link. Every protected
 action needs the PIN of the node: reboot, Golden entry, firmware upload and
-activation, protected parameters, the limits rules and the clock. See @ref services.
+activation, protected parameters, the limits rules, the clock and stopping a
+procedure. See @ref services.
 
 ### Identifiers
 
@@ -608,6 +609,7 @@ the service's header.
 | 20 to 23 | `fbo_run`, `fbo_sched_add`, `fbo_sched_cancel`, `fbo_sched_clear` | `kfsw-services`, `fbo.h` |
 | 24 | `golden_enter` | `kfsw-services`, `golden.h`; registered by the composition |
 | 25 | `limits_load` | `kfsw-services`, `limits.h` |
+| 26 | `fbo_stop` | `kfsw-services`, `fbo.h` |
 | 40 to 43 | `gpredict_select`, `gpredict_enable`, `gpredict_park`, `gpredict_clear` | `kfsw-modules`, `gpredict.h` |
 | 64 | `temp_clear` | `kfsw-modules`, `temperature_sensor_example.h` |
 
@@ -749,7 +751,7 @@ the ground bridge.
 | Command | Arguments | Meaning |
 | --- | --- | --- |
 | `fbo run` | `<name>` | Run a procedure file |
-| `fbo stop` | none | Stop the running procedure |
+| `fbo stop` | none, or `<node> <pin>` | Stop the running procedure |
 | `fbo status` | none | Procedure, current line and counters |
 | `fbo sched add` | `<+s\|@utc> <node> "<command>"` | Release a command later |
 | `fbo sched cancel` | `<index>` | Cancel a scheduled entry |

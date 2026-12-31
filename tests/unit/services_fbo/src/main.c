@@ -140,7 +140,8 @@ static void *setup(void)
 		.commands = definitions,
 		.count = ARRAY_SIZE(definitions),
 	};
-	const struct kfsw_command_definition_set *sets[] = {&set, &kfsw_gndwdt_command_definitions};
+	const struct kfsw_command_definition_set *sets[] = {&set, &kfsw_gndwdt_command_definitions,
+							    &kfsw_fbo_command_definitions};
 	const struct flash_area *area;
 
 	zassert_ok(
@@ -436,6 +437,41 @@ ZTEST(services_fbo, test_exclusive_waits_refuse_ground_contact_until_expiry)
 	zassert_ok(kfsw_command_claim_get(&claim));
 	zassert_false(claim.held);
 	zassert_equal(feed(16U, KFSW_GNDWDT_FEED_WORD, KFSW_COMMAND_UNAVAILABLE), -EAGAIN);
+}
+
+static int stop_with(const char *pin, struct kfsw_command_result *result)
+{
+	const struct kfsw_command_source source = {.node = 16U, .via_csp = true};
+	const struct kfsw_command_arg arg = {.type = KFSW_COMMAND_TYPE_TEXT, .value.text = pin};
+
+	return kfsw_command_invoke_id(KFSW_COMMAND_ID_FBO_STOP, &arg, 1U, &source, result);
+}
+
+ZTEST(services_fbo, test_a_remote_stop_ends_an_exclusive_wait)
+{
+	const char *text = "on-error continue\nconcurrency exclusive\nwait 600\ncount\n";
+	struct kfsw_command_result result;
+	struct kfsw_fbo_status status;
+
+	write_procedure(text, strlen(text));
+	zassert_ok(kfsw_fbo_run("test"));
+	wait_after_line(2U);
+	zassert_equal(kfsw_command_invoke("count", NULL, 0U, &result), -EBUSY);
+	zassert_equal(stop_with("4321", &result), -EACCES);
+	zassert_equal(stop_with("", &result), -EACCES);
+	zassert_equal(result.status, KFSW_COMMAND_DENIED);
+	k_sleep(K_MSEC(20));
+	zassert_ok(kfsw_fbo_get_status(&status));
+	zassert_true(status.running, "a wrong pin stopped the procedure");
+
+	zassert_ok(stop_with("1234", &result), "%s", result.detail);
+	zassert_equal(strcmp(result.detail, "stopping=test"), 0, "%s", result.detail);
+	zassert_equal(completed(), -ECANCELED);
+	zassert_equal(atomic_get(&commands), 0);
+	zassert_ok(kfsw_command_invoke("count", NULL, 0U, &result));
+
+	zassert_ok(stop_with("1234", &result));
+	zassert_equal(strcmp(result.detail, "running=no"), 0, "%s", result.detail);
 }
 
 ZTEST(services_fbo, test_shared_waits_admit_only_valid_ground_contact)

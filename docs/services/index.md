@@ -233,9 +233,11 @@ the ring moved between the two passes.
 ## File based operations
 
 `fbo run <name>` runs the commands in a procedure file, `fbo stop` ends the
-run, and `fbo status` shows what it did. The file is
-`/procedures/<name>` under the FTP root, `/kfsw/ftp/procedures` on the node,
-so it is uploaded like any file:
+run, and `fbo status` shows what it did. `fbo stop 2 <pin>` ends the run on
+node 2, also while it waits or refuses other commands. A command that never
+returns cannot be stopped this way; `reboot` can still restart the node. The
+file is `/procedures/<name>` under the FTP root, `/kfsw/ftp/procedures` on the
+node, so it is uploaded like any file:
 
 ```text
 ftp put 2 /procedures/check-in.txt /procedures/check-in.txt
@@ -1342,6 +1344,17 @@ time the caller reads the reply. Handler execution time is not limited.
 The CSP server still serves one request at a time, so a running remote handler
 can delay accepting later requests.
 
+`reboot`, `golden_enter` and `fbo_stop` carry `KFSW_COMMAND_FLAG_NO_WAIT`: with
+the right PIN they run beside a handler that is still running, so one stuck in
+the shell, a procedure or a scheduled release cannot hold them back. A handler
+stuck on a remote request holds the CSP server itself, and then no remote command
+is read, not even `reboot`. The local shell can still restart the node; otherwise
+the ground watchdog does. A reset during a save is no worse than a power cut: the
+file keeps its old content until the new one is complete.
+
+An exclusive procedure refuses every command from elsewhere, except one with the
+right PIN. That one runs and counts as interleaved.
+
 An FBO line refused as `busy` reports a failure. A ticket remains usable
 if admission was refused before the handler ran. Once the handler runs,
 the server caches its result, including a `busy` result. A repeated EXECUTE
@@ -1367,7 +1380,7 @@ and no node is on a list. There is no session either: every request carries it.
 
 | Protected action | Where the PIN goes |
 | --- | --- |
-| `reboot`, `golden_enter`, `clock_set`, `limits_load` | First argument of the command |
+| `reboot`, `golden_enter`, `clock_set`, `limits_load`, `fbo_stop` | First argument of the command |
 | Remote write of a parameter with mode letter `a` | After the libparam queue |
 | Upload to `/firmware.bin` over FTP | After the options of the extended PUT |
 | FWU-lite activation and Golden replacement | Payload of the request |
@@ -1943,6 +1956,7 @@ again.
 Read `ground_wtd_cnt` before starting an exclusive procedure. An exclusive
 claim blocks external commands, including valid feeds, while the procedure
 waits. Each refused feed returns `busy` and leaves the countdown unchanged.
+`fbo stop <node> <pin>` ends the procedure and lets feeds in again.
 The procedure cannot renew its own countdown. A shared procedure allows a
 valid remote feed. An invalid feed still fails.
 

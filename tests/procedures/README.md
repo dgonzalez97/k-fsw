@@ -16,5 +16,6 @@ gets there with `ftp put <node> <local> /procedures/<name>`.
 `pass-plan.txt` is also what the bench scenario `tests/hil/fbo/pass-plan.sh`
 sends to a board over CAN, so the demo and the hardware test are the same file.
 
-`smoke.txt` and `utc-wait.txt` are test fixtures: they exercise each kind of
-line and the UTC wait, failures included, and are not examples.
+`smoke.txt`, `utc-wait.txt` and `exclusive-wait.txt` are test fixtures: they
+exercise each kind of line, the UTC wait and a procedure that must be stopped,
+failures included, and are not examples.

@@ -9,6 +9,8 @@
 #include <kfsw/services/command.h>
 #include <kfsw/services/fbo.h>
 
+#include "shell_command.h"
+
 static const char *entry_status(uint8_t status)
 {
 	switch (status) {
@@ -191,9 +193,16 @@ static int cmd_fbo_run(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_fbo_stop(const struct shell *sh, size_t argc, char **argv)
 {
-	ARG_UNUSED(argc);
-	ARG_UNUSED(argv);
+	/* The pin is checked on the node that runs the procedure. */
+	if (argc > 1) {
+		uint16_t node;
+		int result = kfsw_shell_parse_node(sh, argv[1], &node);
 
+		if (result != 0) {
+			return result;
+		}
+		return kfsw_shell_run_command(sh, node, "fbo_stop", argc - 2U, &argv[2]);
+	}
 	(void)kfsw_fbo_stop();
 	shell_print(sh, "stop requested");
 	return 0;
@@ -240,7 +249,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD(sched, &fbo_sched_commands, "Time-tagged queue: release a command later.",
 		  NULL),
 	SHELL_CMD_ARG(run, NULL, "Carry out a procedure: run <name>", cmd_fbo_run, 2, 0),
-	SHELL_CMD_ARG(stop, NULL, "Ask the running procedure to stop", cmd_fbo_stop, 1, 0),
+	SHELL_CMD_ARG(stop, NULL, "Stop the running procedure: stop or stop <node> <pin>",
+		      cmd_fbo_stop, 1, 3),
 	SHELL_CMD_ARG(status, NULL, "Show what a procedure has done", cmd_fbo_status, 1, 0),
 	SHELL_SUBCMD_SET_END);
 
