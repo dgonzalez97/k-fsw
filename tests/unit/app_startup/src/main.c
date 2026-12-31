@@ -95,6 +95,7 @@ uint16_t kfsw_system_app_report_ms(void)
 }
 
 const struct kfsw_command_definition_set kfsw_app_command_definitions;
+const struct kfsw_command_definition_set kfsw_storage_command_definitions;
 int kfsw_command_init(const struct kfsw_command_definition_set *const *sets, size_t count)
 {
 	ARG_UNUSED(sets);
