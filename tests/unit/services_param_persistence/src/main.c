@@ -43,6 +43,23 @@ static const uint8_t pre_refactor_snapshot[] = {
 	0x74, 0x65, 0x73, 0x74, 0x5f, 0x66, 0x6c, 0x6f, 0x61, 0x74, 0x40, 0x10, 0x00, 0x00,
 };
 
+/* Set to split each write, as a file system may, and to fail after the first part. */
+static size_t write_part;
+static int write_error;
+static unsigned int parts_written;
+
+ssize_t __real_fs_write(struct fs_file_t *file, const void *data, size_t size);
+ssize_t __wrap_fs_write(struct fs_file_t *file, const void *data, size_t size)
+{
+	if (write_part == 0U) {
+		return __real_fs_write(file, data, size);
+	}
+	if ((parts_written++ > 0U) && (write_error != 0)) {
+		return write_error;
+	}
+	return __real_fs_write(file, data, MIN(size, write_part));
+}
+
 static void erase_storage_partition(void)
 {
 	const struct flash_area *area;
@@ -629,6 +646,40 @@ ZTEST(param_persistence, test_unavailable_storage_and_save_failure_are_reported)
 	zassert_true(kfsw_param_persist_save() < 0, "save failure was not reported");
 	zassert_ok(fs_unlink(SNAPSHOT_DIRECTORY), "blocking file removal failed");
 	zassert_ok(fs_mkdir(SNAPSHOT_DIRECTORY), "snapshot directory recovery failed");
+}
+
+/* A save that stops half way must leave the last good snapshot in place. */
+ZTEST(param_persistence, test_an_interrupted_save_keeps_the_last_snapshot)
+{
+	struct kfsw_param_value value;
+	int result;
+
+	set_u8("param_autosave", 0U);
+	set_u8("log_level", 2U);
+	zassert_ok(kfsw_param_persist_save());
+	set_u8("log_level", 3U);
+	write_part = 16U;
+	write_error = -ENOSPC;
+	parts_written = 0U;
+	result = kfsw_param_persist_save();
+	write_error = 0;
+	write_part = 0U;
+	zassert_equal(result, -ENOSPC);
+	zassert_true(parts_written > 1U);
+	zassert_ok(kfsw_param_persist_load(), "the last snapshot was replaced");
+	zassert_ok(kfsw_param_get("log_level", &value));
+	zassert_equal(value.scalar.u8, 2U);
+
+	/* Short writes alone are normal: the rest follows. */
+	set_u8("log_level", 3U);
+	write_part = 16U;
+	result = kfsw_param_persist_save();
+	write_part = 0U;
+	zassert_ok(result);
+	set_u8("log_level", 2U);
+	zassert_ok(kfsw_param_persist_load(), "a snapshot written in parts is not whole");
+	zassert_ok(kfsw_param_get("log_level", &value));
+	zassert_equal(value.scalar.u8, 3U);
 }
 
 /*

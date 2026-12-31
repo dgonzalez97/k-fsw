@@ -31,6 +31,7 @@ class IcdSource(unittest.TestCase):
             commands = {row["name"]: row for row in ICD.collect_commands(workspace)}
         self.assertEqual(commands["reboot"]["authority"], "pin")
         self.assertEqual(commands["golden_enter"]["authority"], "pin")
+        self.assertEqual(commands["clock_set"]["authority"], "pin")
         self.assertEqual(commands["info"]["authority"], "-")
 
     def test_parameter_callbacks_imply_live_mode(self):

@@ -1051,7 +1051,7 @@
     },
     {
       "id": "KFSW-FWU-007",
-      "description": "Activate over FWU lite only with the PIN of the node, and over FTP only from an allowed ingress, independently of transport authentication and session ownership.",
+      "description": "Activate over FWU lite or FTP only with the PIN of the node, independently of the sending node, transport authentication and session ownership.",
       "parents": [
         {
           "document": "RFC 9124",
@@ -1075,7 +1075,7 @@
           "kind": "software",
           "test": "tests/unit/services_ftp_transfer/src/main.c",
           "suite": "services_ftp_transfer",
-          "case": "test_changed_ingress_cannot_activate_open_firmware"
+          "case": "test_firmware_needs_the_pin_and_not_a_known_node"
         },
         {
           "kind": "software",
@@ -1086,7 +1086,7 @@
         {
           "kind": "physical",
           "test": "none",
-          "reason": "Fwu / A Wrong PIN Or Ingress Cannot Activate A Verified Image: try lite activation with no PIN, a wrong PIN and another owner, and FTP activation from a denied ingress; prove refusal and no scheduling, then succeed."
+          "reason": "Fwu / A Wrong PIN Cannot Activate A Verified Image: try lite activation with no PIN, a wrong PIN and another owner, and an FTP firmware upload with no PIN and a wrong PIN; prove refusal and no scheduling, then succeed."
         }
       ]
     },
@@ -1621,7 +1621,7 @@
         {
           "kind": "software",
           "test": "none",
-          "reason": "fwu_authority.test_actor_proof_bound_to_operation: define authenticated actor-to-right binding and reject spoofed node/ingress claims; B041 node and ingress policy does not prove identity."
+          "reason": "fwu_authority.test_actor_proof_bound_to_operation: define authenticated actor-to-right binding and reject spoofed node/ingress claims; the node PIN does not prove identity."
         },
         {
           "kind": "physical",
@@ -1988,10 +1988,10 @@
         {
           "kind": "software",
           "test": "none",
-          "reason": "Not applicable: The selected image path has one signing authority and no co-signature installation rule; B041 ingress checks are not a second signature."
+          "reason": "Not applicable: The selected image path has one signing authority and no co-signature installation rule; the node PIN is not a second signature."
         }
       ],
-      "rationale": "The selected image path has one signing authority and no co-signature installation rule; B041 ingress checks are not a second signature."
+      "rationale": "The selected image path has one signing authority and no co-signature installation rule; the node PIN is not a second signature."
     },
     {
       "id": "KFSW-FWU-034",

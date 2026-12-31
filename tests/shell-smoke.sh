@@ -289,6 +289,22 @@ if [[ $(grep -Fc 'K-FSW status' "$capture_file") -ne 2 ]]; then
     exit 1
 fi
 
+# The list above can't tell one answer from an earlier one with the same text.
+# In order: Tab completion, get, set, get, get after defaults, get after load.
+values="$(tr -d '\r' <"$capture_file" | sed -n 's/^test_u32 = //p' | tr '\n' ' ')"
+if [[ "$values" != "42 42 1234 1234 42 1234 " ]]; then
+    echo "SHELL RESULT: FAIL"
+    echo "  test_u32 read back as: $values"
+    exit 1
+fi
+
+# Stored once by the good write and read back unchanged after the refused one.
+if [[ $(grep -Fc 'csp_route_table = "9/9 KISS"' "$capture_file") -ne 2 ]]; then
+    echo "SHELL RESULT: FAIL"
+    echo "  a refused route table changed the stored one"
+    exit 1
+fi
+
 # Both Tab and -h must show the transfer argument order.
 if [[ $(grep -Fc 'Download from a remote node: get <node> <remote> <local>' "$capture_file") -lt 2 ]]; then
     echo "SHELL RESULT: FAIL"

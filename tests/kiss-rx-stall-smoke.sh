@@ -133,19 +133,10 @@ try:
     if peer:
         assert 'success' not in exchange(peer, peer_log, 'csp ping 2')
 
-    try:
-        wait_until(lambda: node_log.read_text().count('@READY ') >= 2, node, timeout=6)
-    except AssertionError:
-        if node.poll() is not None:
-            raise
-        print('HOSTED WATCHDOG RESET: NOT VERIFIED (no reset observed)')
-        print(exchange(node, node_log, 'kernel thread resume ' + thread[1]))
-        time.sleep(1.3)
-        recovered, _ = status(node, node_log)
-        assert 'state: ok' in recovered and 'feeding: yes' in recovered, recovered
-    else:
-        print('HOSTED WATCHDOG RESET: PASS (second @BOOT and @READY)')
-        assert node_log.read_text().count('@BOOT ') >= 2
+    # The emulated watchdog has not been fed since the stall, so it must reset.
+    wait_until(lambda: node_log.read_text().count('@READY ') >= 2, node, timeout=6)
+    assert node_log.read_text().count('@BOOT ') >= 2
+    print('HOSTED WATCHDOG RESET: PASS (second @BOOT and @READY)')
     if peer:
         traffic(node, node_log, peer, peer_log)
     for line in node_log.read_text().splitlines():

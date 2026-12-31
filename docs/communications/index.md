@@ -719,14 +719,14 @@ requests remain available.
 The tag covers the payload. The CSP header, including the source node, is
 outside the tag. CRC32 only detects accidental corruption.
 
-Reboots, image activations and Golden entry need the PIN of the node
-(`CONFIG_KFSW_NODE_PIN`), which travels in clear text. The `KFSW_AUTHORITY_*`
-allowlists admit other protected actions by source node and link. Other
-commands have no per-node authorization. On port 0, a node drops CMP memory
-reads and writes and route changes, and takes a clock write only from an
-allowed source. Clock values must fit the signed 32-bit seconds field and
-use fewer than one billion nanoseconds. A failed clock write requires a
-readback to establish what the peer actually stored.
+Reboots, Golden entry, firmware uploads and activations, protected parameter
+writes and clock writes need the PIN of the node (`CONFIG_KFSW_NODE_PIN`), which
+travels in clear text. The number of the sending node does not matter. Other
+commands have no authorization. On port 0, a node drops CMP memory reads and
+writes, route changes and clock writes, which cannot carry a PIN; use
+`csp clock <node> sync <pin>`. Clock values must fit the signed 32-bit seconds
+field and use fewer than one billion nanoseconds. A failed clock write requires
+a readback to establish what the peer actually stored.
 
 Run `tools/host-tools.sh` with Rust installed to build `csp-kiss`, `csp-iperf`
 and `csp-ping-server`. The CSP 1 benchmark tests need the server next to
@@ -754,9 +754,8 @@ scheduling. The polling interval is **PROVISIONAL: 1 ms**, rounded to ticks.
 
 Run libcsp's `zmqproxy` with its XSUB endpoint on port 6000 and XPUB endpoint
 on port 7000. Each node needs a distinct `KFSW_CSP_ADDRESS` and the same CSP
-version. These TCP links provide no authentication or encryption; command
-admission still follows the authority policy: the node PIN for a reboot, and
-allowlists that include `ZMQ` by default.
+version. These TCP links provide no authentication or encryption; protected
+actions need the node PIN, as on any other link.
 
 The registered interface is always named `ZMQ`, visible in `csp interfaces`,
 `csp ifstat` and ingress provenance. The persistent `csp_route_table` can

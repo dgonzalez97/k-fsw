@@ -14,6 +14,7 @@
 
 #include "diagnostics/ftp_diagnostics.h"
 #include "shell_command.h"
+#include "shell_pin.h"
 #include "shell_remote.h"
 
 struct ftp_list_context {
@@ -111,7 +112,7 @@ static int print_ftp_error(const struct shell *sh, const char *operation, uint16
 		shell_error(sh, "FTP %s %u: operation unsupported by this node or peer", operation,
 			    node);
 	} else if (result == -EACCES) {
-		shell_error(sh, "FTP %s %u %s: authority refused or service/storage not ready",
+		shell_error(sh, "FTP %s %u %s: pin missing or wrong, or service/storage not ready",
 			    operation, node, path);
 	} else if (kfsw_shell_no_answer(result)) {
 		char what[16];
@@ -246,8 +247,17 @@ static int cmd_ftp_transfer(const struct shell *sh, size_t argc, char **argv, bo
 	if (result != 0) {
 		return result;
 	}
-	if (argc == 6U || (upload && argc > 5U)) {
-		shell_error(sh, "A range needs both an offset and a length, and only for get");
+	/* A gap has at most three digits, so four characters are a pin. */
+	if (upload && (argc > 4U) &&
+	    ((argc > 5U) || (strlen(argv[argc - 1U]) == KFSW_AUTHORITY_PIN_SIZE))) {
+		options.pin = argv[--argc];
+		result = kfsw_shell_take_pin(sh, KFSW_AUTHORITY_ACTIVATION, options.pin);
+		if (result != 0) {
+			return result;
+		}
+	}
+	if (argc == 6U) {
+		shell_error(sh, "A range needs both an offset and a length");
 		return -EINVAL;
 	}
 	for (size_t i = 4U; i < argc; i++) {
@@ -263,7 +273,8 @@ static int cmd_ftp_transfer(const struct shell *sh, size_t argc, char **argv, bo
 	options.range = argc == 7U;
 	options.offset = values[1];
 	options.length = values[2];
-	return ftp_transfer(sh, upload, node, argv[2], argv[3], argc > 4U ? &options : NULL);
+	return ftp_transfer(sh, upload, node, argv[2], argv[3],
+			    (argc > 4U || options.pin != NULL) ? &options : NULL);
 }
 
 static int cmd_ftp_get(const struct shell *sh, size_t argc, char **argv)
@@ -349,8 +360,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD_ARG(ls, NULL, "List a directory: ls [node] [path]", cmd_ftp_ls, 1, 2),
 	SHELL_CMD_ARG(mkdir, NULL, "Create a directory: mkdir [node] <path>", cmd_ftp_mkdir, 2,
 		      1),
-	SHELL_CMD_ARG(put, NULL, "Upload to a remote node: put <node> <local> <remote> [gap_ms]",
-		      cmd_ftp_put, 4, 1),
+	SHELL_CMD_ARG(put, NULL, "Upload to a remote node: put <node> <local> <remote> [gap_ms] [pin]",
+		      cmd_ftp_put, 4, 2),
 	SHELL_CMD_ARG(rm, NULL, "Remove a file or empty directory: rm [node] <path>", cmd_ftp_rm,
 		      2, 1),
 	SHELL_CMD_ARG(status, NULL, "status [node] <client|server>", cmd_ftp_status, 2, 1),

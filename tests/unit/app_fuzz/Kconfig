@@ -1,0 +1,24 @@
+config KFSW_FUZZ_SEED
+	int "Seed of the first round"
+	default 1
+
+config KFSW_FUZZ_PACKETS
+	int "Packets sent to the services"
+	default 6000
+
+config KFSW_FUZZ_TRANSFERS
+	int "File transfer conversations"
+	default 300
+
+config KFSW_FUZZ_FILES
+	int "Damaged files given to each loader"
+	default 150
+
+config KFSW_FUZZ_CHECK_EVERY
+	int "Inputs between two checks that every service answers"
+	default 250
+
+config KFSW_FUZZ_TRACE
+	bool "Print every input before it is used"
+
+rsource "../../../app/Kconfig"

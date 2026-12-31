@@ -51,7 +51,7 @@ static struct {
 	int send_result;
 	bool ready;
 	bool legacy_rejection;
-	uint8_t sent_options[KFSW_FTP_OPTIONS_SIZE];
+	uint8_t sent_options[KFSW_FTP_OPTIONS_PIN_SIZE];
 
 	/* 0 makes the peer echo the id it was asked with, as a real one does.
 	 * A case that wants them to disagree sets this instead.
@@ -102,8 +102,9 @@ int __wrap_kfsw_ftp_link_send(struct kfsw_ftp_link *link, const struct kfsw_ftp_
 	if (link_fake.sends < MAX_SCRIPTED) {
 		link_fake.sent[link_fake.sends] = *message;
 	}
-	if (message->data_size == KFSW_FTP_OPTIONS_SIZE && link_fake.sends == 0) {
-		memcpy(link_fake.sent_options, message->data, KFSW_FTP_OPTIONS_SIZE);
+	if (message->data_size >= KFSW_FTP_OPTIONS_SIZE && link_fake.sends == 0) {
+		memcpy(link_fake.sent_options, message->data,
+		       MIN(message->data_size, sizeof(link_fake.sent_options)));
 	}
 	if (link_fake.legacy_rejection) {
 		uint8_t wire[KFSW_FTP_PROTOCOL_HEADER_SIZE + KFSW_FTP_MAX_PATH_SIZE +
@@ -850,6 +851,28 @@ ZTEST(kfsw_ftp_client_link, test_invalid_options_do_not_open_connections)
 	zassert_equal(kfsw_ftp_put_ex(PEER_NODE, UPLOAD_LOCAL, UPLOAD_REMOTE, &options, &result),
 		      -EINVAL);
 	zassert_equal(link_fake.connects, 0);
+}
+
+ZTEST(kfsw_ftp_client_link, test_pin_follows_the_options_and_only_in_an_upload)
+{
+	struct kfsw_ftp_options options = {.pin = "1234"};
+	struct kfsw_ftp_transfer_result result;
+
+	write_local_file(UPLOAD_LOCAL, 8);
+	/* A node from before the PIN refuses the longer payload. */
+	peer_will_reply(KFSW_FTP_OP_PUT_RESULT, KFSW_FTP_STATUS_INVALID_REQUEST);
+	zassert_equal(kfsw_ftp_put_ex(PEER_NODE, UPLOAD_LOCAL, UPLOAD_REMOTE, &options, &result),
+		      -EBADMSG);
+	zassert_equal(link_fake.sent[0].opcode, KFSW_FTP_OP_PUT_EXT_REQUEST);
+	zassert_equal(link_fake.sent[0].data_size, KFSW_FTP_OPTIONS_PIN_SIZE);
+	zassert_mem_equal(link_fake.sent_options + KFSW_FTP_OPTIONS_SIZE, "1234", 4U);
+	zassert_equal(link_fake.sends, 1);
+	zassert_equal(kfsw_ftp_get_ex(PEER_NODE, "/range", DOWNLOAD_LOCAL, &options, &result),
+		      -EINVAL);
+	options.pin = "123";
+	zassert_equal(kfsw_ftp_put_ex(PEER_NODE, UPLOAD_LOCAL, UPLOAD_REMOTE, &options, &result),
+		      -EINVAL);
+	zassert_equal(link_fake.sends, 1);
 }
 
 ZTEST(kfsw_ftp_client_link, test_paced_upload_uses_extended_opcode_and_keeps_resume)

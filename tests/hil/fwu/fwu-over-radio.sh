@@ -88,6 +88,22 @@ wait_for_output()
 	return 1
 }
 
+# The same, but only in what the file gained after its first $2 bytes.
+wait_for_new_output()
+{
+	local file="$1" start="$2" expected="$3" pid="$4" limit="${5:-600}"
+	local waited=0
+
+	while [[ "$waited" -lt "$limit" ]]; do
+		tail -c "+$((start + 1))" "$file" 2>/dev/null | grep -aF "$expected" >/dev/null &&
+			return 0
+		kill -0 "$pid" 2>/dev/null || return 1
+		sleep 1
+		waited=$((waited + 1))
+	done
+	return 1
+}
+
 # Wait until the node answers after a reboot; the first request can time out.
 wait_for_link()
 {
@@ -280,8 +296,10 @@ wait_for_output "$work_dir/ground.log" \
 	"Node $FLIGHT_NODE activation accepted; swap scheduled: yes" "$ground_pid" 120 || \
 	fail "the node did not schedule a swap"
 
+# The first boot already printed @READY, so only a later one counts.
+console_size="$(stat -c %s "$work_dir/nucleo.log")"
 printf '%s\r' "reboot ${KFSW_REBOOT_PIN:-1234}" >"$debug_serial"
-wait_for_output "$work_dir/nucleo.log" "@READY " "$debug_capture_pid" 180 || \
+wait_for_new_output "$work_dir/nucleo.log" "$console_size" "@READY " "$debug_capture_pid" 180 || \
 	fail "the node did not come back after the swap"
 sleep 5
 

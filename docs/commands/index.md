@@ -222,7 +222,7 @@ counters.
 | `csp counters` | `[clear]` | libcsp error counters; see @ref communications |
 | `csp debug` | `[on\|off]` | Log every packet in and out |
 | `csp rdp` | `[0..2]` | RDP trace detail |
-| `csp clock` | `[set <utc>]` or `<node> [sync]` | Read or set wall time |
+| `csp clock` | `[set <utc>]` or `<node> [sync [pin]]` | Read or set wall time; another K-FSW node takes this one's time only with its PIN |
 | `csp reboot` | `<node> <pin> [--retry]` | Restart a node |
 
 ```text
@@ -291,7 +291,8 @@ The ticket is zero unless the command ends in `--retry`.
 The pin has four digits and is set in the build with `CONFIG_KFSW_NODE_PIN`
 (`1234` by default, for testing; `0000` is refused by the build). It cannot be read or changed at run time. It is text, so
 `0007` doesn't match `7`. Any node that quotes it may restart this one. It
-travels in clear text, so anyone listening on the link can learn it.
+travels in clear text, so anyone listening on the link can learn it. The shell
+history keeps stars in its place.
 
 After a restart the boot table shows why the previous run ended, on a node with
 `CONFIG_KFSW_LASTWORDS` (the NUCLEO-L496ZG and the Pico W):
@@ -415,8 +416,17 @@ kfsw:~$ param set 2 log_level 9
 param set: node 2 refused the value '9'
 ```
 
-`refused write (activation authority)` instead means that this node may not
-write that parameter; see @ref ground.
+Parameters with mode letter `a` need the PIN of the node after the value, from
+any node:
+
+```text
+kfsw:~$ param set 2 boot_confirmed 1
+param set: boot_confirmed is protected; end the line with the pin of node 2
+kfsw:~$ param set 2 boot_confirmed 1 4321
+param set: node 2 refused write (wrong pin)
+kfsw:~$ param set 2 boot_confirmed 1 1234
+2:boot_confirmed = 1
+```
 
 Check the remote log for the reason. Older firmware may drop rejected writes
 without replying. In that case the ground station prints `did not answer`.
@@ -553,9 +563,9 @@ command IDs. A remote request that changes the node can end in `--retry`,
 as in `csp reboot 2 1234 --retry`. See Scripts below. Remote commands need
 `CONFIG_KFSW_COMMAND_CSP`. With `CONFIG_KFSW_CSP_HMAC_REQUIRE` enabled, the
 command socket requires a valid tag on the payload. The tag does not cover
-the source address. Radio encryption protects its own link. Reboots,
-activations and Golden entry need the node PIN. The `KFSW_AUTHORITY_*`
-allowlists cover the other protected actions. See @ref services.
+the source address. Radio encryption protects its own link. Every protected
+action needs the PIN of the node: reboot, Golden entry, firmware upload and
+activation, protected parameters and the clock. See @ref services.
 
 ### Identifiers
 

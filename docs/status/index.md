@@ -102,8 +102,8 @@ Levers, each measured on its own against the `716e8b5` image:
 - Routes are fixed once the CSP router starts; a saved route table applies at
   the next boot. There is no automatic failover.
 - Optional radio encryption authenticates packets and rejects wire replays.
-  On other links the node PIN and the ingress allowlists guard the protected
-  actions, and neither authenticates the sender. Legacy commands can run twice if
+  On other links the node PIN guards the protected actions. It travels in clear
+  and does not authenticate the sender. Legacy commands can run twice if
   resent. A request sent with `--retry` suppresses duplicates within one
   invocation; starting it again is a new operation.
 - The ordinary event ring and retained reset notes are held in RAM. The

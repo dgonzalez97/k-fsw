@@ -23,6 +23,14 @@
 /* The simulated part writes in 8-byte blocks, as the real one does. */
 #define WRITE_BLOCK 8U
 
+static int read_error;
+
+int __real_flash_area_read(const struct flash_area *area, off_t offset, void *data, size_t size);
+int __wrap_flash_area_read(const struct flash_area *area, off_t offset, void *data, size_t size)
+{
+	return read_error != 0 ? read_error : __real_flash_area_read(area, offset, data, size);
+}
+
 static void write_image(uint8_t area_id, uint32_t offset, uint8_t fill)
 {
 	const struct flash_area *area;
@@ -81,6 +89,7 @@ static void reset_regions(void *fixture)
 {
 	ARG_UNUSED(fixture);
 
+	read_error = 0;
 	memset(kfsw_scrub_references, 0, sizeof(uint32_t) * KFSW_SCRUB_REGIONS);
 	erase_region(SLOT0_ID);
 	erase_region(SLOT1_ID);
@@ -232,6 +241,92 @@ ZTEST(scrub, test_a_sweep_counts_and_timestamps_itself)
 
 	zassert_equal(after.sweeps, before.sweeps + 1U);
 	zassert_equal(after.regions, 2U, "slot0 and slot1, not golden");
+}
+
+ZTEST(scrub, test_an_unreadable_image_is_a_change_and_never_a_reference)
+{
+	struct kfsw_scrub_result result;
+	struct kfsw_scrub_status before;
+	struct kfsw_scrub_status after;
+	uint32_t reference;
+
+	write_image(SLOT0_ID, 0U, 0xA5U);
+	zassert_ok(kfsw_scrub_learn(KFSW_SCRUB_SLOT0));
+	reference = kfsw_scrub_references[KFSW_SCRUB_SLOT0];
+	zassert_ok(kfsw_scrub_get_status(&before));
+	read_error = -EIO;
+	result = sweep(KFSW_SCRUB_SLOT0);
+	zassert_equal(result.state, KFSW_SCRUB_UNREADABLE, "state %u", result.state);
+	zassert_equal(kfsw_scrub_learn(KFSW_SCRUB_SLOT0), -EIO);
+	zassert_equal(kfsw_scrub_references[KFSW_SCRUB_SLOT0], reference);
+	zassert_ok(kfsw_scrub_get_status(&after));
+	zassert_equal(after.mismatches, before.mismatches + 1U);
+	read_error = 0;
+	result = sweep(KFSW_SCRUB_SLOT0);
+	zassert_equal(result.state, KFSW_SCRUB_OK, "state %u", result.state);
+}
+
+ZTEST(scrub, test_an_empty_region_is_never_a_reference)
+{
+	kfsw_scrub_references[KFSW_SCRUB_SLOT0] = 7U;
+	zassert_equal(kfsw_scrub_learn(KFSW_SCRUB_SLOT0), -ENOENT);
+	zassert_equal(kfsw_scrub_references[KFSW_SCRUB_SLOT0], 7U);
+}
+
+ZTEST(scrub, test_a_size_past_the_slot_is_not_read)
+{
+	const struct flash_area *area;
+	uint8_t header[IMAGE_HEADER_BYTES] = {0};
+	struct kfsw_scrub_result result;
+
+	zassert_ok(flash_area_open(SLOT0_ID, &area));
+	sys_put_le32(IMAGE_HEADER_MAGIC, header);
+	sys_put_le16(IMAGE_HEADER_BYTES, &header[8]);
+	sys_put_le32(area->fa_size - IMAGE_HEADER_BYTES + 1U, &header[12]);
+	zassert_ok(flash_area_write(area, 0, header, sizeof(header)));
+	flash_area_close(area);
+	result = sweep(KFSW_SCRUB_SLOT0);
+	zassert_equal(result.state, KFSW_SCRUB_EMPTY, "state %u", result.state);
+}
+
+ZTEST(scrub, test_damage_after_learning_again_is_counted_again)
+{
+	struct kfsw_scrub_status before;
+	struct kfsw_scrub_status after;
+
+	write_image(SLOT0_ID, 0U, 0xA5U);
+	zassert_ok(kfsw_scrub_learn(KFSW_SCRUB_SLOT0));
+	zassert_ok(kfsw_scrub_get_status(&before));
+	clear_one_block(SLOT0_ID, IMAGE_HEADER_BYTES + WRITE_BLOCK);
+	(void)sweep(KFSW_SCRUB_SLOT0);
+	zassert_ok(kfsw_scrub_learn(KFSW_SCRUB_SLOT0));
+	clear_one_block(SLOT0_ID, IMAGE_HEADER_BYTES + (2U * WRITE_BLOCK));
+	(void)sweep(KFSW_SCRUB_SLOT0);
+	zassert_ok(kfsw_scrub_get_status(&after));
+	zassert_equal(after.mismatches, before.mismatches + 2U);
+}
+
+ZTEST(scrub, test_the_periodic_sweep_runs_until_stopped)
+{
+	struct kfsw_scrub_status before;
+	struct kfsw_scrub_status after;
+
+	zassert_equal(kfsw_scrub_stop(), -EALREADY);
+	zassert_ok(kfsw_scrub_get_status(&before));
+	zassert_ok(kfsw_scrub_start());
+	zassert_equal(kfsw_scrub_start(), -EALREADY);
+	zassert_ok(kfsw_scrub_get_status(&after));
+	zassert_true(after.running);
+	zassert_equal(after.sweeps, before.sweeps + 1U, "the first sweep must not wait");
+	k_sleep(K_MSEC((3 * CONFIG_KFSW_SCRUB_PERIOD_MS) + (CONFIG_KFSW_SCRUB_PERIOD_MS / 2)));
+	zassert_ok(kfsw_scrub_get_status(&after));
+	zassert_equal(after.sweeps, before.sweeps + 4U);
+	zassert_ok(kfsw_scrub_stop());
+	zassert_equal(kfsw_scrub_stop(), -EALREADY);
+	k_sleep(K_MSEC(2 * CONFIG_KFSW_SCRUB_PERIOD_MS));
+	zassert_ok(kfsw_scrub_get_status(&after));
+	zassert_false(after.running);
+	zassert_equal(after.sweeps, before.sweeps + 4U);
 }
 
 ZTEST_SUITE(scrub, NULL, NULL, reset_regions, NULL, NULL);

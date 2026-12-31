@@ -13,6 +13,7 @@
 #if CONFIG_KFSW_PARAM_CSP
 #include <kfsw/comms/csp.h>
 
+#include "shell_pin.h"
 #include "shell_remote.h"
 #endif
 
@@ -490,6 +491,14 @@ static int cmd_param_set(const struct shell *sh, size_t argc, char **argv)
 	int result;
 
 #if CONFIG_KFSW_PARAM_CSP
+	const char *pin = (argc > 4U) ? argv[4] : NULL;
+
+	if (pin != NULL) {
+		result = kfsw_shell_take_pin(sh, KFSW_AUTHORITY_ACTIVATION, pin);
+		if (result != 0) {
+			return result;
+		}
+	}
 	if (argc == 3U) {
 		name = argv[1];
 		text = argv[2];
@@ -535,10 +544,17 @@ static int cmd_param_set(const struct shell *sh, size_t argc, char **argv)
 	}
 #if CONFIG_KFSW_PARAM_CSP
 	else {
-		result = kfsw_param_remote_set(node, name, &value);
+		result = kfsw_param_remote_set_pin(node, name, &value, pin);
 		if (result == -EPERM) {
-			shell_error(sh, "param set: node %u refused write (activation authority)",
-				    node);
+			if (pin == NULL) {
+				shell_error(sh,
+					    "param set: %s is protected; end the line with the "
+					    "pin of node %u",
+					    name, node);
+			} else {
+				shell_error(sh, "param set: node %u refused write (wrong pin)",
+					    node);
+			}
 			return result;
 		}
 		if (result == -ERANGE) {
@@ -974,7 +990,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 #endif
 	SHELL_CMD_ARG(set, NULL,
 #if CONFIG_KFSW_PARAM_CSP
-		      "Set local or remote value: set [node] <name> <value>", cmd_param_set, 3, 1),
+		      "Set local or remote value: set [node] <name> <value> [pin]",
+		      cmd_param_set, 3, 2),
 #else
 		      "Set a local value: set <name> <value>", cmd_param_set, 3, 0),
 #endif

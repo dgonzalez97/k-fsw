@@ -304,7 +304,7 @@ def run_test(arguments, output):
         record_phase(output, phases, "baseline", confirmed=True, **baseline)
 
         print("CAN FWU: FTP upload and readback", flush=True)
-        ground.run(f"ftp put {FLIGHT} /candidate.bin /firmware.bin", ": PASS",
+        ground.run(f"ftp put {FLIGHT} /candidate.bin /firmware.bin {arguments.reboot_pin}", ": PASS",
                    timeout=600)
         board.run("fwu status", "swap_scheduled: yes")
         read_slot(ground, 2, "/readback.bin")
@@ -375,7 +375,7 @@ def main():
     parser.add_argument("--revision", required=True, help="Candidate CSP revision")
     parser.add_argument("--serial", required=True, help="ST-LINK /dev/serial/by-id path")
     parser.add_argument("--board-prompt", default="kfsw:~$ ")
-    parser.add_argument("--reboot-pin", default="1234", help="Board reboot PIN (default: 1234)")
+    parser.add_argument("--reboot-pin", default="1234", help="PIN of the board (default: 1234)")
     parser.add_argument("--stack-check", action="store_true", help="Read PARAM and stack margins on the confirmed candidate")
     parser.add_argument("--interface", default="can0")
     parser.add_argument("--output", type=Path, required=True, help="New directory for logs and readbacks")

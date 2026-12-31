@@ -382,7 +382,7 @@ def main():
             " `b` write applied at next boot (without `b`, applied immediately),"
             " `c` operator configuration, `i` system identity, `d` diagnostic,"
             " `o` owner persists it, `l` applied live, `n` local writes only,"
-            " `a` remote writes require activation authority.",
+            " `a` remote writes need the PIN of the node.",
             "",
             render(rows),
             render_commands(registry),
@@ -814,10 +814,7 @@ def collect_commands(workspace):
                             "args": (fields.get("arg_count") or "0").rstrip("U"),
                             "mutating": "MUTATING" in (fields.get("flags") or ""),
                             "authority": (
-                                "pin" if "FLAG_PIN" in (fields.get("flags") or "") else
-                                fields.get("authority", "KFSW_AUTHORITY_IRREVERSIBLE")
-                                .strip().removeprefix("KFSW_AUTHORITY_").lower()
-                                if "IRREVERSIBLE" in (fields.get("flags") or "") else "-"
+                                "pin" if "FLAG_PIN" in (fields.get("flags") or "") else "-"
                             ),
                             "file": where,
                             "guard": guard_at(text, offset_in_file + position),
@@ -832,9 +829,9 @@ def render_commands(rows):
         "What a ground station or another node can ask this one to run over CSP. "
         "`Claim` marks a command that changes something and may only be sent by a "
         "caller that already holds the right to. "
-        "`Authority` is `pin` when the first argument is the PIN of the node, and otherwise names the configured ingress policy for an irreversible effect. "
+        "`Authority` is `pin` when the first argument is the PIN of the node, which any node may quote. "
         "See [command authority](services/index.md#authority-for-irreversible-commands) "
-        "for defaults, refusal telemetry and outcome reconciliation."
+        "for the rule, refusal telemetry and outcome reconciliation."
     )
     out.append("")
     out.append("| ID | Command | Args | Claim | Authority | What it does | Built when | Defined in |")

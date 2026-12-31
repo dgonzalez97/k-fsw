@@ -22,6 +22,10 @@
 #include <kfsw/services/journal.h>
 #endif
 
+#if CONFIG_KFSW_CSP
+#include <kfsw/comms/csp.h>
+#endif
+
 #if CONFIG_KFSW_PARAM
 #include "../parameters/tables.h"
 #endif
@@ -56,6 +60,7 @@
 #define KFSW_COMMAND_ID_JOURNAL_TIME 11U
 #define KFSW_COMMAND_ID_JOURNAL_ADMISSION 12U
 #define KFSW_COMMAND_ID_JOURNAL_RETENTION 13U
+#define KFSW_COMMAND_ID_CLOCK_SET 14U
 
 /* Give the reply time to leave before the reset takes the link down. */
 #define KFSW_COMMAND_REBOOT_DELAY_MS 500U
@@ -95,6 +100,41 @@ static int command_info(const struct kfsw_command_arg *args, size_t arg_count,
 	result->status = KFSW_COMMAND_OK;
 	return 0;
 }
+
+#if CONFIG_KFSW_CSP
+/* The pin, seconds since 1970 UTC and nanoseconds. */
+static const enum kfsw_command_type clock_set_args[] = {
+	KFSW_COMMAND_TYPE_TEXT, KFSW_COMMAND_TYPE_U32, KFSW_COMMAND_TYPE_U32};
+
+static int command_clock_set(const struct kfsw_command_arg *args, size_t arg_count,
+			     const struct kfsw_command_source *source,
+			     struct kfsw_command_result *result)
+{
+	const uint32_t seconds = args[1].value.u32;
+	const struct kfsw_csp_clock clock = {
+		.seconds = (int32_t)seconds,
+		.nanoseconds = args[2].value.u32,
+	};
+	int outcome;
+
+	ARG_UNUSED(arg_count);
+	if ((seconds > INT32_MAX) || !kfsw_csp_clock_is_set(&clock) ||
+	    (clock.nanoseconds >= NSEC_PER_SEC)) {
+		result->status = KFSW_COMMAND_INVALID_ARGUMENT;
+		(void)snprintf(result->detail, sizeof(result->detail), "not a usable time");
+		return -EINVAL;
+	}
+	outcome = kfsw_csp_clock_set(&clock);
+	if (outcome != 0) {
+		result->status = KFSW_COMMAND_FAILED;
+		(void)snprintf(result->detail, sizeof(result->detail), "clock set: %d", outcome);
+		return outcome;
+	}
+	kfsw_log_info("Clock set by node %u", source->node);
+	(void)snprintf(result->detail, sizeof(result->detail), "utc=%" PRIu32, seconds);
+	return 0;
+}
+#endif
 
 #if CONFIG_REBOOT
 static void reboot_work_handler(struct k_work *work)
@@ -576,6 +616,19 @@ static const struct kfsw_command_definition app_commands[] = {
 		.arg_count = 1U,
 		.arg_types = hk_clear_args,
 		.handler = command_hk_clear,
+	},
+#endif
+#if CONFIG_KFSW_CSP
+	{
+		.id = KFSW_COMMAND_ID_CLOCK_SET,
+		.name = "clock_set",
+		.help = "Set this node's clock: clock_set <pin> <utc seconds> <nanoseconds>.",
+		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE |
+			 KFSW_COMMAND_FLAG_PIN,
+		.authority = KFSW_AUTHORITY_IRREVERSIBLE,
+		.arg_count = 3U,
+		.arg_types = clock_set_args,
+		.handler = command_clock_set,
 	},
 #endif
 #if CONFIG_KFSW_GOLDEN || CONFIG_ARCH_POSIX

@@ -838,9 +838,10 @@ tests:
     suite: Ground-Services
     test: Ground Parameters And Remote Housekeeping Keep Their Reply Checks
     purpose: >
-      Checks parameter writes, read-only and range rejection, and remote
-      housekeeping definition, collection, and missing-report refusal on
-      the hosted ground.
+      Checks parameter writes, read-only and range rejection, protected
+      parameter and clock writes with the right PIN, a wrong one and none,
+      and remote housekeeping definition, collection, and missing-report
+      refusal on the hosted ground.
     tags: [software, ground, ground-services, param, hk]
     requirements: []  # no selection in k-fsw tests/requirements
     hardware: ["none"]

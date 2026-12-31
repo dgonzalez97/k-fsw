@@ -127,6 +127,7 @@ static void expect_refused(const char *text, uint16_t line, const char *reason)
 static void *setup(void)
 {
 	static const enum kfsw_command_type level_args[] = {KFSW_COMMAND_TYPE_U32};
+	static const enum kfsw_command_type pin_args[] = {KFSW_COMMAND_TYPE_TEXT};
 	static const struct kfsw_command_definition definitions[] = {
 		{.id = 1, .name = "count", .handler = handler},
 		{
@@ -138,7 +139,9 @@ static void *setup(void)
 		},
 		{.id = 3,
 		 .name = "restart",
-		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE | KFSW_COMMAND_FLAG_PIN,
+		 .arg_count = 1,
+		 .arg_types = pin_args,
 		 .handler = handler},
 	};
 	static const struct kfsw_command_definition_set commands_set = {
@@ -233,7 +236,7 @@ ZTEST(limits, test_an_action_that_is_not_a_command_is_a_parse_error)
 {
 	expect_refused("t_counter > 1 1 0 selfdestruct\n", 1U,
 		       "action is not a registered command");
-	expect_refused("t_counter > 1 1 0 restart\n", 1U,
+	expect_refused("t_counter > 1 1 0 restart 1234\n", 1U,
 		       "a rule cannot release that command on this node");
 	expect_refused("t_counter > 1 1 0 level\n", 1U,
 		       "action argument is missing or of the wrong type");

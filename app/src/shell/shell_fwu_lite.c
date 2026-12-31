@@ -8,6 +8,7 @@
 #include <kfsw/services/fwu.h>
 #include <kfsw/services/fwu_lite.h>
 
+#include "shell_pin.h"
 #include "shell_remote.h"
 
 static void print_status(const struct shell *sh, const struct kfsw_fwu_status *status)
@@ -133,6 +134,12 @@ static int cmd_flash(const struct shell *sh, size_t argc, char **argv)
 	uint16_t node;
 	int result;
 
+	if (argc > 2U) {
+		result = kfsw_shell_take_pin(sh, KFSW_AUTHORITY_ACTIVATION, argv[2]);
+		if (result != 0) {
+			return result;
+		}
+	}
 	result = resolve_transfer(sh, argv[1], &node, &status);
 	if (result == 0) {
 		const struct kfsw_fwu_handle handle = status.handle;
@@ -163,7 +170,15 @@ static int cmd_golden(const struct shell *sh, size_t argc, char **argv)
 {
 	struct kfsw_fwu_status status;
 	uint16_t node;
-	int result = resolve_transfer(sh, argv[1], &node, &status);
+	int result;
+
+	if (argc > 2U) {
+		result = kfsw_shell_take_pin(sh, KFSW_AUTHORITY_ACTIVATION, argv[2]);
+		if (result != 0) {
+			return result;
+		}
+	}
+	result = resolve_transfer(sh, argv[1], &node, &status);
 	if (result == 0) {
 		const struct kfsw_fwu_handle handle = status.handle;
 		result = kfsw_fwu_lite_remote_golden(node, &handle, (argc > 2U) ? argv[2] : NULL,

@@ -166,9 +166,12 @@ if grep -aq "event " "$work_dir/nucleo.log"; then
 fi
 
 banner "Recovered and rearmed"
+# The answers from before the reset also say running, so read only new output.
+console_size="$(stat -c %s "$work_dir/nucleo.log")"
 send "watchdog status"
 sleep 1
-[[ "$(field state)" == "running" ]] || \
+tail -c "+$((console_size + 1))" "$work_dir/nucleo.log" | tr -d '\r' |
+	grep -a '^state: running$' >/dev/null || \
 	fail "the watchdog did not rearm after the reset"
 
 printf '\nWATCHDOG HIL: PASS build=%s timeout=%sms survived=%ss cause=watchdog\n' \

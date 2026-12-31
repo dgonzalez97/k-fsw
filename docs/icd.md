@@ -4,7 +4,7 @@ ICD version 2 (`KFSW_ICD_VERSION`, readable on a node as `param_icd_version`). A
 
 Every shell command, remote command and parameter the sources define. Read from the sources and not from a running image, so an interface a particular configuration switches off is still described. The `Built when` column names the condition that has to hold for it to be in an image.
 
-Mode letters: `r` read only, `w` writable, `p` kept across a reset, `b` write applied at next boot (without `b`, applied immediately), `c` operator configuration, `i` system identity, `d` diagnostic, `o` owner persists it, `l` applied live, `n` local writes only, `a` remote writes require activation authority.
+Mode letters: `r` read only, `w` writable, `p` kept across a reset, `b` write applied at next boot (without `b`, applied immediately), `c` operator configuration, `i` system identity, `d` diagnostic, `o` owner persists it, `l` applied live, `n` local writes only, `a` remote writes need the PIN of the node.
 
 ## Shell commands
 
@@ -30,7 +30,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `comms uhf status` | 0 | Show configured UHF radio identity and status. | always | `kfsw-modules/radio-uhf/src/radio_uhf.c` |
 | `csp` | - | CSP commands. | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp ifstat` | 2 | Read remote counters: ifstat &lt;node&gt; &lt;interface&gt; | always | `k-fsw/app/src/shell/shell_csp.c` |
-| `csp clock` | 0-2 | Time: clock [set &lt;utc&gt;\|&lt;node&gt; [sync]] | always | `k-fsw/app/src/shell/shell_csp.c` |
+| `csp clock` | 0-3 | Time: clock [set &lt;utc&gt;\|&lt;node&gt; [sync [pin]]] | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp counters` | 0-1 | Show libcsp error counters: counters [clear] | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp debug` | 0-1 | Trace packets in and out: debug [on\|off] | always | `k-fsw/app/src/shell/shell_csp.c` |
 | `csp ident` | 0-1 | Identify a node, or this one when no node is given: ident [node] | always | `k-fsw/app/src/shell/shell_csp.c` |
@@ -60,7 +60,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `ftp get` | 3-6 | Download from a remote node: get &lt;node&gt; &lt;remote&gt; &lt;local&gt; [gap_ms [offset length]] | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp ls` | 0-2 | List a directory: ls [node] [path] | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp mkdir` | 1-2 | Create a directory: mkdir [node] &lt;path&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
-| `ftp put` | 3-4 | Upload to a remote node: put &lt;node&gt; &lt;local&gt; &lt;remote&gt; [gap_ms] | always | `k-fsw/app/src/shell/shell_ftp.c` |
+| `ftp put` | 3-5 | Upload to a remote node: put &lt;node&gt; &lt;local&gt; &lt;remote&gt; [gap_ms] [pin] | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp rm` | 1-2 | Remove a file or empty directory: rm [node] &lt;path&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp status` | 1-2 | status [node] &lt;client\|server&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp stat` | 1-2 | Show metadata: stat [node] &lt;path&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
@@ -132,7 +132,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `param describe` | 0-1 | What each parameter is, with its unit: describe [table] | always | `k-fsw/app/src/shell/shell_param.c` |
 | `param persist` | 1 | Write the snapshot and report one table's share: persist &lt;table&gt; | always | `k-fsw/app/src/shell/shell_param.c` |
 | `param save` | 0 | Save persistent parameters to storage | always | `k-fsw/app/src/shell/shell_param.c` |
-| `param set` | 2-3 | Set local or remote value: set [node] &lt;name&gt; &lt;value&gt; | always | `k-fsw/app/src/shell/shell_param.c` |
+| `param set` | 2-4 | Set local or remote value: set [node] &lt;name&gt; &lt;value&gt; [pin] | always | `k-fsw/app/src/shell/shell_param.c` |
 | `param table` | 1-2 | The parameters of one table, with values: table [node] &lt;id&gt; | always | `k-fsw/app/src/shell/shell_param.c` |
 | `param whichtables` | 0-1 | The tables a node carries, without values: whichtables [node] | always | `k-fsw/app/src/shell/shell_param.c` |
 | `reboot` | 1 | Restart this node; csp reboot for another: reboot &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_system.c` |
@@ -169,7 +169,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 
 ## Command registry
 
-What a ground station or another node can ask this one to run over CSP. `Claim` marks a command that changes something and may only be sent by a caller that already holds the right to. `Authority` is `pin` when the first argument is the PIN of the node, and otherwise names the configured ingress policy for an irreversible effect. See [command authority](services/index.md#authority-for-irreversible-commands) for defaults, refusal telemetry and outcome reconciliation.
+What a ground station or another node can ask this one to run over CSP. `Claim` marks a command that changes something and may only be sent by a caller that already holds the right to. `Authority` is `pin` when the first argument is the PIN of the node, which any node may quote. See [command authority](services/index.md#authority-for-irreversible-commands) for the rule, refusal telemetry and outcome reconciliation.
 
 | ID | Command | Args | Claim | Authority | What it does | Built when | Defined in |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -186,6 +186,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 11 | `journal_time` | 1 | - | - | Read a journal event's sequence and time by age. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 12 | `journal_admission` | 0 | - | - | Read journal admission losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 13 | `journal_retention` | 0 | - | - | Read journal rotation losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 14 | `clock_set` | 3 | yes | pin | Set this node's clock: clock_set &lt;pin&gt; &lt;utc seconds&gt; &lt;nanoseconds&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 16 | `ground_wtd` | 1 | yes | - | Ground watchdog: get, or KFSWWSFK to feed over CSP. | always | `kfsw-services/src/gndwdt/gndwdt.c` |
 | 20 | `fbo_run` | 1 | yes | - | Carry out a procedure: fbo_run &lt;name&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 21 | `fbo_sched_add` | 3 | yes | - | Release a command later: fbo_sched_add &lt;+s\|&#64;utc&gt; &lt;node&gt; "&lt;command&gt;". | always | `kfsw-services/src/fbo/fbo_commands.c` |
@@ -314,7 +315,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `command` | 0x10 | `cmd_registered` | u16 | r | - | Commands in the frozen registry |
 | `command` | 0x14 | `cmd_timeout_ms` | u32 | wcl | ms | Timeout for new remote invocations |
 | `command` | 0x18 | `echo_enabled` | u8 | wcl | - | Console repeats what is typed at it |
-| `command` | 0x1c | `cmd_auth_refused` | u32 | r | - | Ingress authority refusals since boot; wraps at 2^32 |
+| `command` | 0x1c | `cmd_auth_refused` | u32 | r | - | Protected actions refused since boot; wraps at 2^32 |
 | `ftp` | 0x00 | `ftp_transfers` | u32 | r | - | Transfers that committed, in either direction |
 | `ftp` | 0x04 | `ftp_failures` | u32 | r | - | Transfers that failed or were abandoned |
 | `ftp` | 0x08 | `ftp_bytes` | u32 | r | B | Bytes moved by transfers that committed |

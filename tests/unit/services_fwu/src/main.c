@@ -1096,6 +1096,50 @@ ZTEST(services_fwu, test_polling_the_state_does_not_wait_for_an_operation)
 	zassert_equal(result, -EBUSY);
 }
 
+extern int kfsw_fwu_secondary_acquire(void);
+extern void kfsw_fwu_secondary_release(void);
+
+/* A download of the old image and an upload of a new one share the slot. */
+ZTEST(services_fwu, test_a_reader_and_a_writer_exclude_each_other)
+{
+	uint32_t crc = crc32_ieee(test_image, 513U);
+	unsigned int erases;
+
+	zassert_ok(kfsw_fwu_secondary_acquire());
+	erases = erase_calls;
+	zassert_equal(kfsw_fwu_begin(513U, crc), -EBUSY);
+	zassert_equal(erase_calls, erases);
+	kfsw_fwu_secondary_release();
+
+	zassert_ok(kfsw_fwu_begin(513U, crc));
+	zassert_equal(kfsw_fwu_secondary_acquire(), -EBUSY);
+	zassert_ok(kfsw_fwu_write(0U, test_image, 513U));
+	zassert_ok(kfsw_fwu_verify());
+	zassert_ok(kfsw_fwu_secondary_acquire(), "a verified image can be read back");
+	erases = erase_calls;
+	zassert_equal(kfsw_fwu_finish(), -EBUSY);
+	zassert_equal(kfsw_fwu_abort(), -EBUSY);
+	zassert_equal(erase_calls, erases);
+	kfsw_fwu_secondary_release();
+	zassert_ok(kfsw_fwu_finish());
+}
+
+ZTEST(services_fwu, test_a_handle_with_another_transfer_id_is_stale)
+{
+	struct kfsw_fwu_image image = digest_image();
+	struct kfsw_fwu_handle handle;
+	struct kfsw_fwu_handle other;
+	struct kfsw_fwu_status status;
+
+	zassert_ok(kfsw_fwu_session_begin(&remote, &image, 21U, &handle, &status));
+	other = handle;
+	other.transfer_id++;
+	zassert_equal(kfsw_fwu_session_write(&other, 0U, test_image, 1U, &status), -ESTALE);
+	zassert_equal(kfsw_fwu_session_abort(&other, &status), -ESTALE);
+	zassert_equal(status.received, 0U);
+	zassert_ok(kfsw_fwu_session_abort(&handle, &status));
+}
+
 ZTEST_SUITE(services_fwu, NULL, fwu_setup, fwu_before, NULL, NULL);
 
 ZTEST(services_fwu_restart, test_restart_is_idle_with_partial_image)

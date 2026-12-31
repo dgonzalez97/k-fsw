@@ -143,6 +143,7 @@ static void reset_transfer(void *fixture)
 	link_stub.source =
 		(struct kfsw_command_source){.node = 16U, .via_csp = true, .interface = "KISS"};
 	transfer.link = &link_stub;
+	transfer.pin = CONFIG_KFSW_NODE_PIN;
 	transfer.workspace = &workspace;
 	transfer.request_id = TEST_REQUEST_ID;
 	transfer.data_opcode = KFSW_FTP_OP_PUT_DATA;
@@ -154,21 +155,33 @@ static void reset_transfer(void *fixture)
 	(void)fs_unlink(TEST_NOTE_PATH);
 }
 
-ZTEST(services_ftp_transfer, test_firmware_refuses_untrusted_ingress_before_open)
+ZTEST(services_ftp_transfer, test_firmware_needs_the_pin_and_not_a_known_node)
 {
-	link_stub.peer = 16U;
-	link_stub.source = (struct kfsw_command_source){
-		.node = 16U, .via_csp = true, .interface = "LOOP", .authenticated = true};
+	const char *const wrong[] = {NULL, "4321", "123\0"};
+	struct kfsw_fwu_status status;
+
 	transfer.total_size = 64U;
-	zassert_equal(kfsw_ftp_transfer_open_firmware_sink(&transfer), -EACCES);
-	zassert_false(transfer.firmware);
+	for (size_t i = 0U; i < ARRAY_SIZE(wrong); i++) {
+		transfer.pin = wrong[i];
+		zassert_equal(kfsw_ftp_transfer_open_firmware_sink(&transfer), -EACCES);
+		zassert_false(transfer.firmware);
+	}
+	transfer.pin = CONFIG_KFSW_NODE_PIN;
+	link_stub.source = (struct kfsw_command_source){0};
+	zassert_equal(kfsw_ftp_transfer_open_firmware_sink(&transfer), -EACCES,
+		      "no origin, no upload");
+	link_stub.peer = 99U;
+	link_stub.source =
+		(struct kfsw_command_source){.node = 99U, .via_csp = true, .interface = "LOOP"};
+	zassert_ok(kfsw_ftp_transfer_open_firmware_sink(&transfer));
+	zassert_ok(kfsw_fwu_session_abort(&transfer.firmware_handle, &status));
 }
 
-ZTEST(services_ftp_transfer, test_changed_ingress_cannot_activate_open_firmware)
+ZTEST(services_ftp_transfer, test_pin_is_checked_again_before_activation)
 {
 	transfer.total_size = 64U;
 	zassert_ok(kfsw_ftp_transfer_open_firmware_sink(&transfer));
-	link_stub.source.interface = "LOOP";
+	transfer.pin = "4321";
 	zassert_equal(kfsw_ftp_transfer_finish(&transfer, TEST_TARGET_PATH, TEST_SINK_PATH, 0),
 		      -EACCES);
 	struct kfsw_fwu_status status;
@@ -253,6 +266,7 @@ ZTEST(services_ftp_transfer, test_an_interrupted_upload_is_continued_from_its_pa
 	link_stub.source =
 		(struct kfsw_command_source){.node = 16U, .via_csp = true, .interface = "KISS"};
 	transfer.link = &link_stub;
+	transfer.pin = CONFIG_KFSW_NODE_PIN;
 	transfer.workspace = &workspace;
 	transfer.request_id = TEST_REQUEST_ID;
 	transfer.data_opcode = KFSW_FTP_OP_PUT_DATA;
@@ -630,6 +644,7 @@ ZTEST(services_ftp_transfer, test_next_firmware_request_retries_saved_cleanup)
 		-ETIMEDOUT);
 	firmware_erase_error = 0;
 	next.link = &link_stub;
+	next.pin = CONFIG_KFSW_NODE_PIN;
 	next.total_size = sizeof(payload[0]);
 	zassert_ok(kfsw_ftp_transfer_open_firmware_sink(&next));
 	zassert_not_equal(next.firmware_handle.generation, transfer.firmware_handle.generation);
@@ -648,6 +663,7 @@ ZTEST(services_ftp_transfer, test_failed_open_cleanup_retry_survives_old_context
 	firmware_erase_error = -EIO;
 	zassert_equal(kfsw_ftp_transfer_open_firmware_sink(&transfer), -EIO);
 	next.link = &link_stub;
+	next.pin = CONFIG_KFSW_NODE_PIN;
 	next.total_size = sizeof(payload[0]);
 	zassert_equal(kfsw_ftp_transfer_open_firmware_sink(&next), -EIO);
 	firmware_erase_error = 0;
@@ -676,6 +692,7 @@ ZTEST(services_ftp_transfer, test_cached_cleanup_cannot_adopt_successor)
 	zassert_ok(kfsw_fwu_session_abort(&transfer.firmware_handle, &status));
 	zassert_ok(kfsw_fwu_session_begin(&owner, &image, 0U, &successor, &status));
 	next.link = &link_stub;
+	next.pin = CONFIG_KFSW_NODE_PIN;
 	next.total_size = image.size;
 	zassert_equal(kfsw_ftp_transfer_open_firmware_sink(&next), -EBUSY);
 	zassert_ok(kfsw_fwu_session_status(&successor, &status));

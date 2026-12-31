@@ -19,7 +19,7 @@ BOOT_LOG_MODULE_REGISTER(mcuboot);
 #define FLASH_BASE 0x08000000U
 
 static bool primary_valid;
-static bool trial;
+static struct boot_swap_state swap_state;
 static bool signature_valid;
 static bool boot_done;
 static bool geometry_ready;
@@ -85,8 +85,7 @@ int __wrap_boot_read_swap_state_by_id(int id, struct boot_swap_state *swap)
 {
 	ARG_UNUSED(id);
 	zassert_true(boot_done);
-	*swap = (struct boot_swap_state){.magic = trial ? BOOT_MAGIC_GOOD : BOOT_MAGIC_UNSET,
-					 .image_ok = trial ? BOOT_FLAG_UNSET : BOOT_FLAG_SET};
+	*swap = swap_state;
 	return 0;
 }
 
@@ -183,27 +182,37 @@ int kfsw_boot_store_write_entry(const struct kfsw_boot_entry *value)
 	return 0;
 }
 
-static void golden_image(uint32_t body, uint32_t vector, uint16_t tlv_size)
+static void golden_bytes(const struct image_header *header, uint32_t vector,
+			 const struct image_tlv_info *info)
 {
 	const struct flash_area *area;
 	uint8_t data[64] = {0};
-	struct image_header header = {
-		.ih_magic = IMAGE_MAGIC, .ih_hdr_size = 32U, .ih_img_size = body};
-	struct image_tlv_info info = {.it_magic = IMAGE_TLV_INFO_MAGIC, .it_tlv_tot = tlv_size};
-	memcpy(data, &header, sizeof(header));
+
+	memcpy(data, header, sizeof(*header));
 	memcpy(&data[36], &vector, sizeof(vector));
-	memcpy(&data[40], &info, sizeof(info));
+	memcpy(&data[40], info, sizeof(*info));
 	zassert_ok(flash_area_open(DT_FIXED_PARTITION_ID(GOLDEN), &area));
 	zassert_ok(flash_area_flatten(area, 0U, area->fa_size));
 	zassert_ok(flash_area_write(area, 0U, data, sizeof(data)));
 	flash_area_close(area);
 }
 
+static void golden_image(uint32_t body, uint32_t vector, uint16_t tlv_size)
+{
+	const struct image_header header = {
+		.ih_magic = IMAGE_MAGIC, .ih_hdr_size = 32U, .ih_img_size = body};
+	const struct image_tlv_info info = {.it_magic = IMAGE_TLV_INFO_MAGIC,
+					    .it_tlv_tot = tlv_size};
+
+	golden_bytes(&header, vector, &info);
+}
+
 static void before(void *fixture)
 {
 	ARG_UNUSED(fixture);
 	primary_valid = signature_valid = true;
-	trial = boot_done = geometry_ready = false;
+	boot_done = geometry_ready = false;
+	swap_state = (struct boot_swap_state){.magic = BOOT_MAGIC_UNSET, .image_ok = BOOT_FLAG_SET};
 	open_error = read_error = entry_error = 0;
 	opens = budget_writes = entry_writes = validations = 0U;
 	left = 3U;
@@ -226,10 +235,28 @@ ZTEST(mcuboot_hook, test_primary_trial_and_last_attempt)
 	zassert_equal(rsp.br_hdr, &primary_header);
 	zassert_equal(left, 0U);
 	zassert_equal(budget_writes, 1U);
-	trial = true;
+	swap_state =
+		(struct boot_swap_state){.magic = BOOT_MAGIC_GOOD, .image_ok = BOOT_FLAG_UNSET};
 	rsp = run();
 	zassert_equal(rsp.br_hdr, &primary_header);
 	zassert_equal(validations, 0U);
+}
+
+/* Only an unconfirmed swap is a trial; anything else must respect the budget. */
+ZTEST(mcuboot_hook, test_a_spent_budget_is_only_ignored_by_an_unconfirmed_trial)
+{
+	const struct boot_swap_state settled[] = {
+		{.magic = BOOT_MAGIC_GOOD, .image_ok = BOOT_FLAG_SET},
+		{.magic = BOOT_MAGIC_UNSET, .image_ok = BOOT_FLAG_UNSET},
+		{.magic = BOOT_MAGIC_BAD, .image_ok = BOOT_FLAG_UNSET},
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(settled); i++) {
+		left = 0U;
+		swap_state = settled[i];
+		struct boot_rsp rsp = run();
+		zassert_equal(rsp.br_image_off, DT_REG_ADDR(GOLDEN), "state %zu", i);
+	}
 }
 
 ZTEST(mcuboot_hook, test_golden_latch_and_invalid_primary)
@@ -310,6 +337,55 @@ ZTEST(mcuboot_hook, test_reject_slot0_vector_body_overflow_and_tlv_overflow)
 	zassert_equal(validations, 0U);
 	zassert_equal(opens, 0U);
 }
+
+/* Unsigned fields are bounded before the validator reads by them. */
+ZTEST(mcuboot_hook, test_an_unusable_golden_header_never_reaches_the_validator)
+{
+	const uint32_t good_vector = FLASH_BASE + DT_REG_ADDR(GOLDEN) + 33U;
+	const struct image_header good = {
+		.ih_magic = IMAGE_MAGIC, .ih_hdr_size = 32U, .ih_img_size = 8U};
+	const struct image_tlv_info good_info = {.it_magic = IMAGE_TLV_INFO_MAGIC,
+						 .it_tlv_tot = 4U};
+	struct image_header bad[8];
+	struct image_tlv_info info = good_info;
+	struct boot_rsp rsp;
+
+	for (size_t i = 0; i < ARRAY_SIZE(bad); i++) {
+		bad[i] = good;
+	}
+	bad[0].ih_magic ^= 1U;
+	bad[1].ih_flags = IMAGE_F_NON_BOOTABLE;
+	bad[2].ih_flags = IMAGE_F_ENCRYPTED_AES128;
+	bad[3].ih_flags = IMAGE_F_COMPRESSED_LZMA2;
+	bad[4].ih_hdr_size = 31U;
+	bad[5].ih_hdr_size = UINT16_MAX;
+	bad[6].ih_img_size = 4U;
+	/* These sizes wrap round to the real records at offset 40. */
+	bad[7].ih_img_size = 8U - 16U;
+	bad[7].ih_protect_tlv_size = 16U;
+	primary_valid = false;
+	for (size_t i = 0; i < ARRAY_SIZE(bad); i++) {
+		golden_bytes(&bad[i], good_vector, &good_info);
+		zassert_equal(boot_go_hook(&rsp), FIH_FAILURE, "header %zu", i);
+	}
+	info.it_magic = IMAGE_TLV_PROT_INFO_MAGIC;
+	golden_bytes(&good, good_vector, &info);
+	zassert_equal(boot_go_hook(&rsp), FIH_FAILURE, "record magic");
+	info = (struct image_tlv_info){.it_magic = IMAGE_TLV_INFO_MAGIC, .it_tlv_tot = 3U};
+	golden_bytes(&good, good_vector, &info);
+	zassert_equal(boot_go_hook(&rsp), FIH_FAILURE, "record size");
+	/* No Thumb bit, the byte before the body, the first byte after it. */
+	const uint32_t vectors[] = {good_vector - 1U, good_vector - 2U, good_vector + 8U};
+
+	for (size_t i = 0; i < ARRAY_SIZE(vectors); i++) {
+		golden_image(8U, vectors[i], 4U);
+		zassert_equal(boot_go_hook(&rsp), FIH_FAILURE, "vector %zu", i);
+	}
+	zassert_equal(validations, 0U);
+	golden_image(8U, good_vector + 6U, 4U);
+	zassert_equal(boot_go_hook(&rsp), FIH_SUCCESS, "the last halfword of the body is usable");
+}
+
 /* A reset in the non-atomic Golden write window must retain valid flight. */
 ZTEST(mcuboot_hook, test_interrupted_golden_copy_keeps_confirmed_flight)
 {

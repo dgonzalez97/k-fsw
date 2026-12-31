@@ -65,9 +65,9 @@ static int cmd_table_load(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 
 	const struct kfsw_command_source source = kfsw_shell_source(sh);
-	result = kfsw_authority_check(KFSW_AUTHORITY_TABLE, 0U, &source);
+	result = kfsw_authority_check_shell(KFSW_AUTHORITY_TABLE, 0U, &source);
 	if (result != 0) {
-		shell_error(sh, "ingress authority refused");
+		shell_error(sh, "only the debug shell may do this");
 		return result;
 	}
 	result = kfsw_table_load(argv[1], &report);
@@ -90,9 +90,9 @@ static int cmd_table_revert(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argv);
 
 	const struct kfsw_command_source source = kfsw_shell_source(sh);
-	result = kfsw_authority_check(KFSW_AUTHORITY_TABLE, 0U, &source);
+	result = kfsw_authority_check_shell(KFSW_AUTHORITY_TABLE, 0U, &source);
 	if (result != 0) {
-		shell_error(sh, "ingress authority refused");
+		shell_error(sh, "only the debug shell may do this");
 		return result;
 	}
 	result = kfsw_table_revert();
