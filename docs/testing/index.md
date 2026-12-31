@@ -57,6 +57,12 @@ automatic scheduling. With a positive count, Twister runs one compiler per
 worker. ASan selects the 64-bit platform. Unit, ASan and UBSan write under
 `KFSW_OUTPUT_ROOT` (default `build`) in `twister`, `asan` and `ubsan` respectively.
 
+`kfsw.app.fuzz` runs the hosted application and gives its services changed
+requests, damaged serial bytes and damaged files, always the same ones for a
+seed. For a longer campaign, build `tests/unit/app_fuzz` with `CONFIG_ASAN=y`
+and `CONFIG_UBSAN=y` and start its `zephyr.exe` with `-fuzz-seed=<n>` and
+`-fuzz-scale=<n>`.
+
 #### Keep repeated runs small
 
 Twister normally rotates the previous output into `.1`, `.2` and so on.
