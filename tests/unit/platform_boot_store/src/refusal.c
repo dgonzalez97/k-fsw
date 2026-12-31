@@ -89,13 +89,18 @@ static int write_entry(uint16_t entries)
 	return kfsw_boot_store_write_entry(&entry);
 }
 
-/* The old values are 9 and 100, the new ones 8 and 101. */
+static const struct kfsw_boot_routes stored_routes = {.kept = "3 CAN,0/0 KISS", .tried = "0/0 CAN"};
+
+/* The old values are 9 and 100, the new ones 8 and 101. The routes stay. */
 static void check(bool budget_new, bool entry_new, const char *when)
 {
+	struct kfsw_boot_routes routes = {0};
 	struct kfsw_boot_entry entry;
 	uint8_t left;
 	uint8_t maximum;
 
+	zassert_ok(kfsw_boot_store_read_routes(&routes), "%s", when);
+	zassert_mem_equal(&routes, &stored_routes, sizeof(routes), "%s", when);
 	zassert_ok(kfsw_boot_store_read(&left, &maximum), "%s", when);
 	zassert_ok(kfsw_boot_store_read_entry(&entry), "%s", when);
 	zassert_true(left == 8U || (left == 9U && !budget_new), "%s: budget %u", when, left);
@@ -123,6 +128,9 @@ static void prepare(uint32_t page, enum fill fill)
 	flash_simulator_set_callbacks(mounted->flash_device, &callbacks);
 	memset(flash, 0xff, 2U * PAGE);
 	zassert_ok(reboot());
+	zassert_ok(kfsw_boot_store_write_routes(&stored_routes));
+	/* Routes and this entry fill whole budget records, so 9 fits below. */
+	zassert_ok(write_entry(99U));
 	zassert_ok(write_entry(100U));
 	zassert_ok(write_budget(10U));
 	if (page == 1U) {
@@ -320,6 +328,33 @@ ZTEST(boot_store_sweep, test_a_power_cut_at_every_step_around_a_dead_cell)
 		}
 	}
 	printk("%u cuts around a dead cell\n", cases);
+}
+
+/* A cut while new routes are written leaves the old ones or the new ones. */
+ZTEST(boot_store_sweep, test_new_routes_are_whole_after_a_cut)
+{
+	static const struct kfsw_boot_routes changed = {.kept = "0/0 CAN"};
+	struct kfsw_boot_routes routes;
+
+	for (int fill = ROOMY; fill < FILLS; fill++) {
+		prepare(0U, fill);
+		for (uint32_t step = 0U;; step++) {
+			restore();
+			cut_step = step;
+			const int result = kfsw_boot_store_write_routes(&changed);
+
+			if (steps <= step) {
+				zassert_ok(result);
+				break;
+			}
+			clear_faults();
+			zassert_ok(reboot());
+			zassert_ok(kfsw_boot_store_read_routes(&routes));
+			zassert_true(memcmp(&routes, &changed, sizeof(routes)) == 0 ||
+					     memcmp(&routes, &stored_routes, sizeof(routes)) == 0,
+				     "fill %d cut %u", fill, step);
+		}
+	}
 }
 
 /* Counting goes on through both pages and back. */

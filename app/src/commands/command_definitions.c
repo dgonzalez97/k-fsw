@@ -61,6 +61,7 @@
 #define KFSW_COMMAND_ID_JOURNAL_ADMISSION 12U
 #define KFSW_COMMAND_ID_JOURNAL_RETENTION 13U
 #define KFSW_COMMAND_ID_CLOCK_SET 14U
+#define KFSW_COMMAND_ID_ROUTES_KEEP 15U
 
 /* Give the reply time to leave before the reset takes the link down. */
 #define KFSW_COMMAND_REBOOT_DELAY_MS 500U
@@ -132,6 +133,35 @@ static int command_clock_set(const struct kfsw_command_arg *args, size_t arg_cou
 	}
 	kfsw_log_info("Clock set by node %u", source->node);
 	(void)snprintf(result->detail, sizeof(result->detail), "utc=%" PRIu32, seconds);
+	return 0;
+}
+#endif
+
+#if CONFIG_KFSW_CSP && CONFIG_KFSW_PARAM && CONFIG_KFSW_BOOT_STORE && !CONFIG_KFSW_GOLDEN_IMAGE
+static const enum kfsw_command_type routes_keep_args[] = {KFSW_COMMAND_TYPE_TEXT};
+
+static int command_routes_keep(const struct kfsw_command_arg *args, size_t arg_count,
+			       const struct kfsw_command_source *source,
+			       struct kfsw_command_result *result)
+{
+	int outcome;
+
+	ARG_UNUSED(args);
+	ARG_UNUSED(arg_count);
+	outcome = kfsw_csp_parameters_keep_routes();
+	if (outcome == -ENOENT) {
+		/* Also the answer to a repeat after a lost reply. */
+		(void)snprintf(result->detail, sizeof(result->detail), "no routes on trial");
+		return 0;
+	}
+	if (outcome != 0) {
+		result->status = KFSW_COMMAND_FAILED;
+		(void)snprintf(result->detail, sizeof(result->detail), "routes not saved: %d",
+			       outcome);
+		return outcome;
+	}
+	kfsw_log_info("Routes confirmed by node %u", source->node);
+	(void)snprintf(result->detail, sizeof(result->detail), "routes kept");
 	return 0;
 }
 #endif
@@ -629,6 +659,19 @@ static const struct kfsw_command_definition app_commands[] = {
 		.arg_count = 3U,
 		.arg_types = clock_set_args,
 		.handler = command_clock_set,
+	},
+#endif
+#if CONFIG_KFSW_CSP && CONFIG_KFSW_PARAM && CONFIG_KFSW_BOOT_STORE && !CONFIG_KFSW_GOLDEN_IMAGE
+	{
+		.id = KFSW_COMMAND_ID_ROUTES_KEEP,
+		.name = "routes_keep",
+		.help = "Keep the routes on trial: routes_keep <pin>.",
+		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE |
+			 KFSW_COMMAND_FLAG_PIN,
+		.authority = KFSW_AUTHORITY_IRREVERSIBLE,
+		.arg_count = 1U,
+		.arg_types = routes_keep_args,
+		.handler = command_routes_keep,
 	},
 #endif
 #if CONFIG_KFSW_GOLDEN || CONFIG_ARCH_POSIX

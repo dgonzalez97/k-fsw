@@ -32,11 +32,18 @@
 
 /**
  * Apply the stored route_table after kfsw_csp_init() and before the router starts.
- * Rejected routes leave the compiled ones in effect, are reported, and the stored
- * value is reset to the compiled one. Golden keeps its compiled routes. Returns 0
- * when usable routes are in effect.
+ * With a boot store a changed table gets one start and then needs
+ * kfsw_csp_parameters_keep_routes(); without it the next start goes back to the
+ * kept table. Golden uses the kept table. Rejected routes are reported and leave
+ * the kept or the compiled ones in effect. Returns 0 when usable routes are in effect.
  */
 int kfsw_csp_parameters_apply_routes(void);
+
+/**
+ * Confirm the table on trial, for later starts and for Golden.
+ * -ENOENT when none is on trial.
+ */
+int kfsw_csp_parameters_keep_routes(void);
 
 /** Table 4: CSP router and interface totals. */
 #define KFSW_PARAM_TABLE_CSP 4U
