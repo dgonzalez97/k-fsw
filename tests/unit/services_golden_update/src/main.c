@@ -270,6 +270,26 @@ ZTEST(golden_update, test_bad_signature_hash_header_and_tlv_never_erase)
 	}
 }
 
+/* Each image is signed for what it holds, so only the named defect refuses it. */
+ZTEST(golden_update, test_a_well_signed_but_unacceptable_image_never_erases)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(refused); i++) {
+		stage(refused[i].data, refused[i].size, true);
+		int result = kfsw_fwu_session_golden(&handle, &ground, PIN, 4U, &snapshot);
+
+		zassert_equal(result, refused[i].error, "%s: %d", refused[i].name, result);
+		unchanged();
+		zassert_ok(kfsw_fwu_session_abort(&handle, &snapshot));
+	}
+}
+
+ZTEST(golden_update, test_a_protected_security_counter_is_accepted)
+{
+	stage(protected_counter, sizeof(protected_counter), true);
+	zassert_ok(kfsw_fwu_session_golden(&handle, &ground, PIN, 4U, &snapshot));
+	zassert_equal(snapshot.state, KFSW_FWU_GOLDEN_READY);
+}
+
 ZTEST(golden_update, test_oversize_never_erases)
 {
 	uint8_t large[4104];
@@ -325,6 +345,16 @@ ZTEST(golden_update, test_erase_write_and_readback_failures_reported)
 		kfsw_golden_update_get_status(&status);
 		zassert_equal(status.state, 3);
 		zassert_true(status.result < 0);
+		if (i < 2) {
+			/* Nothing may look like an image until every byte is there. */
+			const struct flash_area *area;
+			uint32_t magic;
+
+			zassert_ok(flash_area_open(GOLDEN_ID, &area));
+			zassert_ok(flash_area_read(area, 0, &magic, sizeof(magic)));
+			zassert_not_equal(magic, 0x96f3b83dU);
+			flash_area_close(area);
+		}
 		fail_erase = fail_write = fail_readback = false;
 		zassert_ok(kfsw_fwu_session_abort(&handle, &snapshot));
 		writes = 0;

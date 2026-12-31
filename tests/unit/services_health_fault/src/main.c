@@ -92,6 +92,17 @@ ZTEST(services_health_fault, test_fault_details_survive_a_concurrent_report_and_
 	zassert_equal(feeds, 2U);
 	zassert_ok(kfsw_health_get_status(&status));
 	zassert_equal(status.state, KFSW_HEALTH_OK);
+
+	/* Fed on the last allowed millisecond, not on the next one. */
+	now_ms += 1000U;
+	zassert_ok(kfsw_health_evaluate());
+	zassert_equal(feeds, 3U);
+	now_ms += 1U;
+	zassert_equal(kfsw_health_evaluate(), -ETIMEDOUT);
+	zassert_equal(feeds, 3U, "an overdue component was fed");
+	zassert_ok(kfsw_health_report(handle));
+	zassert_ok(kfsw_health_evaluate());
+	zassert_equal(feeds, 4U);
 }
 
 ZTEST_SUITE(services_health_fault, NULL, NULL, NULL, NULL, NULL);

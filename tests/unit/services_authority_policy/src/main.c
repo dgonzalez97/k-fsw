@@ -33,7 +33,9 @@ ZTEST(authority_policy, test_standard_clock_write_is_always_refused)
 ZTEST(authority_policy, test_pin_works_from_any_link_and_only_from_a_link_or_the_shell)
 {
 	struct kfsw_command_source source = {.node = 99U, .via_csp = true, .interface = "ANY"};
-	const char *const wrong[] = {"0000", "9000", "000", "00000", "", " 000"};
+	/* The last six are one digit, or one length, away from the PIN. */
+	const char *const wrong[] = {"0000", "9000", "000",  "00000", "",      " 000",
+				     "0234", "1034", "1204", "1230",  "12340", "123"};
 	uint32_t before = kfsw_authority_refusals();
 
 	zassert_ok(kfsw_authority_check_pin(KFSW_AUTHORITY_REBOOT, 1U, &source, "1234", 4U));

@@ -103,7 +103,9 @@ grep -Eq '^ *0 +boot_delay_ms +> +1000 +2 +0 +armed +noop' "$work_dir/out.log" |
 	fail "a single sweep past the bound released the action"
 
 expect "$work_dir/out.log" 'last_fired: rule 0' "the crossed rule never fired"
-expect "$work_dir/out.log" 'noop' "the released command is not in the queue"
+# The rule list names noop too, so look for the queue's own line.
+grep -Eq '^[0-9]+ .* scheduled noop cmd=0$' "$work_dir/out.log" ||
+	fail "the released command is not in the queue"
 
 # Latch and re-arm: two crossings, two fires, and nothing in between.
 [[ "$(count_of "$work_dir/out.log" 'fires: 1')" -ge 2 ]] ||
@@ -119,7 +121,10 @@ grep -Eq '^ *0 +boot_delay_ms .* fired +noop' "$work_dir/out.log" ||
 # A file with one bad line is refused whole, and the rules in force stay.
 expect "$work_dir/out.log" 'parse_errors: 1' "the broken file was accepted"
 expect "$work_dir/out.log" 'last_error: line 3' "the refusal did not name the bad line"
-[[ "$(count_of "$work_dir/out.log" 'rules: 1')" -ge 3 ]] ||
-	fail "a refused file changed the rules in force"
+# Only what follows the refusal counts: every status before it says one rule.
+sed -n '/^broken.txt refused, line 3/,$p' "$work_dir/out.log" >"$work_dir/refused.log"
+expect "$work_dir/refused.log" 'rules: 1' "a refused file changed the rules in force"
+grep -Eq '^ *0 +boot_delay_ms +> +1000 +2 +0 .*noop' "$work_dir/refused.log" ||
+	fail "the rule in force was not listed after a refused file"
 
 echo "LIMITS RESULT: PASS one crossing, one release, re-armed and the broken file refused"

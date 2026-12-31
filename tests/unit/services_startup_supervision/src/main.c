@@ -112,6 +112,7 @@ ZTEST(startup_supervision, test_healthy_stages_reach_runtime)
 	struct kfsw_health_component component;
 	atomic_val_t before;
 	uint8_t queue = UINT8_MAX;
+	uint8_t early;
 
 	/* Arguments are checked before anything starts. */
 	zassert_equal(kfsw_health_startup_begin(1U, NULL, 100U), -EINVAL);
@@ -120,6 +121,8 @@ ZTEST(startup_supervision, test_healthy_stages_reach_runtime)
 	zassert_equal(kfsw_health_startup_begin(1U, "identity", 0U), -EINVAL);
 	zassert_equal(kfsw_health_startup_next(2U, "storage", 100U), -EPERM, "not started");
 
+	/* Silent for the 350 ms of startup: only runtime may hold it to its deadline. */
+	zassert_ok(kfsw_health_register("early", 330U, &early));
 	zassert_ok(kfsw_health_startup_begin(1U, "identity", 300U));
 	zassert_equal(kfsw_health_startup_begin(1U, "identity", 300U), -EALREADY);
 	zassert_equal(startup_status().phase, KFSW_HEALTH_PHASE_STARTUP);
@@ -160,6 +163,7 @@ ZTEST(startup_supervision, test_healthy_stages_reach_runtime)
 	zassert_true(component.reports > 3U, "the heartbeat does not run");
 	zassert_false(component.overdue);
 	zassert_equal(health_status().state, KFSW_HEALTH_OK);
+	zassert_equal(health_status().faults, 0U, "startup time counted against a component");
 
 	/* Timing: four stages completed, three kept, one counted as overflow. */
 	zassert_ok(kfsw_health_get_timing(&timing));

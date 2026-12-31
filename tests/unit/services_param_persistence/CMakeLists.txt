@@ -28,6 +28,7 @@ target_include_directories(app PRIVATE
     ../../support/include
 )
 target_link_libraries(app PRIVATE kfsw::services)
+zephyr_link_libraries(-Wl,--wrap=fs_write)
 
 # The remote-acceptance hook is internal to the parameter service.
 target_include_directories(app PRIVATE "${KFSW_WORKSPACE_ROOT}/kfsw-services/src/parameter")

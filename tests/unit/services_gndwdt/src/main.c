@@ -627,8 +627,8 @@ ZTEST(services_gndwdt, test_reset_schedule_failure_is_retried_once)
 	feed(7U, KFSW_GNDWDT_FEED_WORD, true, KFSW_COMMAND_UNAVAILABLE);
 	fail_reset = false;
 	hold_reset = true;
-	zassert_true(__real_k_work_reschedule(check_work, K_NO_WAIT) >= 0);
-	zassert_ok(k_sem_take(&reset_scheduled, K_SECONDS(1)));
+	/* The service's own next check must retry, with no help from here. */
+	zassert_ok(k_sem_take(&reset_scheduled, K_MSEC(CONFIG_KFSW_GNDWDT_CHECK_MS + 1000)));
 	zassert_ok(kfsw_gndwdt_get_status(&after));
 	zassert_equal(after.expiries, before.expiries + 1U);
 	zassert_ok(kfsw_gndwdt_stop());

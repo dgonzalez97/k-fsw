@@ -253,6 +253,9 @@ ZTEST(boot_budget, test_stable_run_refills_a_spent_budget)
 	zassert_equal(remaining(), 1U);
 	zassert_ok(kfsw_boot_budget_mark_stable());
 	zassert_equal(remaining(), 3U);
+	zassert_ok(kfsw_boot_budget_set_left(2U));
+	zassert_ok(kfsw_boot_budget_mark_stable());
+	zassert_equal(remaining(), 3U, "one spent attempt is refilled too");
 	atomic_set(&fail_write, 1);
 	zassert_ok(kfsw_boot_budget_mark_stable(), "a full budget is not written again");
 	atomic_set(&fail_write, 0);
@@ -383,6 +386,12 @@ ZTEST(boot_budget, test_scheduled_stable_refill)
 	next_window();
 	zassert_equal(remaining(), 0U, "an unhealthy window must not refill");
 #if defined(BOOT_BUDGET_RECOVERY)
+	zassert_equal(kfsw_boot_budget_request_recovery(NULL, 60000U), -EINVAL);
+	zassert_equal(kfsw_boot_budget_request_recovery(&recovery_work, 0U), -EINVAL);
+	atomic_set(&fail_write, 1);
+	zassert_equal(kfsw_boot_budget_request_recovery(&recovery_work, 60000U), -EIO);
+	atomic_set(&fail_write, 0);
+	zassert_ok(kfsw_boot_budget_refill(), "a refused request must leave no recovery pending");
 	zassert_ok(kfsw_boot_budget_request_recovery(&recovery_work, 60000U));
 	recovery_requested = true;
 #endif
@@ -393,6 +402,10 @@ ZTEST(boot_budget, test_scheduled_stable_refill)
 #if defined(BOOT_BUDGET_RECOVERY)
 	zassert_equal(remaining(), 0U, "pending Golden recovery must win over stability");
 	zassert_equal(kfsw_boot_budget_mark_stable(), -EBUSY);
+	zassert_equal(kfsw_boot_budget_refill(), -EBUSY);
+	zassert_equal(kfsw_boot_budget_set_left(1U), -EBUSY);
+	zassert_ok(kfsw_boot_budget_set_left(0U));
+	zassert_equal(remaining(), 0U);
 #else
 	zassert_equal(remaining(), 3U, "a healthy runtime after startup faults must refill");
 #endif

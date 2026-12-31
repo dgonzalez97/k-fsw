@@ -19,11 +19,20 @@ K_SEM_DEFINE(work_done, 0, 1);
 static uint8_t setup_options[2];
 static unsigned int setups;
 static bool feed_fails;
+static bool setup_fails;
+static bool install_fails;
+static int64_t last_feed_ms;
+static int64_t longest_gap_ms;
+
+#define CHANNEL 3
 
 /* The first call refuses the debugger-pause option, so the fallback is taken. */
 static int fake_setup(const struct device *device, uint8_t options)
 {
 	ARG_UNUSED(device);
+	if (setup_fails) {
+		return -EIO;
+	}
 	if (setups < ARRAY_SIZE(setup_options)) {
 		setup_options[setups] = options;
 	}
@@ -34,18 +43,25 @@ static int fake_setup(const struct device *device, uint8_t options)
 static int fake_install(const struct device *device, const struct wdt_timeout_cfg *timeout)
 {
 	ARG_UNUSED(device);
+	zassert_equal(timeout->window.min, 0U);
 	zassert_equal(timeout->window.max, 300U);
-	return 0;
+	/* A callback, or an interrupt instead of a reset, could be blocked. */
+	zassert_is_null(timeout->callback);
+	zassert_equal(timeout->flags, WDT_FLAG_RESET_SOC);
+	return install_fails ? -EIO : CHANNEL;
 }
 
 static int fake_feed(const struct device *device, int channel)
 {
 	ARG_UNUSED(device);
-	ARG_UNUSED(channel);
+	zassert_equal(channel, CHANNEL);
 	if (feed_fails) {
 		return -EIO;
 	}
-	atomic_inc(&feeds);
+	if (atomic_inc(&feeds) > 0) {
+		longest_gap_ms = MAX(longest_gap_ms, k_uptime_get() - last_feed_ms);
+	}
+	last_feed_ms = k_uptime_get();
 	if (atomic_get(&wake_on_feed)) {
 		k_sem_give(&feed_seen);
 	}
@@ -97,12 +113,32 @@ ZTEST(platform_watchdog_device, test_handover_drains_the_preempted_keepalive)
 	zassert_equal(info.since_feed_ms, 0U);
 	zassert_false(info.device_bound);
 
+	/* A driver that refuses leaves nothing armed, and a retry can succeed. */
+	install_fails = true;
+	zassert_equal(kfsw_platform_watchdog_init(), -EIO);
+	zassert_equal(kfsw_platform_watchdog_start(), -EINVAL);
+	install_fails = false;
 	zassert_ok(kfsw_platform_watchdog_init());
 	zassert_equal(kfsw_platform_watchdog_init(), -EALREADY);
+	setup_fails = true;
+	zassert_equal(kfsw_platform_watchdog_start(), -EIO);
+	zassert_ok(kfsw_platform_watchdog_get_info(&info));
+	zassert_equal(info.state, KFSW_PLATFORM_WATCHDOG_CONFIGURED);
+	zassert_false(info.keepalive_owned);
+	zassert_equal(atomic_get(&feeds), 0);
+	setup_fails = false;
 	zassert_ok(kfsw_platform_watchdog_start());
+	zassert_equal(atomic_get(&feeds), 1, "arming feeds at once");
 	zassert_equal(setups, 2U);
 	zassert_equal(setup_options[0], WDT_OPT_PAUSE_HALTED_BY_DBG);
 	zassert_equal(setup_options[1], 0U);
+
+	/* The keepalive alone holds the watchdog, with room for two misses. */
+	k_sleep(K_MSEC(1000));
+	zassert_true(atomic_get(&feeds) >= 9, "%d feeds", (int)atomic_get(&feeds));
+	zassert_true(longest_gap_ms <= 120, "%d ms without a feed", (int)longest_gap_ms);
+	zassert_ok(kfsw_platform_watchdog_get_info(&info));
+	zassert_true(info.since_feed_ms <= 120U);
 
 	irq_offload(release_in_isr, NULL);
 	zassert_equal(isr_result, -EWOULDBLOCK);
