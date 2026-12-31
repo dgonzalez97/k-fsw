@@ -2,6 +2,7 @@
 """Check resolved Kconfig selections and command capacity for a reference image."""
 
 import argparse
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
@@ -80,8 +81,9 @@ def configuration(path):
     return result
 
 
-def command_count(image):
-    """Count the commands in the sets that main.c passes to kfsw_command_init()."""
+@contextmanager
+def linked_image(image):
+    """Provide the final ELF and its symbol table while the file is open."""
     try:
         from elftools.common.exceptions import ELFError
         from elftools.elf.elffile import ELFFile
@@ -96,15 +98,21 @@ def command_count(image):
             table = elf.get_section_by_name('.symtab')
             if table is None or table['sh_type'] != 'SHT_SYMTAB':
                 raise ValueError(f'{image}: no symbol table')
-            objects = [(symbol.name, symbol['st_value'], symbol['st_size'])
-                       for symbol in table.iter_symbols()
-                       if symbol['st_info']['type'] == 'STT_OBJECT']
-            segments = [(segment['p_vaddr'], segment.data())
-                        for segment in elf.iter_segments() if segment['p_type'] == 'PT_LOAD']
-            word = elf.elfclass // 8
-            order = '<' if elf.little_endian else '>'
+            yield elf, table
     except ELFError as error:
         raise ValueError(f'{image}: invalid ELF: {error}') from error
+
+
+def command_count(image):
+    """Count the commands in the sets that main.c passes to kfsw_command_init()."""
+    with linked_image(image) as (elf, table):
+        objects = [(symbol.name, symbol['st_value'], symbol['st_size'])
+                   for symbol in table.iter_symbols()
+                   if symbol['st_info']['type'] == 'STT_OBJECT']
+        segments = [(segment['p_vaddr'], segment.data())
+                    for segment in elf.iter_segments() if segment['p_type'] == 'PT_LOAD']
+        word = elf.elfclass // 8
+        order = '<' if elf.little_endian else '>'
 
     def words(address, size):
         for start, data in segments:

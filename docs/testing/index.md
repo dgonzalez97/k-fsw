@@ -196,7 +196,7 @@ build uploads this directory as `software-metrics`, including the raw log,
 resolved configuration and image/configuration hashes. `all.sh` runs it too.
 `tests/metrics-test.py` checks the report in the quality stage.
 
-Each metric carries a numerator, denominator, unit and status. Unknown values
+Each ratio carries a numerator, denominator, unit and status. Unknown values
 are JSON `null` with `not measured` and a reason, never zero. The report includes:
 
 - Tightest simulator stack margin as unused bytes / allocated stack bytes,
@@ -218,6 +218,28 @@ Source metrics cover first-party code in the five repositories, excluding tests,
 third-party and build directories. Every scanned file has a SHA-256 digest.
 They describe source across configurations, not the set compiled into Linux.
 There is no complexity or allocation acceptance threshold in this report.
+
+#### Static stack reservations
+
+`metrics.sh` includes the Linux image. To compare existing builds without
+running either image, use the workspace environment and the final binaries
+beside their resolved `.config` files.
+
+```bash
+.venv/bin/python k-fsw/tools/ci/metrics.py \
+  --stack-image build/nucleo_l496zg/zephyr/zephyr.elf \
+  --stack-image build/linux/zephyr/zephyr.exe \
+  --output build/metrics/stacks.json
+```
+
+Each `stack_reservations` entry records the target, image and configuration
+hashes, and the requested and linked bytes per recognized K-FSW stack.
+The linked size can include guard space and alignment. The subtotal counts
+identical address ranges once. Missing or ambiguous symbols, unknown requests,
+undersized objects or partial overlaps leave `reserved_bytes` as `null` with
+a reason. Check `coverage` and the individual rows before budgeting RAM.
+This excludes kernel stacks, dynamic allocations and Linux host stacks.
+Use `resmon threads` on hardware to check remaining stack space under load.
 
 ### Both native widths
 
