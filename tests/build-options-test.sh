@@ -80,6 +80,15 @@ run_build nucleo_l496zg
 check_args nucleo_l496zg nucleo_l496zg
 run_build linux
 check_args linux native_sim/native/64
+
+# The pristine minimal build must stay in this run's output tree, even
+# when the caller has selected a different profile directory.
+KFSW_BUILD_DIR="$work_dir/saved profile" "$repo_dir/tests/build-linux-minimal.sh" > "$work_dir/log"
+mapfile -d '' -t args < "$BUILD_OPTIONS_CAPTURE"
+[[ "${args[2]}" == always ]]
+[[ "${args[7]}" == "$KFSW_OUTPUT_ROOT/tests/linux-minimal" ]]
+[[ "${args[-1]}" == "-DCONF_FILE=$repo_dir/app/prj.conf;$repo_dir/tests/config/linux-minimal.conf" ]]
+
 profile="$repo_dir/config/profiles/log-semihost.conf"
 run_build nucleo_l496zg --semihost
 check_args nucleo_l496zg nucleo_l496zg "$profile"
