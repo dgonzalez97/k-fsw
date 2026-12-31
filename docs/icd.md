@@ -218,7 +218,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 28 | `command` | 8 | Command counters, timeout and echo | always | `kfsw-services/src/command-parameters/command_table.c` |
 | 29 | `ftp` | 7 | File transfers and limits | always | `kfsw-services/src/ftp-parameters/ftp_table.c` |
 | 30 | `fwu` | 19 | Firmware update state and checks | always | `kfsw-services/src/fwu-parameters/fwu_table.c` |
-| 31 | `health` | 19 | Health monitor and watchdog feeds | always | `kfsw-services/src/health-parameters/health_table.c` |
+| 31 | `health` | 20 | Health monitor and watchdog feeds | always | `kfsw-services/src/health-parameters/health_table.c` |
 | 32 | `boot` | 16 | Running image, revisions, restarts | always | `kfsw-services/src/boot-parameters/boot_table.c` |
 | 33 | `hk` | 14 | Housekeeping reports and counters | always | `kfsw-services/src/hk-parameters/hk_table.c` |
 | 34 | `fbo` | 19 | Procedure runs, progress and the time-tagged queue | always | `kfsw-services/src/fbo-parameters/fbo_table.c` |
@@ -274,6 +274,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `csp` | 0x20 | `csp_route_table` (was `route_table`) | str | wpbc | - | Routes in libcsp CIDR syntax; applied at the next boot |
 | `csp` | 0x84 | `csp_routes_trial` | u8 | r | - | 1 while the routes wait for routes_keep |
 | `csp` | 0x15 | `csp_router_running` (was `router_running`) | u8 | r | - | Whether the CSP router thread is running |
+| `csp` | 0x1f | `csp_kiss_tx_stopped` | u8 | r | - | KISS links that stopped sending until reboot |
 | `storage` | 0x00 | `storage_total_kb` (was `total_kb`) | u32 | r | kB | Filesystem capacity, or zero while unmounted |
 | `storage` | 0x04 | `storage_free_kb` (was `free_kb`) | u32 | r | kB | Filesystem space available, or zero while unmounted |
 | `storage` | 0x08 | `storage_used_pct` (was `used_pct`) | u8 | r | % | Filesystem space in use, or zero while unmounted |
@@ -353,6 +354,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `health` | 0x1a | `health_state` | u8 | r | - | ok, faulted or stopped |
 | `health` | 0x1b | `health_feeding` | u8 | r | - | Whether health is the one feeding the watchdog |
 | `health` | 0x1c | `health_components` | u8 | r | - | Components currently watched |
+| `health` | 0x1d | `health_kiss_tx_action` | u8 | wpla | - | KISS link stopped sending: 0 report, 1 stop the watchdog feed |
 | `health` | 0x20 | `health_app_state` | u8 | r | - | 0 ok, 1 overdue, 2 absent |
 | `health` | 0x24 | `health_app_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
 | `health` | 0x28 | `health_csp_state` | u8 | r | - | 0 ok, 1 overdue, 2 absent |

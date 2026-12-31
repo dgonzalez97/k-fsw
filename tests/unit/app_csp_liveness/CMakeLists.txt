@@ -23,6 +23,10 @@ if(CONFIG_KFSW_TEST_RECEIVERS)
     target_sources(app PRIVATE src/receivers.c)
     zephyr_link_libraries(-Wl,--wrap=kfsw_platform_watchdog_release
                          -Wl,--wrap=kfsw_platform_watchdog_feed)
+elseif(CONFIG_KFSW_TEST_KISS_TX)
+    target_sources(app PRIVATE src/kiss_tx.c)
+    zephyr_link_libraries(-Wl,--wrap=kfsw_platform_watchdog_release
+                         -Wl,--wrap=kfsw_platform_watchdog_feed)
 else()
     target_sources(app PRIVATE src/main.c)
 endif()

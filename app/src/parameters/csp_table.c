@@ -6,6 +6,9 @@
 #include <zephyr/sys/util.h>
 
 #include <kfsw/comms/csp.h>
+#if CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT
+#include <kfsw/comms/uart.h>
+#endif
 #define KFSW_LOG_MODULE KFSW_LOG_MODULE_CSP
 #include <kfsw/services/log.h>
 #if CONFIG_KFSW_BOOT_STORE
@@ -444,6 +447,25 @@ static void sample_router_running(void *value)
 	*(uint8_t *)value = info.router_running ? 1U : 0U;
 }
 
+/* Stays 0 on a build without the interrupt transport. */
+static uint8_t csp_kiss_tx_stopped;
+
+#if CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT
+static bool count_stopped_tx(const struct kfsw_uart_info *info, void *context)
+{
+	*(uint8_t *)context += (info->tx_last_error != 0) ? 1U : 0U;
+	return true;
+}
+
+static void sample_kiss_tx_stopped(void *value)
+{
+	uint8_t stopped = 0U;
+
+	kfsw_uart_visit(count_stopped_tx, &stopped);
+	*(uint8_t *)value = stopped;
+}
+#endif
+
 static const struct kfsw_param_definition csp_param_definitions[] = {
 	{
 		.offset = 0x00U,
@@ -652,6 +674,18 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.value = &csp_router_running,
 		.default_value = {.u8 = 0U},
 		.sample = sample_router_running,
+	},
+	{
+		.offset = 0x1fU,
+		.type = KFSW_PARAM_U8,
+		.flags = KFSW_PARAM_FLAG_READ_ONLY,
+		.name = "csp_kiss_tx_stopped",
+		.description = "KISS links that stopped sending until reboot",
+		.value = &csp_kiss_tx_stopped,
+		.default_value = {.u8 = 0U},
+#if CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT
+		.sample = sample_kiss_tx_stopped,
+#endif
 	},
 };
 

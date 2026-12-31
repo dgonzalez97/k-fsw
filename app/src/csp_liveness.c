@@ -92,6 +92,45 @@ static void report_kiss(void)
 }
 #endif
 
+#if CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT
+#include <kfsw/comms/uart.h>
+#if CONFIG_KFSW_EVENT
+#include <kfsw/services/event.h>
+#endif
+
+/* One bit for each link that was already reported. */
+static uint32_t kiss_tx_reported;
+static uint8_t kiss_handle;
+
+static bool report_stopped_tx(const struct kfsw_uart_info *info, void *context)
+{
+	uint32_t *link = context;
+
+	if (info->tx_last_error != 0 && (kiss_tx_reported & *link) == 0U) {
+		kiss_tx_reported |= *link;
+		kfsw_log_error("%s stopped sending (%d) until reboot", info->interface_name,
+			       info->tx_last_error);
+#if CONFIG_KFSW_EVENT
+		kfsw_event_emit(KFSW_EVENT_SOURCE_HEALTH, KFSW_EVENT_HEALTH_KISS_TX_STOPPED,
+				KFSW_EVENT_ERROR, info->interface_name,
+				MIN(strlen(info->interface_name), KFSW_EVENT_MAX_PAYLOAD_SIZE));
+#endif
+	}
+	*link <<= 1;
+	return true;
+}
+
+static void report_kiss_tx(void)
+{
+	uint32_t link = 1U;
+
+	kfsw_uart_visit(report_stopped_tx, &link);
+	if (kiss_tx_reported == 0U || kfsw_health_kiss_tx_action == KFSW_HEALTH_KISS_TX_REPORT) {
+		(void)kfsw_health_report(kiss_handle);
+	}
+}
+#endif
+
 #if CONFIG_KFSW_CSP_CAN
 #include <kfsw/comms/can.h>
 #if !CONFIG_ZTEST
@@ -156,6 +195,9 @@ static void probe_router(void)
 
 #if CONFIG_KFSW_CSP_KISS_UART && !CONFIG_KFSW_CSP_UART_INTERRUPT_DRIVEN
 	report_kiss();
+#endif
+#if CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT
+	report_kiss_tx();
 #endif
 #if CONFIG_KFSW_CSP_CAN
 	report_can();
@@ -231,6 +273,13 @@ int kfsw_csp_liveness_start(void)
 		}
 	}
 #endif
+#if CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT
+	result = kfsw_health_register("kiss", CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS, &kiss_handle);
+	if (result != 0) {
+		(void)kfsw_health_unregister(liveness_handle);
+		return result;
+	}
+#endif
 #if CONFIG_KFSW_CSP_CAN
 	struct kfsw_can_info can_info;
 
@@ -248,6 +297,9 @@ int kfsw_csp_liveness_start(void)
 			if (kiss_count > 0U) {
 				(void)kfsw_health_unregister(kiss_handle);
 			}
+#endif
+#if CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT
+			(void)kfsw_health_unregister(kiss_handle);
 #endif
 			(void)kfsw_health_unregister(liveness_handle);
 			return result;

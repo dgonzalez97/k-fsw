@@ -352,6 +352,23 @@ ZTEST(services_health, test_registration_order_does_not_pick_the_slot)
 	zassert_equal(kfsw_param_get_info("health_zeta_state", &info), -ENOENT);
 }
 
+ZTEST(services_health, test_the_kiss_reaction_defaults_to_report_and_takes_the_pin)
+{
+	struct kfsw_param_value value = {.type = KFSW_PARAM_U8, .size = sizeof(uint8_t)};
+	struct kfsw_param_info info;
+
+	zassert_ok(kfsw_param_get_info("health_kiss_tx_action", &info));
+	zassert_true(info.flags & KFSW_PARAM_FLAG_ACTIVATION);
+	zassert_equal(read_u8("health_kiss_tx_action"), KFSW_HEALTH_KISS_TX_REPORT);
+	value.scalar.u8 = 2U;
+	zassert_equal(kfsw_param_set("health_kiss_tx_action", &value), -ERANGE);
+	value.scalar.u8 = KFSW_HEALTH_KISS_TX_STOP_FEED;
+	zassert_ok(kfsw_param_set("health_kiss_tx_action", &value));
+	zassert_equal(kfsw_health_kiss_tx_action, KFSW_HEALTH_KISS_TX_STOP_FEED);
+	value.scalar.u8 = KFSW_HEALTH_KISS_TX_REPORT;
+	zassert_ok(kfsw_param_set("health_kiss_tx_action", &value));
+}
+
 ZTEST(services_health, test_slots_leave_the_aggregate_offsets_alone)
 {
 	struct kfsw_param_value value = {.type = KFSW_PARAM_U8, .size = sizeof(uint8_t)};
@@ -363,6 +380,7 @@ ZTEST(services_health, test_slots_leave_the_aggregate_offsets_alone)
 	zassert_equal(offset_of("health_state"), 0x1aU);
 	zassert_equal(offset_of("health_feeding"), 0x1bU);
 	zassert_equal(offset_of("health_components"), 0x1cU);
+	zassert_equal(offset_of("health_kiss_tx_action"), 0x1dU);
 
 	/* Written only by the service, never by an operator. */
 	value.scalar.u8 = KFSW_HEALTH_SLOT_OK;

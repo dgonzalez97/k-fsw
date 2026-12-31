@@ -8,6 +8,7 @@
 
 #include <csp/csp_error.h>
 #include <kfsw/comms/csp.h>
+#include <kfsw/comms/uart.h>
 #include <kfsw/services/ftp.h>
 #include <kfsw/platform/storage.h>
 #include <kfsw/platform/watchdog.h>
@@ -41,6 +42,19 @@ struct param_seen {
 	uint16_t previous_id;
 	bool ascending;
 };
+
+static int32_t kiss_tx_error[2];
+
+void kfsw_uart_visit(kfsw_uart_visitor_t visitor, void *context)
+{
+	for (size_t i = 0U; i < ARRAY_SIZE(kiss_tx_error); i++) {
+		struct kfsw_uart_info info = {.tx_last_error = kiss_tx_error[i]};
+
+		if (!visitor(&info, context)) {
+			break;
+		}
+	}
+}
 
 static const struct kfsw_param_definition_set *const core_sets[] = {
 	&kfsw_board_param_definitions,
@@ -790,6 +804,18 @@ ZTEST(app_param_tables, test_looking_a_parameter_up_by_name)
 	zassert_equal(kfsw_param_get_info(NULL, &info), -EINVAL);
 	zassert_equal(kfsw_param_get_info("tm_uptime_s", NULL), -EINVAL);
 	zassert_equal(kfsw_param_get_info("no_such_parameter", &info), -ENOENT);
+}
+
+ZTEST(app_param_tables, test_kiss_links_that_stopped_sending_are_counted)
+{
+	struct kfsw_param_value value;
+
+	zassert_ok(kfsw_param_get("csp_kiss_tx_stopped", &value));
+	zassert_equal(value.scalar.u8, 0U);
+	kiss_tx_error[1] = -ETIMEDOUT;
+	zassert_ok(kfsw_param_get("csp_kiss_tx_stopped", &value));
+	zassert_equal(value.scalar.u8, 1U);
+	kiss_tx_error[1] = 0;
 }
 
 ZTEST_SUITE(app_param_tables, NULL, tables_setup, NULL, NULL, NULL);

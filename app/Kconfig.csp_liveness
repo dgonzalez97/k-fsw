@@ -10,8 +10,10 @@ menuconfig KFSW_CSP_LIVENESS
 	  after a reply. The probe sleeps on its own thread so that UART
 	  receive work can run while the probe waits.
 	  Open polling KISS and CAN receivers report only while their loop-pass
-	  counters advance, even on a quiet link. Interrupt-driven KISS and UART
-	  codec workers are not supervised. Crypto is optional.
+	  counters advance, even on a quiet link. UART codec workers are not
+	  supervised. An interrupt-driven KISS link that stops sending raises
+	  one event; health_kiss_tx_action says if it also stops the feed.
+	  Crypto is optional.
 
 if KFSW_CSP_LIVENESS
 

@@ -7,12 +7,20 @@ config KFSW_TEST_RECEIVERS_UNOPENED
 	bool "Receivers never opened"
 	depends on KFSW_TEST_RECEIVERS
 
+config KFSW_TEST_KISS_TX
+	bool "Interrupt-driven KISS links that stop sending"
+
 config KFSW_CSP_KISS_UART
 	bool
-	default y if KFSW_TEST_RECEIVERS
+	default y if KFSW_TEST_RECEIVERS || KFSW_TEST_KISS_TX
 
 config KFSW_CSP_UART_INTERRUPT_DRIVEN
 	bool
+	default y if KFSW_TEST_KISS_TX
+
+config KFSW_CSP_UART_IRQ_TRANSPORT
+	bool
+	default y if KFSW_TEST_KISS_TX
 
 config CSP_UART_RX_THREAD_NUM
 	int

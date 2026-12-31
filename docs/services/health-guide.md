@@ -231,7 +231,7 @@ leaves `startup`.
 2. Call `kfsw_health_report(handle)` from the component's own loop, inside
    every deadline.
 3. Add the name to `app/include/kfsw/app/health_slots.h` with an index from 0
-   to 13 that no other slot has used.
+   to 12 that no other slot has used.
 4. Run `tools/ci/quality.sh` and confirm the `HEALTH SLOTS` line names the
    component.
 5. On the target, confirm `health list` shows the component and
@@ -267,7 +267,7 @@ only once the component can report.
 
 The index fixes the slot's offsets on the wire, so it is never reused or
 renumbered. Removing a component leaves its index unused. Table 31 holds at
-most 14 slots.
+most 13 slots.
 
 Nothing in C ties the registered name to the slot name.
 `tools/ci/health-slots.py`, run by `quality.sh`, reads the
@@ -304,6 +304,7 @@ Table 31 carries the service as a whole:
 | `health_faulted_by` | The component holding the fault, or empty |
 | `health_components` | Components currently watched |
 | `health_interval_ms` | Check interval; writable, refused above the feed interval |
+| `health_kiss_tx_action` | A KISS link stopped sending: 0 only report (default), 1 stop the feed; saved, takes the PIN |
 
 and two parameters for each slot the composition names:
 
@@ -428,9 +429,14 @@ scheduling delay. A final sample may reflect progress before suspension.
 Measure from the last report. The separate `sys_workq` heartbeat detects a
 blocked system queue.
 
-Interrupt-driven KISS on NUCLEO and Pico has no polling loop and no registered
-`kiss` component: its table slot reads absent. A silently disabled RX interrupt
-on a quiet link is an accepted coverage gap. The `app` component, router
+Interrupt-driven KISS on NUCLEO and Pico has no polling loop, so its `kiss`
+component watches the transmitter only. A link that stopped sending raises
+`KFSW_EVENT_HEALTH_KISS_TX_STOPPED` once and counts in `csp_kiss_tx_stopped`.
+With `health_kiss_tx_action` 0, the default, `kiss` stays ok and the watchdog is
+fed. With 1, `kiss` stops reporting and the watchdog resets the node; every such
+reset spends a boot attempt, so a transmitter that fails soon after each
+start ends in Golden. A silently disabled RX interrupt on a quiet link is an accepted
+coverage gap. The `app` component, router
 self-ping and 24 h ground watchdog provide the remaining coverage. The UART
 codec worker is also outside this supervision; successful receiver open does
 not prove that worker is healthy. NUCLEO Golden leaves CSP liveness off,

@@ -2029,7 +2029,7 @@ other:
 | 9 | `scrub` | Image mismatches |
 | 10 | `limits` | Rules that fired |
 | 11 | `fwu` | Golden image updates |
-| 12 | `health` | Health faults |
+| 12 | `health` | 1: health faults; 2: a KISS link that stopped sending, with its name |
 
 IDs and payload layouts are declared in each producer's public header. Payloads
 are stored as given; a producer that sends one over a link writes it
@@ -2043,7 +2043,8 @@ all classes in sequence order. Recording takes a bounded spinlock and visits
 run outside it, so emitting is safe from interrupt context.
 
 The protected event set is boot-ready and boot-lastwords; ground watchdog
-expiry; low-stack alerts; scrub mismatch; limits fired; health faults; and
+expiry; low-stack alerts; scrub mismatch; limits fired; health faults; a KISS
+link that stopped sending; and
 table rejected or reverted. Boot payloads are protected independently of severity. Unknown IDs,
 including unrelated CRITICAL traffic, use ordinary capacity. Fault/recovery
 records cannot replace either boot class. Boot evidence lives until a new

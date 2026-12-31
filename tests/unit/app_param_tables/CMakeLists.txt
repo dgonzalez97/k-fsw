@@ -30,6 +30,9 @@ target_sources(app PRIVATE
     ../../../app/src/parameters/storage_table.c
     ../../../app/src/parameters/watchdog_table.c
 )
+# This build has no UART. The CSP table counts the links that main.c presents.
+set_source_files_properties(../../../app/src/parameters/csp_table.c
+    PROPERTIES COMPILE_DEFINITIONS CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT=1)
 target_include_directories(app PRIVATE
     ../../../app/src
 )

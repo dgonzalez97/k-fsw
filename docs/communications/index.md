@@ -231,7 +231,9 @@ its hardware TC interrupt without timed TX retries.
 Every link has its own queue, encoder lock and deadline timer. A full queue
 rejects the entire frame. An error from the TX FIFO or completion API, or a
 missed deadline, fails every admitted frame on that link and disables its TX
-until reboot. The portable Zephyr interrupt API cannot abort or purge a
+until reboot. `csp_kiss_tx_stopped` in table 4 counts the links in that state,
+and CSP liveness raises one health event for each. The portable Zephyr interrupt
+API cannot abort or purge a
 partially transmitted frame, so automatic retries could join two frames on
 the wire. Other links keep operating. The timer runs independently of the
 system workqueue, so a stalled RX worker does not hold TX resources forever.

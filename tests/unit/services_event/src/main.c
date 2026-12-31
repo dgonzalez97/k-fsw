@@ -158,6 +158,9 @@ ZTEST(services_event, test_health_source_is_named_and_a_fault_is_evidence)
 	zassert_equal(strcmp(kfsw_event_source_name(KFSW_EVENT_SOURCE_HEALTH), "health"), 0);
 	zassert_equal(kfsw_event_retention(KFSW_EVENT_SOURCE_HEALTH, KFSW_EVENT_HEALTH_FAULT),
 		      KFSW_EVENT_FAULT);
+	zassert_equal(
+		kfsw_event_retention(KFSW_EVENT_SOURCE_HEALTH, KFSW_EVENT_HEALTH_KISS_TX_STOPPED),
+		KFSW_EVENT_FAULT);
 	/* The same ID from the shared app source stays ordinary. */
 	zassert_equal(kfsw_event_retention(KFSW_EVENT_SOURCE_APP, KFSW_EVENT_HEALTH_FAULT),
 		      KFSW_EVENT_ROUTINE);
