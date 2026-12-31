@@ -171,15 +171,19 @@ the fragments applied. The output path includes each profile unless you set
 `KFSW_BUILD_DIR` explicitly. Keep one directory per composition to avoid
 reusing a cached configuration.
 
-To run a Linux profile, use the directory printed by the build. The node
-keeps its simulated flash in that directory. With an explicit
-`KFSW_BUILD_DIR`, `kfsw-linux run` requires an existing executable. If it
-is missing, repeat the build with the same profiles.
+For Linux, pass the same ordered names to the launcher. Each combination
+gets its own build and simulated flash under `KFSW_OUTPUT_ROOT`. The first
+run builds a missing image. Repeat the build after changing source files.
 
 ```bash
-./k-fsw/tools/build.sh linux --profile linux-temperature
-KFSW_BUILD_DIR="$PWD/build/linux+linux-temperature" ./k-fsw/tools/kfsw-linux run
+./k-fsw/tools/kfsw-linux build --profile linux-temperature
+./k-fsw/tools/kfsw-linux run --profile linux-temperature -flash_in_ram
 ```
+
+Omit `-flash_in_ram` to keep settings across runs. For an existing custom
+build, set `KFSW_BUILD_DIR` and omit `--profile`. The launcher requires a
+compiled executable in that directory. Use `KFSW_CSP_VERSION=1` for CSP 1
+with `kfsw-linux`. Semihosting requires a supported Cortex-M target.
 
 For the two Linux test nodes, set `KFSW_CSP_VERSION=1` on both build and
 run commands to select CSP 1. This uses `linux-csp1` and

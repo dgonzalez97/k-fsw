@@ -226,6 +226,46 @@ grep -Fq 'tools/kfsw-linux build' "$work_dir/log"
 KFSW_CSP_VERSION=1 "$repo_dir/tools/kfsw-linux" build > "$work_dir/log"
 check_args linux-csp1 native_sim/native/64 "$repo_dir/config/profiles/csp-v1.conf"
 
+# The quick start builds and runs a profile without reusing the default flash.
+runner="$repo_dir/tools/kfsw-linux"
+temperature="$repo_dir/config/profiles/linux-temperature.conf"
+"$runner" build --profile linux-temperature > "$work_dir/log"
+check_args linux+linux-temperature native_sim/native/64 "$temperature"
+KFSW_CSP_VERSION=1 "$runner" build --profile linux-temperature > "$work_dir/log"
+check_args linux-csp1+linux-temperature native_sim/native/64 "$repo_dir/config/profiles/csp-v1.conf;$temperature"
+status=0
+BUILD_OPTIONS_WEST_STATUS=7 "$runner" run --profile linux-temperature --profile log-shell > "$work_dir/log" 2>&1 || status=$?
+[[ "$status" == 7 ]]
+check_args linux+linux-temperature+log-shell native_sim/native/64 "$temperature;$repo_dir/config/profiles/log-shell.conf"
+mkdir -p "$missing/zephyr"
+cp "$KFSW_OUTPUT_ROOT/linux/zephyr/zephyr.exe" "$missing/zephyr/"
+rm -f "$BUILD_OPTIONS_CAPTURE"
+"$runner" run --profile linux-temperature -flash_in_ram > "$work_dir/log"
+grep -Fxq -- "$missing/zephyr/zephyr.exe" "$work_dir/log"
+grep -Fxq -- -flash_in_ram "$work_dir/log"
+if grep -q '^-flash=' "$work_dir/log"; then exit 1; fi
+"$runner" run --profile linux-temperature > "$work_dir/log"
+grep -Fxq -- "-flash=$missing/kfsw-storage.bin" "$work_dir/log"
+[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
+reject_profile() {
+	local status=0
+	"$runner" "$@" > "$work_dir/log" 2>&1 || status=$?
+	[[ "$status" == 2 && ! -e "$BUILD_OPTIONS_CAPTURE" ]]
+	grep -q '^ERROR:' "$work_dir/log"
+}
+for action in build run; do
+	reject_profile "$action" --profile
+	reject_profile "$action" --profile ../linux-temperature
+	reject_profile "$action" --profile no-such-example
+	reject_profile "$action" --profile linux-temperature --profile linux-temperature
+	reject_profile "$action" --profile log-semihost
+	reject_profile "$action" --profile csp-v1
+	KFSW_BUILD_DIR="$missing" reject_profile "$action" --profile linux-temperature
+done
+reject_profile build --typo
+reject_profile run --profile=linux-temperature
+reject_profile run -flash_in_ram --profile linux-temperature
+
 # A normal build after a debug build must drop cached extras, even when
 # west keeps the target directory under its default pristine policy.
 mkdir -p "$KFSW_OUTPUT_ROOT/nucleo_l496zg"

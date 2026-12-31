@@ -36,6 +36,7 @@ if [[ $# == 1 && "$1" == --list-profiles ]]; then
 	exit 0
 fi
 
+source "$tools_dir/_profiles.sh"
 profiles=()
 argc=$#
 while (( $# )); do
@@ -47,18 +48,7 @@ while (( $# )); do
 			exit 2
 			;;
 		--profile)
-			if [[ ! "${1:-}" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ ]]; then
-				echo "ERROR: --profile expects a profile name" >&2
-				exit 2
-			fi
-			if [[ ! -f "$profile_dir/$1.conf" ]]; then
-				echo "ERROR: unknown profile $1 (see --list-profiles)" >&2
-				exit 2
-			fi
-			if [[ " ${profiles[*]} " == *" $1 "* ]]; then
-				echo "ERROR: duplicate profile $1" >&2
-				exit 2
-			fi
+			kfsw_check_profile "$profile_dir" "${1:-}" "${profiles[@]}" || exit 2
 			profiles+=("$1")
 			shift
 			;;

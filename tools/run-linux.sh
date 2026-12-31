@@ -47,17 +47,12 @@ if [[ ! -x "$executable" ]]; then
     exit 1
 fi
 
-has_flash_path=false
+flash_arguments=("-flash=$KFSW_BUILD_DIR/kfsw-storage.bin")
 for argument in "$@"; do
-	if [[ "$argument" == -flash=* ]]; then
-		has_flash_path=true
+	if [[ "$argument" == -flash=* || "$argument" == -flash_in_ram ]]; then
+		flash_arguments=()
 		break
 	fi
 done
-
-flash_arguments=()
-if ! $has_flash_path; then
-	flash_arguments+=("-flash=$KFSW_BUILD_DIR/kfsw-storage.bin")
-fi
 
 exec "$executable" "${flash_arguments[@]}" "$@"
