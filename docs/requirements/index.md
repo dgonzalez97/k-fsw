@@ -93,7 +93,7 @@ MCUboot, the boot budget and the Golden recovery image decide which image runs a
 - MCUboot completes pending swaps and reverts before selecting primary or authenticated Golden at its fixed execution address.
 - With a writable boot store, primary entry consumes one available attempt, including commanded reboots and trials. Golden entry leaves the flight budget unchanged.
 - After the final attempt, a non-trial boot selects valid Golden in place; a trial remains eligible at zero budget.
-- A healthy run for CONFIG_KFSW_BOOT_BUDGET_STABLE_S refills the budget; after a ground watchdog reset the refill also waits for a ground feed.
+- A healthy run for CONFIG_KFSW_BOOT_BUDGET_STABLE_S refills the budget; while the ground watchdog is armed the refill also waits for a ground feed in the same run.
 - The scrub compares each image slot with a learned CRC32 reference.
 
 ### Bootloader and recovery: failure modes

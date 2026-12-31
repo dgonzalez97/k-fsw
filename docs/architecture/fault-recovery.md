@@ -118,13 +118,14 @@ partition bound and reset vector, and leaves slot0 untouched. Golden stays
 latched until a ground refill or FWU activation; it never confirms slot0 or
 refills itself. Its startup supervision still starts. A stable flight run
 refills after `CONFIG_KFSW_BOOT_BUDGET_STABLE_S`, with a healthy supervision
-window when health is enabled. After a ground watchdog reset the refill also waits
-for the first ground feed, so with three attempts the fourth silent restart in a
-row runs Golden. This reads the last words note of the previous run only: a power
-cut or another kind of reset in between lets the next stable run refill. With the
-ground watchdog disarmed the refill does not wait.
+window when health is enabled. While the ground watchdog is armed
+the refill also waits for a ground feed in the same run. Every restart without a
+feed therefore counts, whatever caused it: a ground watchdog reset, a power cut, a
+fault or a commanded reboot. With three attempts the fourth restart in a row
+without a feed runs Golden, also on the bench. Feed the node once per start, or
+disarm the ground watchdog, to refill.
 
-| `boot_attempts_max` | Silent restarts until Golden | Time at the default 24 hours |
+| `boot_attempts_max` | Restarts without a feed until Golden | Longest time at the default 24 hours |
 |---|---|---|
 | 3 | 4 | about 4 days |
 | 5 | 6 | about 6 days |

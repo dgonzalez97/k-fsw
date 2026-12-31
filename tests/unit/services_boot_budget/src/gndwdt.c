@@ -96,12 +96,18 @@ ZTEST(boot_budget_gndwdt, test_the_stable_check_waits_for_contact)
 	zassert_equal(attempts_left(), CONFIG_KFSW_BOOT_ATTEMPTS_MAX);
 }
 
-ZTEST(boot_budget_gndwdt, test_another_reset_refills_without_contact)
+ZTEST(boot_budget_gndwdt, test_other_resets_count_without_contact_too)
 {
-	note.reason = KFSW_LASTWORDS_COMMANDED;
-	spend_attempt();
-	zassert_ok(kfsw_boot_budget_mark_stable());
-	zassert_equal(attempts_left(), CONFIG_KFSW_BOOT_ATTEMPTS_MAX);
+	/* A power cut leaves no note. */
+	static const enum kfsw_lastwords_reason reasons[] = {
+		KFSW_LASTWORDS_NONE, KFSW_LASTWORDS_BROWNOUT, KFSW_LASTWORDS_COMMANDED};
+
+	for (uint8_t i = 0U; i < ARRAY_SIZE(reasons); i++) {
+		note.reason = reasons[i];
+		spend_attempt();
+		zassert_equal(kfsw_boot_budget_mark_stable(), -EAGAIN);
+		zassert_equal(attempts_left(), CONFIG_KFSW_BOOT_ATTEMPTS_MAX - 1U - i);
+	}
 }
 
 ZTEST(boot_budget_gndwdt, test_a_disabled_ground_watchdog_refills)
