@@ -295,6 +295,10 @@ run_ground_node()
 			# One listener owns the name until its socket has been cleaned up.
 			exec {listener_lock}>>"$link_socket.lock"
 			flock -n "$listener_lock" || fail "cannot lock local link: $link_name"
+			# The lock is free, so a socket still here was left by a crash.
+			if [[ -S "$link_socket" && ! -L "$link_socket" ]]; then
+				rm -f -- "$link_socket"
+			fi
 			[[ ! -e "$link_socket" && ! -L "$link_socket" ]] || \
 				fail "local link path already exists: $link_socket"
 		fi

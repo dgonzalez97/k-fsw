@@ -171,9 +171,10 @@ bench files. To join the two local KISS PTYs, name the socket explicitly:
 | `--no-local-link` | Leave the PTY unconnected. Rejected together with a link name |
 | `-- ARGS` | Pass the rest to `zephyr.exe`, for example `--can-if=can0` |
 
-The listener refuses an existing socket or file. If a crash leaves a socket
-behind, check that the listener has stopped before removing the stale socket.
-The `.lock` file can stay in place between sessions.
+Only one listener can hold a name. A second one is refused while the first runs.
+A socket left behind by a crash is removed by the next listener. Any other file
+at that path is kept and the listener stops with an error. The `.lock` file can
+stay in place between sessions.
 
 The named link is a single session. A connector disconnect ends the listener
 bridge and stops its node. Restart both commands to establish another session.
