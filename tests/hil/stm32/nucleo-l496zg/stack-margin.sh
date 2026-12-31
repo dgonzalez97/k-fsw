@@ -56,12 +56,15 @@ with serial.Serial(console, 115200, timeout=1) as link:
     if not named.group(1).startswith("nucleo_l496zg"):
         print(f"STACK MARGIN RESULT: FAIL - {console} is {named.group(1)}, not the L496")
         raise SystemExit(1)
-    if "command not found" in ask(link, "resmon show", 2.0):
+    # A failed sweep leaves the previous reading available through resmon show.
+    # Only the sample command's own reply can establish a fresh measurement.
+    report = ask(link, "resmon sample")
+    if "command not found" in report:
         print("STACK MARGIN RESULT: NOT RUN - this image has no resource monitor")
         raise SystemExit(0)
-    # Sweep now rather than trusting whatever the periodic one last saw.
-    ask(link, "resmon sample", 2.0)
-    report = ask(link, "resmon show")
+    if "Sweep failed:" in report:
+        print(f"STACK MARGIN RESULT: FAIL - resmon sample failed:\n{report}")
+        raise SystemExit(1)
 
 numbers = {}
 for key, pattern in (
@@ -69,11 +72,11 @@ for key, pattern in (
     ("worst", r"worst_used: (\d+)% on (\S+)"),
     ("tightest", r"tightest: (\d+) of (\d+) bytes on (\S+)"),
 ):
-    found = re.search(pattern, report)
-    if not found:
-        print(f"STACK MARGIN RESULT: FAIL - the board did not report {key}:\n{report}")
+    matches = re.findall(pattern, report)
+    if len(matches) != 1:
+        print(f"STACK MARGIN RESULT: FAIL - expected one {key} reading:\n{report}")
         raise SystemExit(1)
-    numbers[key] = found.groups()
+    numbers[key] = matches[0]
 
 read, unmeasured = (int(value) for value in numbers["threads"])
 used_percent, busiest = int(numbers["worst"][0]), numbers["worst"][1]
@@ -85,6 +88,9 @@ if read < 1:
 if unmeasured > 0:
     print(f"STACK MARGIN RESULT: FAIL - {unmeasured} stacks could not be read, so this "
           f"margin covers part of the system only")
+    raise SystemExit(1)
+if size == 0 or free > size or used_percent > 100:
+    print(f"STACK MARGIN RESULT: FAIL - invalid stack measurement:\n{report}")
     raise SystemExit(1)
 if free < floor:
     print(f"STACK MARGIN RESULT: FAIL - {tightest} has {free} bytes free, under the "
