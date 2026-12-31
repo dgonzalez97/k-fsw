@@ -328,7 +328,9 @@ heard, and it knows the sequence is sixteen bits, so the step from 65535 to 0 is
 one sample and not a loss of sixty-five thousand. The order of arrival does not
 matter: a node answers a poll with its newest sample first. A sequence that goes
 back while time goes on is a node that restarted, and the count starts again
-there. What was lost across the restart is not reported:
+there. So is one that steps forward past the wrap by more samples than the time
+between the two allows, at one a second: a restart from 40000 to 0 is not 25536
+samples lost. What was lost across the restart is not reported:
 
 ```bash
 sudo apt install sqlite3
@@ -594,9 +596,9 @@ with the PIN of the flight node (`CONFIG_KFSW_NODE_PIN` in the flight build):
   boot budget, `param set 2 boot_attempts_left 3 <pin>`;
 - changing the ground watchdog, `param set 2 ground_wtd_timeout 86400 <pin>`, or
   switching the limits, `param set 2 limits_enabled 0 <pin>`;
+- replacing the limits rules, `limits load 2 <pin> <file>`;
 - uploading firmware, `ftp put 2 <file> /firmware.bin <pin>`, and
   `fwu_lite flash 2 <pin>`.
-- replacing the limits rules, `limits load 2 <pin> <file>`;
 
 Without the PIN, or with a wrong one, the node refuses and says so. The clock is
 the exception: `csp clock 2 sync` without a PIN prints `-116`, a timeout, because
