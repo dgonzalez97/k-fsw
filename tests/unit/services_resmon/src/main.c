@@ -2,8 +2,10 @@
 #include <stdint.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/ztest.h>
 
+#include <kfsw/services/event.h>
 #include <kfsw/services/resmon.h>
 
 /*
@@ -167,6 +169,41 @@ ZTEST(services_resmon, test_a_second_thread_at_the_threshold_alerts_too)
 	for (size_t index = 0U; index < ARRAY_SIZE(full_threads); index++) {
 		k_thread_abort(&full_threads[index]);
 	}
+}
+
+/* The alert is about the thread that crossed, not the one that did so before. */
+ZTEST(services_resmon, test_the_alert_describes_the_thread_that_crossed)
+{
+	static const size_t room[] = {16U, 60U};
+	struct kfsw_event_record event;
+
+	for (size_t index = 0U; index < ARRAY_SIZE(full_threads); index++) {
+		k_thread_create(&full_threads[index], full_stacks[index], FULL_STACK_BYTES,
+				never_runs, NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_FOREVER);
+	}
+	zassert_ok(kfsw_resmon_set_alert_percent(98U));
+	(void)kfsw_resmon_sample();
+	for (size_t index = 0U; index < ARRAY_SIZE(full_threads); index++) {
+		((uint8_t *)full_threads[index].stack_info.start)[room[index]] = 0U;
+		(void)kfsw_resmon_sample();
+		zassert_ok(kfsw_event_get(0U, &event));
+		zassert_equal(event.source, KFSW_EVENT_SOURCE_RESMON);
+		zassert_equal(sys_get_be32(&event.payload[1]), room[index],
+			      "thread %u was reported with %u bytes left", (unsigned int)index,
+			      sys_get_be32(&event.payload[1]));
+	}
+	/* One ends as another crosses: the number over the level does not change. */
+	k_thread_abort(&full_threads[0]);
+	(void)kfsw_resmon_sample();
+	k_thread_create(&full_threads[0], full_stacks[0], FULL_STACK_BYTES, never_runs, NULL, NULL,
+			NULL, K_PRIO_PREEMPT(1), 0, K_FOREVER);
+	(void)kfsw_resmon_sample();
+	k_thread_abort(&full_threads[1]);
+	((uint8_t *)full_threads[0].stack_info.start)[40] = 0U;
+	(void)kfsw_resmon_sample();
+	zassert_ok(kfsw_event_get(0U, &event));
+	zassert_equal(sys_get_be32(&event.payload[1]), 40U, "the crossing was missed");
+	k_thread_abort(&full_threads[0]);
 }
 
 ZTEST(services_resmon, test_start_and_stop_are_safe)

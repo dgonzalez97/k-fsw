@@ -116,7 +116,10 @@ keeps the existing sample files and their sequence numbers.
 
 If a saved report names a parameter that this image no longer has, only that
 report is left out. The others are restored, the log names the report, `hk show`
-gives load error -116, and the file is kept until the next save.
+gives load error -116, and the file is kept until the next save. The same
+happens when only the store file of a report cannot be continued, for example
+after an image changed the size of a value: the report comes back without its
+store, and the old samples stay until `hk store` starts a new file.
 
 A restart needs no other node: a report that reads from one is saved with the
 size of each value. Files saved before v1.2.5 have no sizes. If such a file
@@ -186,6 +189,9 @@ sequence, collection time, entry count, flags and the values. `hk stored
 
 Once the file is full the oldest slot is overwritten, so the readable window is
 the last `CONFIG_KFSW_HK_STORE_CAPACITY` sequence numbers (256 by default).
+
+Changing the interval of a running store keeps its samples. Starting one that
+was stopped begins a new file.
 
 A filter narrows what is read or extracted. Each part is optional and a zero
 means no bound:
@@ -1625,10 +1631,11 @@ Table 36 exposes the measurements:
 | `stack_running` | r | Whether the periodic sweep is running |
 | `stack_worst_thread` | r | Thread holding the highest stack use |
 
-An event is raised when a sweep finds more threads at the alert threshold than
-the sweep before. A thread that stays there raises no second event; another
-thread that reaches it does. The event names the busiest thread, and the log
-line also gives the number of threads over the threshold.
+An event is raised when a sweep finds a thread at the alert threshold that was
+not there in the sweep before. A thread that stays there raises no second event.
+The event and the log line describe the new thread, or the busiest of them if
+several are new, and the log line also gives the number of threads over the
+threshold.
 
 Use `resmon show` for the summary, `resmon sample` for a new sweep and
 `resmon alert <percent>` to set the threshold.

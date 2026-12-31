@@ -305,6 +305,43 @@ ZTEST(kfsw_hk_store, test_turning_it_off_keeps_what_was_written)
 	zassert_equal(file_size(STORE_PATH), before, "a store that was turned off wrote again");
 }
 
+/* A new interval is about when to write, not about what was written. */
+ZTEST(kfsw_hk_store, test_a_new_interval_keeps_what_was_written)
+{
+	struct kfsw_hk_store_info info;
+
+	define_report(0U);
+	zassert_ok(kfsw_hk_set_store(0U, CONFIG_KFSW_HK_STORE_FLOOR_MS));
+	for (int i = 0; i < 3; i++) {
+		zassert_ok(kfsw_hk_collect(0U));
+	}
+	zassert_ok(kfsw_hk_set_store(0U, 2U * CONFIG_KFSW_HK_STORE_FLOOR_MS));
+	zassert_ok(kfsw_hk_store_query(0U, &info));
+	zassert_equal(info.records, 3U, "%u of 3 records were left", info.records);
+	zassert_equal(info.interval_ms, 2U * CONFIG_KFSW_HK_STORE_FLOOR_MS);
+	zassert_ok(kfsw_hk_collect(0U));
+	zassert_ok(kfsw_hk_store_query(0U, &info));
+	zassert_equal(info.records, 4U);
+}
+
+/* Samples that wait for a batch are written with the first batch of the new interval. */
+ZTEST(kfsw_hk_store, test_a_new_interval_keeps_what_waits_for_a_batch)
+{
+	const uint32_t period = CONFIG_KFSW_HK_STORE_FLOOR_MS;
+	struct kfsw_hk_store_info info;
+
+	define_report(0U);
+	zassert_ok(kfsw_hk_set_period(0U, period));
+	zassert_ok(kfsw_hk_set_store(0U, 4U * period));
+	for (int i = 0; i < 2; i++) {
+		zassert_ok(kfsw_hk_collect(0U));
+	}
+	zassert_ok(kfsw_hk_set_store(0U, 3U * period));
+	zassert_ok(kfsw_hk_collect(0U));
+	zassert_ok(kfsw_hk_store_query(0U, &info));
+	zassert_equal(info.records, 3U, "%u of 3 records were written", info.records);
+}
+
 /* Clearing also deletes the file. */
 ZTEST(kfsw_hk_store, test_clearing_the_store_removes_the_file)
 {

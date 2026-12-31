@@ -74,10 +74,14 @@ SHELL_CMD_ARG_REGISTER(pad, NULL, "Ignore arguments and succeed.", cmd_quiet, 1,
 		       SHELL_OPT_ARG_CHECK_SKIP);
 SHELL_CMD_ARG_REGISTER(unmarked, NULL, "Exists but is not offered.", cmd_quiet, 1, 0);
 
+#define LONG_HELP                                                                                  \
+	"A help text longer than the buffer one line used to have, so that the end of it, the "    \
+	"new line after it and any mark of the cut were all lost before the reply was made: end"
+
 static const struct kfsw_remexec_entry entries[] = {
 	{.command = "chatty", .help = "Print a given number of bytes"},
 	{.command = "grumpy", .help = "Print and fail"},
-	{.command = "pad", .help = "Ignore arguments"},
+	{.command = "pad", .help = LONG_HELP},
 	{.command = "quiet", .help = "Print nothing"},
 	{.command = "quiet deeper", .help = "A subcommand of quiet"},
 };
@@ -135,6 +139,17 @@ ZTEST(services_remexec, test_listing_a_command_carries_its_subcommands_and_help)
 	zassert_not_null(strstr(reply.text, "quiet\tPrint nothing\n"));
 	zassert_not_null(strstr(reply.text, "quiet deeper\tA subcommand of quiet\n"));
 	zassert_is_null(strstr(reply.text, "chatty"));
+}
+
+ZTEST(services_remexec, test_a_long_help_text_is_never_cut_unnoticed)
+{
+	const size_t expected = strlen("pad\t" LONG_HELP "\n");
+
+	kfsw_remexec_list_local("pad", &reply);
+	zassert_equal(reply.produced, expected, "%u of %u bytes were counted", reply.produced,
+		      (unsigned int)expected);
+	zassert_equal(reply.dropped, expected - reply.size);
+	zassert_equal(reply.truncated, reply.dropped != 0U);
 }
 
 ZTEST(services_remexec, test_listing_an_unmarked_command_is_refused_by_name)
