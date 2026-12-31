@@ -6,6 +6,7 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
+#include <csp/csp_error.h>
 #include <kfsw/comms/csp.h>
 #include <kfsw/services/ftp.h>
 #include <kfsw/platform/storage.h>
@@ -536,6 +537,31 @@ ZTEST(app_param_tables, test_the_route_table_is_stored_for_the_next_boot)
 	set_routes(CONFIG_KFSW_CSP_ROUTE_TABLE, 0);
 }
 
+static bool link_failed;
+
+int __real_kfsw_csp_route_table_apply(const char *route_table);
+
+int __wrap_kfsw_csp_route_table_apply(const char *route_table)
+{
+	return link_failed ? CSP_ERR_DRIVER : __real_kfsw_csp_route_table_apply(route_table);
+}
+
+/* The link may open at the next boot, so its routes are not thrown away. */
+ZTEST(app_param_tables, test_stored_routes_survive_a_boot_without_their_link)
+{
+	struct kfsw_param_value value;
+
+	set_routes("0/0 CAN", 0);
+	link_failed = true;
+	int result = kfsw_csp_parameters_apply_routes();
+
+	link_failed = false;
+	zassert_ok(result);
+	zassert_ok(kfsw_param_get("csp_route_table", &value));
+	zassert_str_equal(value.text, "0/0 CAN");
+	set_routes(CONFIG_KFSW_CSP_ROUTE_TABLE, 0);
+}
+
 ZTEST(app_param_tables, test_stored_routes_apply_at_boot_or_fall_back_to_compiled)
 {
 	struct kfsw_param_value value;
@@ -603,6 +629,8 @@ ZTEST(app_param_tables, test_the_composed_health_slots_have_fixed_offsets)
 	zassert_equal(info.id, KFSW_PARAM_ID(KFSW_HEALTH_PARAM_TABLE_ID, 0x40U));
 	zassert_ok(kfsw_param_get_info("health_sys_workq_since_ms", &info));
 	zassert_equal(info.id, KFSW_PARAM_ID(KFSW_HEALTH_PARAM_TABLE_ID, 0x44U));
+	zassert_ok(kfsw_param_get_info("health_command_state", &info));
+	zassert_equal(info.id, KFSW_PARAM_ID(KFSW_HEALTH_PARAM_TABLE_ID, 0x48U));
 }
 
 ZTEST(app_param_tables, test_update_state_cannot_be_set_from_outside)

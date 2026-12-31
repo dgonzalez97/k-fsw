@@ -361,7 +361,9 @@ On the board's own console, `mcuboot confirm` does the same.
 
 To revert, reset without confirming. Upload and abort requests return `busy`
 while MCUboot needs the secondary image for trial rollback. An unreadable
-trailer also blocks erasure, including Golden replacement. If a TEST request
+trailer also blocks erasure, including Golden replacement. A TEST request cut
+short by a reset leaves a damaged trailer magic: MCUboot ignores that image, and
+the next upload erases it. If a TEST request
 succeeds but its readback fails, a reset may still install the trial. Keep
 the node powered, check the trailers and have the owning session cancel the
 request before resetting. The service forgets session ownership at reset.

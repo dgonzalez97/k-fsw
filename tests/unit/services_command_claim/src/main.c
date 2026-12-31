@@ -17,7 +17,11 @@ enum {
 	ID_OPEN = 1,
 	ID_BLOCK,
 	ID_NESTED,
+	ID_PIN,
+	ID_NO_WAIT,
 };
+
+#define PIN_FLAGS (KFSW_COMMAND_FLAG_IRREVERSIBLE | KFSW_COMMAND_FLAG_PIN)
 
 static atomic_t open_calls;
 static K_SEM_DEFINE(handler_entered, 0, 1);
@@ -78,6 +82,8 @@ static int handler_nested(const struct kfsw_command_arg *args, size_t arg_count,
 	return handler_block(args, arg_count, source, result);
 }
 
+static const enum kfsw_command_type pin_types[] = {KFSW_COMMAND_TYPE_TEXT};
+
 static const struct kfsw_command_definition commands[] = {
 	{
 		.id = ID_OPEN,
@@ -95,6 +101,22 @@ static const struct kfsw_command_definition commands[] = {
 		.name = "nested_cmd",
 		.handler = handler_nested,
 	},
+	{
+		.id = ID_PIN,
+		.name = "pin_cmd",
+		.flags = PIN_FLAGS,
+		.arg_count = 1U,
+		.arg_types = pin_types,
+		.handler = handler_open,
+	},
+	{
+		.id = ID_NO_WAIT,
+		.name = "no_wait_cmd",
+		.flags = PIN_FLAGS | KFSW_COMMAND_FLAG_NO_WAIT,
+		.arg_count = 1U,
+		.arg_types = pin_types,
+		.handler = handler_open,
+	},
 };
 
 static const struct kfsw_command_definition_set definitions = {
@@ -105,7 +127,18 @@ static const struct kfsw_command_definition_set definitions = {
 static void *suite_setup(void)
 {
 	const struct kfsw_command_definition_set *const sets[] = {&definitions};
+	static const struct kfsw_command_definition no_pin = {
+		.id = 1U,
+		.name = "no_pin_cmd",
+		.flags = KFSW_COMMAND_FLAG_NO_WAIT,
+		.handler = handler_open,
+	};
+	static const struct kfsw_command_definition_set refused = {.commands = &no_pin,
+								   .count = 1U};
+	const struct kfsw_command_definition_set *const refused_sets[] = {&refused};
 
+	zassert_equal(kfsw_command_init(refused_sets, 1U), -EINVAL,
+		      "a command without a PIN may skip the wait");
 	zassert_equal(kfsw_command_init(sets, ARRAY_SIZE(sets)), 0, "registry did not freeze");
 	return NULL;
 }
@@ -353,6 +386,95 @@ ZTEST(command_claim, test_claim_wait_is_bounded_by_running_handler)
 	zassert_true(elapsed <= CONFIG_KFSW_COMMAND_ADMISSION_MS + k_ticks_to_ms_ceil64(1));
 	zassert_ok(kfsw_command_claim_get(&state));
 	zassert_false(state.held);
+}
+
+static int invoke_pin(uint16_t id, const char *pin, struct kfsw_command_result *result)
+{
+	const struct kfsw_command_source remote = {.node = 7U, .via_csp = true};
+	const struct kfsw_command_arg arg = {.type = KFSW_COMMAND_TYPE_TEXT, .value.text = pin};
+
+	return kfsw_command_invoke_id(id, &arg, 1U, &remote, result);
+}
+
+static void pin_entry(void *id, void *pin, void *unused)
+{
+	ARG_UNUSED(unused);
+
+	other_outcome = invoke_pin((uint16_t)POINTER_TO_UINT(id), pin, &other_result);
+}
+
+/* The test thread holds the claim, so the sender is another thread. */
+static void send_pin_from_other_thread(uint16_t id, const char *pin)
+{
+	k_tid_t tid = k_thread_create(&other_thread, other_stack, OTHER_STACK_SIZE, pin_entry,
+				      UINT_TO_POINTER(id), (void *)pin, NULL, OTHER_PRIORITY, 0,
+				      K_NO_WAIT);
+
+	zassert_ok(k_thread_join(tid, K_SECONDS(5)));
+}
+
+ZTEST(command_claim, test_the_pin_passes_an_exclusive_claim)
+{
+	struct kfsw_command_claim_state state;
+
+	zassert_ok(kfsw_command_claim_acquire(KFSW_COMMAND_CLAIM_EXCLUSIVE, "procedure"));
+	send_pin_from_other_thread(ID_PIN, "1234");
+	zassert_ok(other_outcome, "refused: %s", other_result.detail);
+	send_pin_from_other_thread(ID_NO_WAIT, "1234");
+	zassert_ok(other_outcome, "refused: %s", other_result.detail);
+	zassert_equal(atomic_get(&open_calls), 2);
+	run_other_thread();
+	zassert_equal(other_outcome, -EBUSY, "a command without a PIN passed the claim");
+
+	zassert_ok(kfsw_command_claim_get(&state));
+	zassert_true(state.held);
+	zassert_equal(state.mode, KFSW_COMMAND_CLAIM_EXCLUSIVE);
+	zassert_equal(state.intrusions, 2U, "%u intrusions", state.intrusions);
+	zassert_equal(state.refusals, 1U);
+}
+
+ZTEST(command_claim, test_a_wrong_pin_does_not_pass_an_exclusive_claim)
+{
+	static const char *const pins[] = {"4321", "", "123", "12345"};
+	struct kfsw_command_claim_state state;
+
+	zassert_ok(kfsw_command_claim_acquire(KFSW_COMMAND_CLAIM_EXCLUSIVE, "procedure"));
+	for (size_t i = 0U; i < ARRAY_SIZE(pins); i++) {
+		send_pin_from_other_thread(ID_PIN, pins[i]);
+		zassert_equal(other_outcome, -EACCES);
+		send_pin_from_other_thread(ID_NO_WAIT, pins[i]);
+		zassert_equal(other_outcome, -EACCES);
+		zassert_equal(other_result.status, KFSW_COMMAND_DENIED);
+	}
+	zassert_equal(atomic_get(&open_calls), 0);
+	zassert_ok(kfsw_command_claim_get(&state));
+	zassert_equal(state.intrusions, 0U);
+}
+
+ZTEST(command_claim, test_a_stuck_handler_does_not_hold_back_a_no_wait_command)
+{
+	struct kfsw_command_result result;
+	k_tid_t tid = start_other_command(ID_BLOCK);
+
+	zassert_ok(k_sem_take(&handler_entered, K_SECONDS(1)));
+	int64_t started = k_uptime_get();
+	int outcome = invoke_pin(ID_NO_WAIT, "1234", &result);
+	int64_t elapsed = k_uptime_get() - started;
+	int wrong = invoke_pin(ID_NO_WAIT, "4321", &result);
+	/* The PIN alone does not skip the wait, and the busy handler is still named. */
+	int waiting = invoke_pin(ID_PIN, "1234", &result);
+
+	k_sem_give(&handler_release);
+	zassert_ok(k_thread_join(tid, K_SECONDS(5)));
+	zassert_ok(outcome, "the command waited for the stuck handler");
+	zassert_true(elapsed < CONFIG_KFSW_COMMAND_ADMISSION_MS, "took %lld ms", elapsed);
+	zassert_equal(wrong, -EACCES);
+	zassert_equal(waiting, -EBUSY);
+	zassert_equal(strcmp(result.detail, "pin_cmd refused while block_cmd runs"), 0, "%s",
+		      result.detail);
+	zassert_equal(atomic_get(&open_calls), 1);
+	zassert_ok(other_outcome);
+	zassert_equal(other_result.status, KFSW_COMMAND_OK);
 }
 
 ZTEST_SUITE(command_claim, NULL, suite_setup, suite_before, NULL, NULL);

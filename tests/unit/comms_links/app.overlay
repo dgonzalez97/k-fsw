@@ -1,0 +1,14 @@
+/ {
+	chosen {
+		kfsw,csp-uart = &uart1;
+		kfsw,csp-can = &can_loopback0;
+	};
+};
+
+&uart1 {
+	current-speed = <115200>;
+	parity = "none";
+	stop-bits = "1";
+	data-bits = <8>;
+	status = "okay";
+};

@@ -57,7 +57,11 @@ CREATE INDEX IF NOT EXISTS sample_series ON sample (node, report, id);
  * from 65535 to 0 is one step.
  *
  * A sequence that goes back while time goes on is a node that restarted. That
- * starts a new series: what was lost across a restart cannot be counted.
+ * starts a new series: what was lost across a restart cannot be counted. From
+ * above 32768 the way back to 0 is shorter forwards, so it looks like the wrap.
+ * It is one only if that many samples fit in the time between the two, at the
+ * shortest period of one second (KFSW_HK_PERIOD_FLOOR_MS). Without node time the
+ * reception time stands in, and 256 more may have waited in the report's ring.
  */
 DROP VIEW IF EXISTS gap;
 CREATE VIEW gap AS
@@ -66,12 +70,16 @@ WITH step AS (
            COALESCE((sequence - LAG(sequence) OVER series + 98304) % 65536 - 32768, 0) AS size,
            CASE WHEN clock_set AND LAG(clock_set) OVER series
                 THEN node_seconds > LAG(node_seconds) OVER series
-                ELSE received_ms - LAG(received_ms) OVER series >= 2000 END AS later
+                ELSE received_ms - LAG(received_ms) OVER series >= 2000 END AS later,
+           COALESCE(sequence < LAG(sequence) OVER series, 0) AS lower,
+           CASE WHEN clock_set AND LAG(clock_set) OVER series
+                THEN node_seconds - LAG(node_seconds) OVER series + 1
+                ELSE (received_ms - LAG(received_ms) OVER series) / 1000 + 256 END AS room
     FROM sample
     WINDOW series AS (PARTITION BY node, report ORDER BY id)
 ), placed AS (
     SELECT id, node, report, sequence,
-           SUM(size < 0 AND later) OVER running AS restarts,
+           SUM((size < 0 AND later) OR (lower AND size > room)) OVER running AS restarts,
            SUM(size) OVER running AS position
     FROM step
     WINDOW running AS (PARTITION BY node, report ORDER BY id)

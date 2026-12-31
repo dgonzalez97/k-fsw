@@ -1,0 +1,29 @@
+tests:
+  kfsw.comms.links.both_open:
+    tags: [unit, comms, csp, uart, can]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_args:
+      - KISS_FAILS=0
+      - CAN_FAILS=0
+  kfsw.comms.links.kiss_fails:
+    tags: [unit, comms, csp, uart, can]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_args:
+      - KISS_FAILS=1
+      - CAN_FAILS=0
+  kfsw.comms.links.can_fails:
+    tags: [unit, comms, csp, uart, can]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_args:
+      - KISS_FAILS=0
+      - CAN_FAILS=1
+  kfsw.comms.links.none_opens:
+    tags: [unit, comms, csp, uart, can]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_args:
+      - KISS_FAILS=1
+      - CAN_FAILS=1

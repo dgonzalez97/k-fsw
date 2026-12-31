@@ -171,9 +171,10 @@ bench files. To join the two local KISS PTYs, name the socket explicitly:
 | `--no-local-link` | Leave the PTY unconnected. Rejected together with a link name |
 | `-- ARGS` | Pass the rest to `zephyr.exe`, for example `--can-if=can0` |
 
-The listener refuses an existing socket or file. If a crash leaves a socket
-behind, check that the listener has stopped before removing the stale socket.
-The `.lock` file can stay in place between sessions.
+Only one listener can hold a name. A second one is refused while the first runs.
+A socket left behind by a crash is removed by the next listener. Any other file
+at that path is kept and the listener stops with an error. The `.lock` file can
+stay in place between sessions.
 
 The named link is a single session. A connector disconnect ends the listener
 bridge and stops its node. Restart both commands to establish another session.
@@ -328,7 +329,9 @@ heard, and it knows the sequence is sixteen bits, so the step from 65535 to 0 is
 one sample and not a loss of sixty-five thousand. The order of arrival does not
 matter: a node answers a poll with its newest sample first. A sequence that goes
 back while time goes on is a node that restarted, and the count starts again
-there. What was lost across the restart is not reported:
+there. So is one that steps forward past the wrap by more samples than the time
+between the two allows, at one a second: a restart from 40000 to 0 is not 25536
+samples lost. What was lost across the restart is not reported:
 
 ```bash
 sudo apt install sqlite3
@@ -594,6 +597,8 @@ with the PIN of the flight node (`CONFIG_KFSW_NODE_PIN` in the flight build):
   boot budget, `param set 2 boot_attempts_left 3 <pin>`;
 - changing the ground watchdog, `param set 2 ground_wtd_timeout 86400 <pin>`, or
   switching the limits, `param set 2 limits_enabled 0 <pin>`;
+- replacing the limits rules, `limits load 2 <pin> <file>`;
+- stopping a procedure, `fbo stop 2 <pin>`;
 - uploading firmware, `ftp put 2 <file> /firmware.bin <pin>`, and
   `fwu_lite flash 2 <pin>`.
 

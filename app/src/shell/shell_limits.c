@@ -7,6 +7,8 @@
 
 #include <kfsw/services/limits.h>
 
+#include "shell_command.h"
+
 static int cmd_limits_status(const struct shell *sh, size_t argc, char **argv)
 {
 	struct kfsw_limits_status status;
@@ -73,8 +75,19 @@ static int cmd_limits_load(const struct shell *sh, size_t argc, char **argv)
 {
 	const char *name = (argc > 1) ? argv[1] : CONFIG_KFSW_LIMITS_FILE;
 	struct kfsw_limits_status status;
-	int result = kfsw_limits_load(name);
+	int result;
 
+	/* The pin is checked on the node that loads the file. */
+	if (argc > 2) {
+		uint16_t node;
+
+		result = kfsw_shell_parse_node(sh, argv[1], &node);
+		if (result != 0) {
+			return result;
+		}
+		return kfsw_shell_run_command(sh, node, "limits_load", argc - 2U, &argv[2]);
+	}
+	result = kfsw_limits_load(name);
 	if (result == -EINVAL) {
 		(void)kfsw_limits_get_status(&status);
 		if (status.error_line != 0U) {
@@ -111,7 +124,8 @@ static int cmd_limits_sweep(const struct shell *sh, size_t argc, char **argv)
 
 SHELL_STATIC_SUBCMD_SET_CREATE(limits_commands,
 	SHELL_CMD_ARG(list, NULL, "List the rules in force", cmd_limits_list, 1, 0),
-	SHELL_CMD_ARG(load, NULL, "Load a rule file: load [file]", cmd_limits_load, 1, 1),
+	SHELL_CMD_ARG(load, NULL, "Load a rule file: load [file] or load <node> <pin> <file>",
+		      cmd_limits_load, 1, 4),
 	SHELL_CMD_ARG(status, NULL, "Show counters and the last load result", cmd_limits_status,
 		      1, 0),
 	SHELL_CMD_ARG(sweep, NULL, "Evaluate the rules now", cmd_limits_sweep, 1, 0),

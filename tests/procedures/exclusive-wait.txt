@@ -1,0 +1,3 @@
+# Holds the command path until somebody stops it.
+concurrency exclusive
+wait 600

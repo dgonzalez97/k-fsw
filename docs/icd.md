@@ -53,7 +53,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `fbo sched list` | 0 | Show every queued entry | always | `k-fsw/app/src/shell/shell_fbo.c` |
 | `fbo sched status` | 0 | Show the queue counters | always | `k-fsw/app/src/shell/shell_fbo.c` |
 | `fbo run` | 1 | Carry out a procedure: run &lt;name&gt; | always | `k-fsw/app/src/shell/shell_fbo.c` |
-| `fbo stop` | 0 | Ask the running procedure to stop | always | `k-fsw/app/src/shell/shell_fbo.c` |
+| `fbo stop` | 0-3 | Stop the running procedure: stop or stop &lt;node&gt; &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_fbo.c` |
 | `fbo status` | 0 | Show what a procedure has done | always | `k-fsw/app/src/shell/shell_fbo.c` |
 | `ftp` | - | File transfer. Without a node, this node. | always | `k-fsw/app/src/shell/shell_ftp.c` |
 | `ftp generate` | 2 | Create deterministic local data: generate &lt;path&gt; &lt;bytes 0..32768&gt; | always | `k-fsw/app/src/shell/shell_ftp.c` |
@@ -115,7 +115,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `journal time` | 1+ | When a saved event happened: time &lt;age&gt; | always | `k-fsw/app/src/shell/shell_journal.c` |
 | `limits` | - | Parameter limits. | always | `k-fsw/app/src/shell/shell_limits.c` |
 | `limits list` | 0 | List the rules in force | always | `k-fsw/app/src/shell/shell_limits.c` |
-| `limits load` | 0-1 | Load a rule file: load [file] | always | `k-fsw/app/src/shell/shell_limits.c` |
+| `limits load` | 0-4 | Load a rule file: load [file] or load &lt;node&gt; &lt;pin&gt; &lt;file&gt; | always | `k-fsw/app/src/shell/shell_limits.c` |
 | `limits status` | 0 | Show counters and the last load result | always | `k-fsw/app/src/shell/shell_limits.c` |
 | `limits sweep` | 0 | Evaluate the rules now | always | `k-fsw/app/src/shell/shell_limits.c` |
 | `log` | - | Logging commands. | always | `k-fsw/app/src/shell/shell_system.c` |
@@ -193,6 +193,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 22 | `fbo_sched_cancel` | 1 | yes | - | Cancel a scheduled entry: fbo_sched_cancel &lt;index&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 23 | `fbo_sched_clear` | 0 | yes | - | Empty the queue; a release in flight finishes. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 24 | `golden_enter` | 1 | yes | pin | Enter recovery in place and restart: golden_enter &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 25 | `limits_load` | 2 | yes | pin | Replace the limits rules: limits_load &lt;pin&gt; &lt;file&gt;. | always | `kfsw-services/src/limits/limits_commands.c` |
+| 26 | `fbo_stop` | 1 | yes | pin | Stop the running procedure: fbo_stop &lt;pin&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 40 | `gpredict_select` | 1 | yes | - | Judge the next bearing by a profile: gpredict_select &lt;index&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 41 | `gpredict_enable` | 2 | yes | - | Allow or forbid selecting a profile: gpredict_enable &lt;index&gt; &lt;1\|0&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 42 | `gpredict_park` | 0 | yes | - | Send the antenna to its park position now. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
@@ -215,7 +217,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 28 | `command` | 8 | Command counters, timeout and echo | always | `kfsw-services/src/command-parameters/command_table.c` |
 | 29 | `ftp` | 7 | File transfers and limits | always | `kfsw-services/src/ftp-parameters/ftp_table.c` |
 | 30 | `fwu` | 19 | Firmware update state and checks | always | `kfsw-services/src/fwu-parameters/fwu_table.c` |
-| 31 | `health` | 17 | Health monitor and watchdog feeds | always | `kfsw-services/src/health-parameters/health_table.c` |
+| 31 | `health` | 19 | Health monitor and watchdog feeds | always | `kfsw-services/src/health-parameters/health_table.c` |
 | 32 | `boot` | 16 | Running image, revisions, restarts | always | `kfsw-services/src/boot-parameters/boot_table.c` |
 | 33 | `hk` | 14 | Housekeeping reports and counters | always | `kfsw-services/src/hk-parameters/hk_table.c` |
 | 34 | `fbo` | 19 | Procedure runs, progress and the time-tagged queue | always | `kfsw-services/src/fbo-parameters/fbo_table.c` |
@@ -359,6 +361,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `health` | 0x3c | `health_can_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
 | `health` | 0x40 | `health_sys_workq_state` | u8 | r | - | 0 ok, 1 overdue, 2 absent |
 | `health` | 0x44 | `health_sys_workq_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
+| `health` | 0x48 | `health_command_state` | u8 | r | - | 0 ok, 1 overdue, 2 absent |
+| `health` | 0x4c | `health_command_since_ms` | u32 | r | ms | Since it last reported; 4294967295 when absent |
 | `boot` | 0x3f | `boot_golden_reason` | u8 | r | - | PROVISIONAL: 0 primary, 1 budget, 2 invalid, 255 unavailable |
 | `boot` | 0xb0 | `boot_golden_entries` | u16 | r | - | PROVISIONAL: Golden entries; 65535 saturated or unavailable |
 | `boot` | 0x2b | `boot_attempts_left` | u8 | wpola | - | Attempts remaining; ground writes persist in early flash |

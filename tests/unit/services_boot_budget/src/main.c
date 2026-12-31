@@ -312,7 +312,10 @@ ZTEST(boot_budget, test_close_refusal_remounts_on_next_budget_request)
 	}
 	flash_simulator_set_callbacks(flash, NULL);
 	zassert_equal(result, -EIO);
-	zassert_equal(kfsw_boot_store_read(&left, &maximum), -ENODEV);
+	/* The store is mounted again at once and still has the last value. */
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_equal(left, last);
+	zassert_equal(maximum, 5U);
 
 	zassert_ok(kfsw_boot_budget_set_max(10U));
 	zassert_ok(kfsw_boot_store_read(&left, &maximum));
@@ -345,6 +348,8 @@ static void next_window(void)
 	zassert_ok(k_sem_take(&refill_checked, K_SECONDS(3)));
 	/* The stub runs inside the handler; wait for its persistence and reschedule. */
 	zassert_true(k_work_queue_drain(&k_sys_work_q, false) >= 0);
+	/* A refused write is tried again in the same window. */
+	k_sem_reset(&refill_checked);
 }
 
 static void start_windows(void)

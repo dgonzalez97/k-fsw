@@ -13,7 +13,7 @@
 static int mount_error;
 static unsigned int mount_calls;
 static unsigned int flatten_calls;
-static struct nvs_fs *mounted;
+struct nvs_fs *mounted;
 
 int __real_nvs_mount(struct nvs_fs *fs);
 int __wrap_nvs_mount(struct nvs_fs *fs)

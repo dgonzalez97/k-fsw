@@ -253,6 +253,17 @@ static int late_handler(const struct kfsw_command_arg *args, size_t count,
 
 static const enum kfsw_command_type pin_types[] = {KFSW_COMMAND_TYPE_TEXT};
 
+static struct kfsw_event_record newest_in_handler;
+
+/* A command that never returns leaves only what was recorded before it ran. */
+static int witness_handler(const struct kfsw_command_arg *args, size_t count,
+			   const struct kfsw_command_source *source,
+			   struct kfsw_command_result *result)
+{
+	(void)kfsw_event_get(0U, &newest_in_handler);
+	return handler(args, count, source, result);
+}
+
 static const struct kfsw_command_definition definitions[] = {
 	{.id = 1, .name = "count", .handler = handler},
 	{.id = 2, .name = "accept", .handler = accepting_handler},
@@ -264,6 +275,7 @@ static const struct kfsw_command_definition definitions[] = {
 	 .handler = handler},
 	{.id = 4, .name = "block", .handler = blocking_handler},
 	{.id = 5, .name = "late", .handler = late_handler},
+	{.id = 6, .name = "witness", .handler = witness_handler},
 };
 
 static const struct kfsw_command_definition_set set = {
@@ -357,6 +369,27 @@ ZTEST(fbo_schedule, test_relative_entry_runs_once_its_deadline_passes)
 	zassert_equal(atomic_get(&handler_calls), 1, "the entry did not run after its deadline");
 	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_COMPLETED,
 		      "the entry did not report completion");
+}
+
+ZTEST(fbo_schedule, test_the_release_is_recorded_before_the_command_runs)
+{
+	struct kfsw_event_record event;
+	unsigned int releases = 0U;
+	uint16_t index = UINT16_MAX;
+
+	kfsw_event_clear();
+	memset(&newest_in_handler, 0, sizeof(newest_in_handler));
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0U, "witness", &index));
+	advance_ms(10 * MSEC_PER_SEC);
+	zassert_equal(atomic_get(&handler_calls), 1);
+	zassert_equal(newest_in_handler.source, KFSW_EVENT_SOURCE_FBO,
+		      "nothing was recorded before the command");
+	zassert_equal(newest_in_handler.id, KFSW_FBO_EVENT_RELEASED);
+	for (uint16_t age = 0U; kfsw_event_get(age, &event) == 0; age++) {
+		releases += (event.source == KFSW_EVENT_SOURCE_FBO) &&
+			    (event.id == KFSW_FBO_EVENT_RELEASED);
+	}
+	zassert_equal(releases, 1U, "one release was recorded %u times", releases);
 }
 
 /* An accepted release is a success: marking it failed would invite the
@@ -646,7 +679,9 @@ ZTEST(fbo_schedule, test_blocked_admission_expires_one_ms_past_the_limit)
 	zassert_equal(admission_wait.ticks, K_MSEC(ADMISSION_WINDOW_MS).ticks);
 	for (uint16_t age = 0U; kfsw_event_get(age, &event) == 0; age++) {
 		if (event.source == KFSW_EVENT_SOURCE_FBO) {
-			zassert_not_equal(event.id, KFSW_FBO_EVENT_RELEASED);
+			/* Newest first: the overdue event has the last word. */
+			zassert_true((event.id != KFSW_FBO_EVENT_RELEASED) ||
+				     (expiry_events == 1U));
 			expiry_events += event.id == KFSW_FBO_EVENT_OVERDUE;
 		}
 	}

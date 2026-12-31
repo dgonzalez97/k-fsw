@@ -136,20 +136,48 @@ class GroundLinkTest(unittest.TestCase):
         self.assertIn("socket path exceeds 107 bytes", result.stderr)
         self.assertFalse(self.stamp.exists())
 
-    def test_listener_preserves_existing_paths(self):
+    def test_listener_preserves_paths_that_are_not_sockets(self):
         path = self.root / "build/runtime/test.sock"
         path.parent.mkdir(parents=True)
+        target = self.root / "target.sock"
+        os.mknod(target, stat.S_IFSOCK | 0o600)
         socat = self.root / "socat"
         socat.write_text("#!/bin/bash\nexit 1\n")
         socat.chmod(0o755)
-        for mode in (stat.S_IFREG, stat.S_IFSOCK):
-            with self.subTest(mode=mode):
-                os.mknod(path, mode | 0o600)
+        for name, create in (
+            ("file", lambda: path.write_text("keep")),
+            ("directory", path.mkdir),
+            ("link to a socket", lambda: path.symlink_to(target)),
+            ("broken link", lambda: path.symlink_to(self.root / "missing")),
+        ):
+            with self.subTest(name):
+                create()
                 result = self.run_ground("run", "kfsw-ops", "--link-listen", "test")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertTrue(path.exists())
+                self.assertTrue(os.path.lexists(path))
+                self.assertTrue(target.is_socket())
                 self.assertIn("already exists", result.stderr)
-                path.unlink()
+                path.rmdir() if path.is_dir() else path.unlink()
+
+    def test_listener_replaces_socket_left_by_a_crash(self):
+        path = self.root / "build/runtime/test.sock"
+        path.parent.mkdir(parents=True)
+        os.mknod(path, stat.S_IFSOCK | 0o600)
+        socat = self.root / "socat"
+        # mknod fails if the old socket is still there.
+        socat.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, stat, sys, time\n"
+            "os.mknod(sys.argv[2].split(':', 1)[1], stat.S_IFSOCK | 0o600)\n"
+            "time.sleep(30)\n")
+        socat.chmod(0o755)
+        log = self.root / "crash.log"
+        process = self._spawn(["run", "kfsw-ops", "--link-listen", "test"], log)
+        try:
+            self._wait_log(process, log, "listening on test")
+            self.assertTrue(path.is_socket())
+        finally:
+            self._stop(process)
 
     def test_failed_listener_is_reported(self):
         socat = self.root / "socat"

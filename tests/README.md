@@ -33,7 +33,7 @@ Run them from the west workspace root:
   the original versus its prefix and for the prefix versus the shifted slice.
   After node 1 restarts, the test checks the exact size and downloads a fresh
   copy for comparison through EOF. Truncating the original would fail.
-  Use `--only ftp-replacement` or `--only param-and-hk` for one path.
+  Use `--only ftp-replacement`, `--only procedure` or `--only param-and-hk` for one path.
   Robot exposes separate IDs `ground-services.ftp-replacement` and
   `ground-services.temperature`. Preview both with
   `./k-fsw/tests/hil/run.sh --plan software --id ground-services.ftp-replacement --id ground-services.temperature`.

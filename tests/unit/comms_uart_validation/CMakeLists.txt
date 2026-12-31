@@ -25,7 +25,7 @@ if(DEFINED UART_OPEN_FAILURE)
     zephyr_link_libraries(-Wl,--wrap=csp_usart_open)
     if(CONFIG_KFSW_CSP_UART_CODEC)
         zephyr_link_libraries(-Wl,--wrap=kfsw_uart_codec_attach
-                             -Wl,--wrap=kfsw_uart_codec_check)
+                             -Wl,--wrap=kfsw_uart_codec_selects)
     endif()
 else()
     target_sources(app PRIVATE src/main.c)

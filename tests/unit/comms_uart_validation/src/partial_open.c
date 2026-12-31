@@ -11,7 +11,6 @@
 
 static unsigned int open_calls;
 static unsigned int attach_calls;
-static unsigned int check_calls;
 static bool inject_failure = true;
 
 int __real_csp_usart_open(const csp_usart_conf_t *conf, csp_usart_callback_t callback,
@@ -36,75 +35,74 @@ int __wrap_kfsw_uart_codec_attach(csp_iface_t *iface)
 	return inject_failure && UART_OPEN_FAILURE == 3 && attach_calls == 2U ? -EIO : 0;
 }
 
-int __wrap_kfsw_uart_codec_check(void)
+bool __wrap_kfsw_uart_codec_selects(const char *name)
 {
-	check_calls++;
-	return inject_failure && UART_OPEN_FAILURE == 4 ? -ENODEV : 0;
+	ARG_UNUSED(name);
+	return UART_OPEN_FAILURE != 4;
 }
 #endif
 
 static bool check_context(const struct kfsw_uart_info *info, void *context)
 {
+	bool is_open = csp_iflist_get_by_name(info->interface_name) != NULL;
 	unsigned int *count = context;
 
-	if (info->interface_started) {
-		bool failed_open = (UART_OPEN_FAILURE == 1 && *count == 0U) ||
-				   (UART_OPEN_FAILURE == 2 && *count == 1U);
-
-		zassert_not_null(csp_iflist_get_by_name(info->interface_name));
-		zassert_equal(info->receiver_opened, !failed_open);
-		if (failed_open) {
-			zassert_equal(info->rx_passes, 0U);
-		} else {
-			zassert_true(info->rx_passes > 0U);
-		}
-		(*count)++;
-	}
+	zassert_equal(info->interface_started, is_open);
+	zassert_equal(info->receiver_opened, is_open);
+	zassert_equal(info->rx_passes > 0U, is_open);
+	*count += is_open ? 1U : 0U;
 	return true;
 }
 
 ZTEST(comms_uart_validation, test_open_result_is_stable)
 {
-	int expected = CSP_ERR_NONE;
-	unsigned int expected_contexts = UART_OPEN_FAILURE == 1 ? 1U : 2U;
+	/* A codec for a link that does not exist refuses all, before any is open. */
+	const bool refused = UART_OPEN_FAILURE == 4;
+	const bool first_open = !refused && UART_OPEN_FAILURE != 1;
+	const bool second_open = !refused && UART_OPEN_FAILURE != 2 && UART_OPEN_FAILURE != 3;
+	const unsigned int links = (first_open ? 1U : 0U) + (second_open ? 1U : 0U);
+	const int expected = refused ? -ENODEV : CSP_ERR_NONE;
+	struct kfsw_csp_route_info route;
+	struct kfsw_csp_info info;
 	unsigned int contexts = 0U;
 
-	if (UART_OPEN_FAILURE == 1 || UART_OPEN_FAILURE == 2) {
-		expected = CSP_ERR_DRIVER;
-	} else if (UART_OPEN_FAILURE == 3) {
-		expected = -EIO;
-	} else if (UART_OPEN_FAILURE == 4) {
-		expected = -ENODEV;
-	}
 	zassert_equal(kfsw_csp_init(), expected);
+	zassert_ok(kfsw_csp_get_info(&info));
+	zassert_equal(info.initialized, !refused);
+	zassert_equal(info.failed_links, 2U - links);
 	if (UART_OPEN_FAILURE == 1 || UART_OPEN_FAILURE == 2) {
+		const char *failed = UART_OPEN_FAILURE == 1 ? "KISS_1" : "KISS_2";
 		struct kfsw_uart_test_result result;
 
-		zassert_equal(kfsw_uart_test_link("KISS_1", &result), -ENODEV);
+		zassert_equal(kfsw_uart_test_link(failed, &result), -ENODEV);
 		zassert_not_null(result.interface_name);
-		zassert_equal(strcmp(result.interface_name, "KISS_1"), 0);
+		zassert_str_equal(result.interface_name, failed);
 		zassert_equal(kfsw_uart_test_link("missing", &result), -ENODEV);
 		zassert_is_null(result.interface_name);
 	}
 	zassert_equal(csp_usart_rx_passes(NULL), 0U);
 	k_sleep(K_MSEC(20));
-	zassert_equal(open_calls, expected_contexts);
+	zassert_equal(open_calls, refused ? 0U : 2U);
+
 	csp_iface_t *first = csp_iflist_get_by_name("KISS_1");
 	csp_iface_t *second = csp_iflist_get_by_name("KISS_2");
 	unsigned int initial_attach_calls = attach_calls;
-	unsigned int initial_check_calls = check_calls;
 
-	zassert_not_null(first);
-	zassert_equal(second != NULL, expected_contexts == 2U);
+	zassert_equal(first != NULL, first_open);
+	zassert_equal(second != NULL, second_open);
 	kfsw_uart_visit(check_context, &contexts);
-	zassert_equal(contexts, expected_contexts);
+	zassert_equal(contexts, links);
+	if (!refused) {
+		/* The compiled table is "0/0 KISS_1". */
+		zassert_equal(kfsw_csp_route_lookup(9U, &route), first_open ? 0 : -ENOENT);
+		zassert_equal(info.skipped_routes, first_open ? 0U : 1U);
+	}
 
 	inject_failure = false;
 	for (unsigned int retry = 0U; retry < 2U; retry++) {
 		zassert_equal(kfsw_csp_init(), expected);
-		zassert_equal(open_calls, expected_contexts);
+		zassert_equal(open_calls, refused ? 0U : 2U);
 		zassert_equal(attach_calls, initial_attach_calls);
-		zassert_equal(check_calls, initial_check_calls);
 		zassert_equal_ptr(csp_iflist_get_by_name("KISS_1"), first);
 		zassert_equal_ptr(csp_iflist_get_by_name("KISS_2"), second);
 	}

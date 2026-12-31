@@ -637,7 +637,7 @@ static const struct kfsw_command_definition app_commands[] = {
 		.name = "golden_enter",
 		.help = "Enter recovery in place and restart: golden_enter <pin>.",
 		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE |
-			 KFSW_COMMAND_FLAG_PIN,
+			 KFSW_COMMAND_FLAG_PIN | KFSW_COMMAND_FLAG_NO_WAIT,
 		.authority = KFSW_AUTHORITY_ACTIVATION,
 		.arg_count = 1U,
 		.arg_types = reboot_arg_types,
@@ -650,7 +650,7 @@ static const struct kfsw_command_definition app_commands[] = {
 		.name = "reboot",
 		.help = "Reset this node after a short delay: reboot <pin>.",
 		.flags = KFSW_COMMAND_FLAG_MUTATING | KFSW_COMMAND_FLAG_IRREVERSIBLE |
-			 KFSW_COMMAND_FLAG_PIN,
+			 KFSW_COMMAND_FLAG_PIN | KFSW_COMMAND_FLAG_NO_WAIT,
 		.authority = KFSW_AUTHORITY_REBOOT,
 		.arg_count = 1U,
 		.arg_types = reboot_arg_types,

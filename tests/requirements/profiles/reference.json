@@ -28,7 +28,6 @@
     "CONFIG_KFSW_BOOT_STORE": "y",
     "CONFIG_KFSW_BOOT_BUDGET": "y",
     "CONFIG_KFSW_LOG_HISTORY": "y",
-    "CONFIG_KFSW_LOG_HISTORY_DEPTH": "32",
     "CONFIG_KFSW_LOG_REMOTE": "y",
     "CONFIG_KFSW_LOG_SHELL": "n",
     "CONFIG_KFSW_SEMIHOST": "n",
@@ -42,6 +41,7 @@
   },
   "profiles": {
     "minimal-hosted": {
+      "CONFIG_KFSW_LOG_HISTORY_DEPTH": "32",
       "CONFIG_KFSW_ROLE": "\"reference-minimal\"",
       "CONFIG_KFSW_INSTANCE_NAME": "\"kfsw-reference-minimal\"",
       "CONFIG_KFSW_TABLE": "n",
@@ -71,6 +71,7 @@
       "CONFIG_BOARD_TARGET": "\"native_sim/native/64\""
     },
     "minimal-l496": {
+      "CONFIG_KFSW_LOG_HISTORY_DEPTH": "96",
       "CONFIG_KFSW_ROLE": "\"reference-minimal\"",
       "CONFIG_KFSW_INSTANCE_NAME": "\"kfsw-reference-minimal\"",
       "CONFIG_KFSW_TABLE": "n",
@@ -104,9 +105,10 @@
       "CONFIG_BOARD_TARGET": "\"nucleo_l496zg/stm32l496xx\""
     },
     "obc-hosted": {
+      "CONFIG_KFSW_LOG_HISTORY_DEPTH": "32",
       "CONFIG_KFSW_ROLE": "\"reference-obc\"",
       "CONFIG_KFSW_INSTANCE_NAME": "\"kfsw-reference-obc\"",
-      "CONFIG_KFSW_COMMAND_MAX_COMMANDS": "19",
+      "CONFIG_KFSW_COMMAND_MAX_COMMANDS": "32",
       "CONFIG_KFSW_TABLE": "y",
       "CONFIG_KFSW_EVENT": "y",
       "CONFIG_KFSW_JOURNAL": "y",
@@ -134,9 +136,10 @@
       "CONFIG_BOARD_TARGET": "\"native_sim/native/64\""
     },
     "obc-l496": {
+      "CONFIG_KFSW_LOG_HISTORY_DEPTH": "96",
       "CONFIG_KFSW_ROLE": "\"reference-obc\"",
       "CONFIG_KFSW_INSTANCE_NAME": "\"kfsw-reference-obc\"",
-      "CONFIG_KFSW_COMMAND_MAX_COMMANDS": "19",
+      "CONFIG_KFSW_COMMAND_MAX_COMMANDS": "32",
       "CONFIG_KFSW_TABLE": "y",
       "CONFIG_KFSW_EVENT": "y",
       "CONFIG_KFSW_JOURNAL": "y",

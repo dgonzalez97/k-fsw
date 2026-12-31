@@ -233,9 +233,11 @@ the ring moved between the two passes.
 ## File based operations
 
 `fbo run <name>` runs the commands in a procedure file, `fbo stop` ends the
-run, and `fbo status` shows what it did. The file is
-`/procedures/<name>` under the FTP root, `/kfsw/ftp/procedures` on the node,
-so it is uploaded like any file:
+run, and `fbo status` shows what it did. `fbo stop 2 <pin>` ends the run on
+node 2, also while it waits or refuses other commands. A command that never
+returns cannot be stopped this way; `reboot` can still restart the node. The
+file is `/procedures/<name>` under the FTP root, `/kfsw/ftp/procedures` on the
+node, so it is uploaded like any file:
 
 ```text
 ftp put 2 /procedures/check-in.txt /procedures/check-in.txt
@@ -349,10 +351,17 @@ returns `-EALREADY`.
 
 With `CONFIG_KFSW_FBO_SCHEDULE_PERSIST` (on by default), the scheduler writes
 a versioned, big-endian record with a CRC32 to a temporary file, then renames
-it over `/kfsw/fbo-schedule.dat`. If saving an add, cancel or clear affecting
-a scheduled absolute entry fails, the queue stays unchanged. Relative
-entries keep working in RAM after a storage error. The scheduler logs and
-counts save failures.
+it over `/kfsw/fbo-schedule.dat`. The record holds absolute entries only. If
+saving an add, cancel or clear affecting a scheduled absolute entry fails, the
+queue stays unchanged. A relative entry stays in RAM: a reset ends it anyway, so
+a limits rule that releases often does not wear the flash. The scheduler logs
+and counts save failures.
+
+The `released` event (event 4 of the fbo source) is recorded just before the
+command is called, so a command that never returns still leaves its trace. The
+last deadline check comes after it. If that check stops the entry, the command
+did not run: an `overdue` event (event 5) follows, or the entry goes back to
+`scheduled` and is released again later.
 
 With persistence enabled, the scheduler must save an absolute entry as
 `running` before dispatch. If that save fails, the entry reports `failed`
@@ -365,10 +374,12 @@ happened to each entry while the node was down:
 
 | Saved as | After the reset |
 | --- | --- |
-| scheduled, relative | `dropped`, reported, never released: its clock did not survive the reset |
+| scheduled, relative | `dropped`, reported, never released. Only firmware that still saved relative entries leaves one |
 | scheduled, absolute | waits for UTC, then follows the same admission deadline as before the reset |
 | running | `failed` with outcome unknown: the command may have taken effect, so it is never released again |
 | completed, failed, overdue, cancelled | unchanged, until cleared or replaced by a new entry in a full queue |
+
+A relative entry is gone after a reset, whatever its state, and no event says so.
 
 A damaged, truncated or unknown record is ignored with a warning and the queue
 starts empty. Event 8 of the fbo source reports a dropped entry, event 9 a
@@ -1333,6 +1344,17 @@ time the caller reads the reply. Handler execution time is not limited.
 The CSP server still serves one request at a time, so a running remote handler
 can delay accepting later requests.
 
+`reboot`, `golden_enter` and `fbo_stop` carry `KFSW_COMMAND_FLAG_NO_WAIT`: with
+the right PIN they run beside a handler that is still running, so one stuck in
+the shell, a procedure or a scheduled release cannot hold them back. A handler
+stuck on a remote request holds the CSP server itself, and then no remote command
+is read, not even `reboot`. Health watches the server for that and resets the
+node, see @ref health_command_server. A reset during a save is no worse than a power cut: the
+file keeps its old content until the new one is complete.
+
+An exclusive procedure refuses every command from elsewhere, except one with the
+right PIN. That one runs and counts as interleaved.
+
 An FBO line refused as `busy` reports a failure. A ticket remains usable
 if admission was refused before the handler ran. Once the handler runs,
 the server caches its result, including a `busy` result. A repeated EXECUTE
@@ -1358,7 +1380,7 @@ and no node is on a list. There is no session either: every request carries it.
 
 | Protected action | Where the PIN goes |
 | --- | --- |
-| `reboot`, `golden_enter`, `clock_set` | First argument of the command |
+| `reboot`, `golden_enter`, `clock_set`, `limits_load`, `fbo_stop` | First argument of the command |
 | Remote write of a parameter with mode letter `a` | After the libparam queue |
 | Upload to `/firmware.bin` over FTP | After the options of the extended PUT |
 | FWU-lite activation and Golden replacement | Payload of the request |
@@ -1635,9 +1657,9 @@ Table 36 exposes the measurements:
 
 An event is raised when a sweep finds a thread at the alert threshold that was
 not there in the sweep before. A thread that stays there raises no second event.
-The event and the log line describe the new thread, or the busiest of them if
-several are new, and the log line also gives the number of threads over the
-threshold.
+The event and the log line describe the new thread. If several are new, the
+busiest comes first and each later sweep reports one more. The log line also
+gives the number of threads over the threshold.
 
 Use `resmon show` for the summary, `resmon sample` for a new sweep and
 `resmon alert <percent>` to set the threshold.
@@ -1728,7 +1750,7 @@ hold a reference.
 `KFSW_LIMITS` watches local or remote numeric parameters against a bound and releases a
 command when one is crossed. The rules are one text file,
 `limits/limits.txt` under the FTP root, uploaded as a procedure is and read at
-boot and on `limits load [file]`:
+boot, on `limits load [file]` and on the command `limits_load <pin> <file>`:
 
 ```text
 # parameter          cmp  bound  dwell  node  action
@@ -1760,11 +1782,33 @@ A file with any bad line is refused whole. The previous rules stay in force,
 `limits_parse_errors` rises, and `limits status` and `limits_error_line` name
 the line and what was wrong with it.
 
+To change the rules of a node in flight, upload the file and load it with the PIN
+of that node, because a file can remove every rule:
+
+```text
+ftp put 2 /limits/night.txt /limits/night.txt
+limits load 2 1234 night.txt
+```
+
+The shell sends the command `limits_load <pin> <file>`. The reply is `rules: N`, or
+`line N:` and what was wrong. Without the right PIN nothing is loaded. Procedures
+and rules cannot load a file on their own node, even with the PIN. The load waits
+for a sweep in progress, which can take 5 seconds with remote rules, so the reply
+can come later than the command timeout; the outcome is then unknown, and
+`limits_rules` and `limits_error_line` say what happened. A reset loads
+`CONFIG_KFSW_LIMITS_FILE` again, so upload under that name to keep the new rules.
+
 A rule fires once per crossing. The action is released through the scheduler of
 file based operations, one second out, so the release is recorded and may
 address another node. The rule then latches, and re-arms on the first sweep that
 finds the comparison false. A release that fails is counted in `limits_failures`
 and tried again on the next sweep.
+
+A rule waits at least `CONFIG_KFSW_LIMITS_REPEAT_S` (60 seconds by default)
+between two releases, so a value that sits on its bound cannot release on every
+other sweep. A crossing that lasts longer than the wait is released when the wait
+ends; a shorter one releases nothing, and `limits list` shows the rule as `armed`
+meanwhile. Loading a file ends every wait.
 
 Rules are swept every `CONFIG_KFSW_LIMITS_INTERVAL_MS` (10000 ms by default).
 Remote reads run on a dedicated workqueue, `CONFIG_KFSW_LIMITS_STACK_SIZE`
@@ -1808,8 +1852,9 @@ remote failure on the next sweep.
 | `limits_last_fired` | r | Index of the rule that fired last; 255 before any |
 | `limits_error_line` | r | Line that got the last file refused |
 
-From the shell: `limits status`, `limits list`, `limits load [file]` and
-`limits sweep`. `KFSW_LIMITS` depends on `KFSW_PARAM` and `KFSW_FBO`.
+From the shell: `limits status`, `limits list`, `limits load [file]`,
+`limits load <node> <pin> <file>` and `limits sweep`. `KFSW_LIMITS` depends on
+`KFSW_PARAM` and `KFSW_FBO`.
 
 ## Watchdogs
 
@@ -1911,6 +1956,7 @@ again.
 Read `ground_wtd_cnt` before starting an exclusive procedure. An exclusive
 claim blocks external commands, including valid feeds, while the procedure
 waits. Each refused feed returns `busy` and leaves the countdown unchanged.
+`fbo stop <node> <pin>` ends the procedure and lets feeds in again.
 The procedure cannot renew its own countdown. A shared procedure allows a
 valid remote feed. An invalid feed still fails.
 

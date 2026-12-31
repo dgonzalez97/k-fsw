@@ -35,3 +35,5 @@ target_include_directories(app PRIVATE
 )
 zephyr_include_directories(../../../app/include)
 target_link_libraries(app PRIVATE kfsw::services kfsw::comms)
+# Stands in for a link that did not open.
+zephyr_link_libraries(-Wl,--wrap=kfsw_csp_route_table_apply)

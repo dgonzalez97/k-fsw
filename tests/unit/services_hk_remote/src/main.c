@@ -370,3 +370,47 @@ ZTEST(services_hk_remote, test_readers_and_redefinition_progress_during_remote_r
 	zassert_ok(kfsw_hk_depth(REPORT_ID, &depth));
 	zassert_equal(depth, 0);
 }
+
+static int blocked_listing(uint16_t node, kfsw_param_visitor_t visitor, void *context,
+			   int64_t deadline)
+{
+	k_sem_give(&remote_entered);
+	(void)k_sem_take(&remote_release, K_FOREVER);
+	return offer_parameters(node, visitor, context, deadline);
+}
+
+static void define_in_thread(void *a, void *b, void *c)
+{
+	const struct kfsw_hk_entry entry = {.node = REMOTE_NODE, .param_id = FIRST_ID};
+
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	collection_result = kfsw_hk_define(REPORT_ID, &entry, 1U);
+}
+
+/* The command server may be the one that waits, and health watches it. */
+ZTEST(services_hk_remote, test_a_slow_definition_does_not_hold_the_next_one_for_ever)
+{
+	const struct kfsw_hk_entry entry = {.node = REMOTE_NODE, .param_id = FIRST_ID};
+	int64_t started;
+
+	offered_ids[0] = FIRST_ID;
+	offered_count = 1U;
+	k_sem_reset(&remote_entered);
+	k_sem_reset(&remote_release);
+	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = blocked_listing;
+	k_thread_create(&collection_thread, collection_stack,
+			K_THREAD_STACK_SIZEOF(collection_stack), define_in_thread, NULL, NULL, NULL,
+			3, 0, K_NO_WAIT);
+	zassert_ok(k_sem_take(&remote_entered, K_SECONDS(1)));
+	started = k_uptime_get();
+	zassert_equal(kfsw_hk_define(REPORT_ID, &entry, 1U), -EBUSY);
+	zassert_true(k_uptime_get() - started <= 21000);
+
+	k_sem_give(&remote_release);
+	zassert_ok(k_thread_join(&collection_thread, K_SECONDS(1)));
+	zassert_ok(collection_result, "the slow definition itself must still finish");
+	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = offer_parameters;
+	zassert_ok(kfsw_hk_define(REPORT_ID, &entry, 1U));
+}

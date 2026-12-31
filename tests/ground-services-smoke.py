@@ -4,12 +4,15 @@
 import argparse
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'hil/resources'))
 from Ground import Ground
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def check(pair):
@@ -48,6 +51,12 @@ def check(pair):
     assert '2030-03-17' in flight('csp clock', 'clock: '), 'the clock was not set'
     print('  [ok] the clock is set over CSP with the pin and not without it')
 
+    # /limits holds no such file, so only the right pin gets as far as looking.
+    ground('limits load 1 4321 absent.txt', 'limits_load: denied, wrong pin')
+    ground('limits load 1 absent.txt', 'limits_load takes 2 argument(s), got 1')
+    ground('limits load 1 1234 absent.txt', 'limits_load: invalid argument, no such file')
+    print('  [ok] rules are loaded over CSP with the pin and not without it')
+
     log = flight('log history', 'Authority refused')
     assert '1234' not in log and '4321' not in log, 'a pin was logged'
     print('  [ok] refusals are logged without the pin')
@@ -85,6 +94,35 @@ def check(pair):
     ground('hk period 1 0 1000', 'hk_period: failed, period for report 0: -2')
     ground('csp ping 1', 'CSP ping 1: success')
     print('  [ok] absent report refused with ENOENT; the link still answers')
+
+
+def check_exclusive_procedure(pair):
+    ground = pair.ground_command
+    flight = pair.flight_command
+
+    def start():
+        flight('fbo run exclusive-wait.txt', 'exclusive-wait.txt started')
+        time.sleep(.5)
+        ground('hk clear 1 0', 'refused while exclusive-wait.txt runs')
+
+    start()
+    ground('fbo stop 1 4321', 'fbo_stop: denied, wrong pin')
+    ground('fbo stop 1', 'fbo_stop takes 1 argument(s), got 0')
+    ground('hk clear 1 0', 'refused while exclusive-wait.txt runs')
+    ground('fbo stop 1 1234', 'stopping: exclusive-wait.txt')
+    time.sleep(.2)
+    ground('hk clear 1 0', 'report 0 cleared')
+    ground('fbo stop 1 1234', 'running: no')
+    print('  [ok] a remote stop with the pin ends an exclusive procedure')
+
+    start()
+    ground('csp reboot 1 4321', 'denied, wrong pin')
+    offset = pair.flight.send('version')
+    ground('csp reboot 1 1234', 'rebooting in 500 ms')
+    pair.flight.wait(r'@BOOT ', offset)
+    pair.reconnect_ground_pair(offset)
+    ground('csp ping 1', 'CSP ping 1: success')
+    print('  [ok] node 1 reboots with the pin during an exclusive procedure')
 
 
 def check_ftp_replacement(pair):
@@ -129,16 +167,23 @@ def check_ftp_replacement(pair):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--only', choices=('param-and-hk', 'ftp-replacement'))
+    parser.add_argument('--only', choices=('param-and-hk', 'procedure', 'ftp-replacement'))
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError('Ground reply checks require Python assertions')
     with tempfile.TemporaryDirectory(prefix='kfsw-ground-services.') as directory:
         pair = Ground()
         try:
-            pair.open_ground_pair(str(Path(directory) / 'pair'))
+            flash = Path(directory) / 'flight.bin'
+            subprocess.run([sys.executable, str(REPO / 'tools/ground/stage-file.py'),
+                            '--flash', str(flash), '--offset', '0xfc000', '--size', '0x40000',
+                            str(REPO / 'tests/procedures/exclusive-wait.txt'),
+                            '/ftp/procedures/exclusive-wait.txt'], check=True, timeout=60)
+            pair.open_ground_pair(str(Path(directory) / 'pair'), flight_flash=flash)
             if args.only in (None, 'param-and-hk'):
                 check(pair)
+            if args.only in (None, 'procedure'):
+                check_exclusive_procedure(pair)
             if args.only in (None, 'ftp-replacement'):
                 check_ftp_replacement(pair)
         except BaseException:

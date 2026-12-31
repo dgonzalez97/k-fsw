@@ -68,6 +68,26 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.gaps([sample(500), sample(499)],
                                    [sample(1, 0), sample(0, 0)], [sample(3, 0)]), [(1, 3, 1)])
 
+    def test_a_restart_from_a_high_sequence_begins_a_new_series(self):
+        # Going back from 40000 to 0 looks like 25536 steps forward.
+        later = START + 40100
+        self.assertEqual(self.gaps([sample(40000), sample(39999)],
+                                   [sample(1, later + 1), sample(0, later)],
+                                   [sample(3, later + 3)]), [(1, 3, 1)])
+
+    def test_a_restart_from_a_high_sequence_without_a_clock(self):
+        self.assertEqual(self.gaps([sample(65000, 0), sample(64999, 0)],
+                                   [sample(1, 0), sample(0, 0)], [sample(3, 0)]), [(1, 3, 1)])
+
+    def test_a_gap_across_the_wrap_is_still_a_gap(self):
+        self.assertEqual(self.gaps([sample(65530), sample(65529)],
+                                   [sample(65541), sample(65540)]), [(65530, 4, 9)])
+        self.assertEqual(self.gaps([sample(65530, 0, report=1)],
+                                   [sample(65541, 0, report=1)])[1:], [(65530, 5, 10)])
+
+    def test_a_long_outage_across_the_wrap_is_still_a_gap(self):
+        self.assertEqual(self.gaps([sample(65000)], [sample(66000)]), [(65000, 464, 999)])
+
     def test_an_older_store_gets_the_corrected_view(self):
         store = self.store()
         store.connection.executescript('DROP VIEW gap; CREATE VIEW gap AS SELECT 1 AS wrong;')

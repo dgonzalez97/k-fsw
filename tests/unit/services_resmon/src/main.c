@@ -206,6 +206,41 @@ ZTEST(services_resmon, test_the_alert_describes_the_thread_that_crossed)
 	k_thread_abort(&full_threads[0]);
 }
 
+/* One event names one thread, so a second new one waits for the next sweep. */
+ZTEST(services_resmon, test_two_threads_crossing_in_one_sweep_are_both_reported)
+{
+	static const size_t room[] = {16U, 60U};
+	struct kfsw_resmon_status before;
+	struct kfsw_resmon_status after;
+	struct kfsw_event_record event;
+
+	for (size_t index = 0U; index < ARRAY_SIZE(full_threads); index++) {
+		k_thread_create(&full_threads[index], full_stacks[index], FULL_STACK_BYTES,
+				never_runs, NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_FOREVER);
+	}
+	zassert_ok(kfsw_resmon_set_alert_percent(98U));
+	(void)kfsw_resmon_sample();
+	kfsw_resmon_get_status(&before);
+	for (size_t index = 0U; index < ARRAY_SIZE(full_threads); index++) {
+		((uint8_t *)full_threads[index].stack_info.start)[room[index]] = 0U;
+	}
+	for (size_t index = 0U; index < ARRAY_SIZE(full_threads); index++) {
+		(void)kfsw_resmon_sample();
+		kfsw_resmon_get_status(&after);
+		zexpect_equal(after.alerts, before.alerts + index + 1U, "sweep %u",
+			      (unsigned int)index);
+		zassert_ok(kfsw_event_get(0U, &event));
+		/* The busiest comes first. */
+		zexpect_equal(sys_get_be32(&event.payload[1]), room[index]);
+	}
+	(void)kfsw_resmon_sample();
+	kfsw_resmon_get_status(&after);
+	zexpect_equal(after.alerts, before.alerts + 2U, "a reported thread was reported again");
+	for (size_t index = 0U; index < ARRAY_SIZE(full_threads); index++) {
+		k_thread_abort(&full_threads[index]);
+	}
+}
+
 ZTEST(services_resmon, test_start_and_stop_are_safe)
 {
 	zassert_equal(kfsw_resmon_stop(), -EALREADY);

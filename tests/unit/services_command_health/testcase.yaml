@@ -1,0 +1,15 @@
+tests:
+  kfsw.services.command.health:
+    tags: [unit, services, command, health]
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+  kfsw.services.command.health.full:
+    tags: [unit, services, command, health]
+    extra_configs:
+      - CONFIG_KFSW_HEALTH_MAX_COMPONENTS=1
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64

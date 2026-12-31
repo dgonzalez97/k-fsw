@@ -305,6 +305,7 @@ ZTEST(limits_remote, test_remote_comparison_dwell_latch_and_rearm)
 	(void)kfsw_limits_sweep();
 	zassert_false(first_rule().latched);
 	(void)kfsw_fbo_schedule_clear();
+	k_sleep(K_SECONDS(CONFIG_KFSW_LIMITS_REPEAT_S));
 	remote_value = 11U;
 	(void)kfsw_limits_sweep();
 	(void)kfsw_limits_sweep();
@@ -481,6 +482,7 @@ ZTEST(limits_remote, test_failed_by_is_watchable_next_sweep_and_clears_on_recove
 	(void)kfsw_limits_sweep();
 	zassert_equal(status().failed_by, 0U);
 	(void)kfsw_fbo_schedule_clear();
+	k_sleep(K_SECONDS(CONFIG_KFSW_LIMITS_REPEAT_S));
 	(void)kfsw_limits_sweep();
 	__wrap_kfsw_param_remote_get_many_until_fake.custom_fake = NULL;
 	(void)kfsw_limits_sweep();

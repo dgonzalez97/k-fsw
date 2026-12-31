@@ -5,12 +5,16 @@
 #include <zephyr/ztest.h>
 #include <kfsw/platform/storage.h>
 #include <kfsw/services/command.h>
+#include <kfsw/services/event.h>
 #include <kfsw/services/fbo.h>
 #include <kfsw/services/limits.h>
 #include <kfsw/services/parameter.h>
 
 #define RULE_FILE "t.txt"
 #define RULE_PATH "/kfsw/ftp/limits/" RULE_FILE
+
+/* Time for a rule to be allowed another release. */
+#define REPEAT K_SECONDS(CONFIG_KFSW_LIMITS_REPEAT_S)
 
 static uint32_t counter;
 static int16_t temperature;
@@ -150,7 +154,8 @@ static void *setup(void)
 	};
 	static const struct kfsw_param_definition_set *const parameter_sets[] = {
 		&test_set, &kfsw_limits_param_definitions};
-	const struct kfsw_command_definition_set *command_sets[] = {&commands_set};
+	const struct kfsw_command_definition_set *command_sets[] = {
+		&commands_set, &kfsw_limits_command_definitions};
 	const struct flash_area *area;
 
 	zassert_ok(
@@ -302,6 +307,7 @@ ZTEST(limits, test_a_crossing_fires_once_until_the_comparison_goes_false)
 	zassert_false(first_rule().latched);
 	(void)kfsw_fbo_schedule_clear();
 
+	k_sleep(REPEAT);
 	counter = 12U;
 	(void)kfsw_limits_sweep();
 	zassert_equal(status().fires, fires + 2U);
@@ -330,7 +336,168 @@ ZTEST(limits, test_a_rule_keeps_firing_when_nobody_clears_the_queue)
 		}
 		counter = 0U;
 		(void)kfsw_limits_sweep();
+		k_sleep(REPEAT);
 	}
+}
+
+/* A value that sits on its bound crosses it on every other sweep. */
+ZTEST(limits, test_a_flapping_value_does_not_release_on_every_crossing)
+{
+	uint32_t fires;
+
+	zassert_ok(load("t_counter > 10 1 0 count\n"));
+	fires = status().fires;
+	for (unsigned int second = 0U; second < CONFIG_KFSW_LIMITS_REPEAT_S; second++) {
+		counter = ((second % 2U) == 0U) ? 11U : 10U;
+		(void)kfsw_limits_sweep();
+		zassert_equal(status().fires, fires + 1U, "released again after %u s", second);
+		k_sleep(K_SECONDS(1));
+	}
+	counter = 11U;
+	(void)kfsw_limits_sweep();
+	zassert_equal(status().fires, fires + 2U, "the wait never ended");
+}
+
+/* The wait delays a crossing that lasts; it does not lose it. */
+ZTEST(limits, test_a_crossing_that_outlasts_the_wait_is_released)
+{
+	uint32_t fires;
+
+	zassert_ok(load("t_counter > 10 1 0 count\n"));
+	fires = status().fires;
+	counter = 11U;
+	(void)kfsw_limits_sweep();
+	counter = 0U;
+	(void)kfsw_limits_sweep();
+	counter = 11U;
+	(void)kfsw_limits_sweep();
+	zassert_equal(status().fires, fires + 1U);
+	zassert_false(first_rule().latched, "a rule still waiting must show as armed");
+	k_sleep(REPEAT);
+	(void)kfsw_limits_sweep();
+	zassert_equal(status().fires, fires + 2U);
+	zassert_true(first_rule().latched);
+}
+
+/* Each rule waits for itself, and a new file starts every wait again. */
+ZTEST(limits, test_the_wait_belongs_to_one_rule_of_one_file)
+{
+	uint32_t fires;
+
+	zassert_ok(load("t_counter > 10 1 0 count\nt_temp > 10 1 0 level 1\n"));
+	fires = status().fires;
+	counter = 11U;
+	(void)kfsw_limits_sweep();
+	zassert_equal(status().fires, fires + 1U);
+	temperature = 11;
+	(void)kfsw_limits_sweep();
+	zassert_equal(status().fires, fires + 2U, "one rule held back another");
+
+	(void)kfsw_fbo_schedule_clear();
+	zassert_ok(load("t_counter > 10 1 0 count\n"));
+	(void)kfsw_limits_sweep();
+	zassert_equal(status().fires, fires + 3U);
+}
+
+/* As another node sends it, on any link. */
+static const struct kfsw_command_source ground = {
+	.node = 19U, .via_csp = true, .interface = "KISS"};
+
+static int load_by_command(const struct kfsw_command_source *source, const char *pin,
+			   const char *name, struct kfsw_command_result *result)
+{
+	const struct kfsw_command_arg args[] = {
+		{.type = KFSW_COMMAND_TYPE_TEXT, .value.text = pin},
+		{.type = KFSW_COMMAND_TYPE_TEXT, .value.text = name},
+	};
+
+	return kfsw_command_invoke_id(KFSW_COMMAND_ID_LIMITS_LOAD, args, (name != NULL) ? 2U : 1U,
+				      source, result);
+}
+
+/* The ground replaces the rules of a flying node without restarting it. */
+ZTEST(limits, test_the_command_loads_a_file_and_says_what_it_found)
+{
+	struct kfsw_command_result result;
+
+	write_rules("t_counter > 10 1 0 count\nt_temp < -5 1 0 count\n");
+	zassert_ok(load_by_command(&ground, CONFIG_KFSW_NODE_PIN, RULE_FILE, &result));
+	zassert_equal(result.status, KFSW_COMMAND_OK);
+	zassert_str_equal(result.detail, "rules=2");
+	zassert_equal(status().rules, 2U);
+
+	write_rules("t_counter > 10 1 0 count\n\nnosuch > 1 1 0 count\n");
+	zassert_equal(load_by_command(&ground, CONFIG_KFSW_NODE_PIN, RULE_FILE, &result), -EINVAL);
+	zassert_equal(result.status, KFSW_COMMAND_FAILED);
+	zassert_str_equal(result.detail, "line 3: unknown parameter");
+	zassert_equal(status().rules, 2U, "the previous set must stay in force");
+
+	zassert_equal(load_by_command(&ground, CONFIG_KFSW_NODE_PIN, "absent.txt", &result),
+		      -ENOENT);
+	zassert_equal(result.status, KFSW_COMMAND_INVALID_ARGUMENT);
+	zassert_str_equal(result.detail, "no such file");
+	/* The line above belongs to the refused file, not to this name. */
+	zassert_equal(load_by_command(&ground, CONFIG_KFSW_NODE_PIN, "../t.txt", &result), -EINVAL);
+	zassert_equal(result.status, KFSW_COMMAND_INVALID_ARGUMENT);
+	zassert_str_equal(result.detail, "the name must be a file without a path");
+	zassert_equal(status().rules, 2U);
+}
+
+static void expect_no_digits(const char *digits)
+{
+	struct kfsw_event_record event;
+
+	for (uint16_t age = 0U; kfsw_event_get(age, &event) == 0; age++) {
+		for (size_t at = 0U; at + 4U <= sizeof(event.payload); at++) {
+			zassert_true(memcmp(&event.payload[at], digits, 4U) != 0,
+				     "event %u of source %u holds a pin", event.id, event.source);
+		}
+	}
+}
+
+/* A file can remove every rule, so nothing is loaded without the PIN. */
+ZTEST(limits, test_the_command_loads_nothing_without_the_pin)
+{
+	static const char *const wrong[] = {"4321", "", "123", "12345", RULE_FILE};
+	struct kfsw_command_result result;
+
+	zassert_ok(load("t_counter > 10 1 0 count\n"));
+	write_rules("# no rules\n");
+	kfsw_event_clear();
+	for (size_t index = 0U; index < ARRAY_SIZE(wrong); index++) {
+		zassert_equal(load_by_command(&ground, wrong[index], RULE_FILE, &result), -EACCES);
+		zassert_equal(result.status, KFSW_COMMAND_DENIED);
+		zassert_str_equal(result.detail, "wrong pin");
+	}
+	/* The file alone: one argument, as the command took before it had a PIN. */
+	zassert_equal(load_by_command(&ground, RULE_FILE, NULL, &result), -EINVAL);
+	zassert_equal(result.status, KFSW_COMMAND_INVALID_ARGUMENT);
+	zassert_equal(status().rules, 1U, "a refused command changed the rules");
+	expect_no_digits("4321");
+
+	zassert_ok(load_by_command(&ground, CONFIG_KFSW_NODE_PIN, RULE_FILE, &result));
+	zassert_equal(status().rules, 0U);
+	expect_no_digits(CONFIG_KFSW_NODE_PIN);
+}
+
+/* No person is there to quote the PIN, so a procedure is refused with the right one. */
+ZTEST(limits, test_a_procedure_cannot_load_rules)
+{
+	const struct kfsw_command_source procedure = {0};
+	struct kfsw_command_result result;
+
+	zassert_ok(load("t_counter > 10 1 0 count\n"));
+	write_rules("# no rules\n");
+	zassert_equal(load_by_command(&procedure, CONFIG_KFSW_NODE_PIN, RULE_FILE, &result),
+		      -EACCES);
+	zassert_equal(result.status, KFSW_COMMAND_DENIED);
+	zassert_equal(status().rules, 1U);
+}
+
+ZTEST(limits, test_a_rule_cannot_load_rules)
+{
+	expect_refused("t_counter > 1 1 0 limits_load " CONFIG_KFSW_NODE_PIN " " RULE_FILE "\n", 1U,
+		       "a rule cannot release that command on this node");
 }
 
 ZTEST(limits, test_a_dwell_of_three_fires_on_the_third_sweep)
