@@ -1925,7 +1925,8 @@ known state. The countdown restarts only on command 16, `ground_wtd`, carrying
 the exact text `KFSWWSFK`, received over CSP. Any node may send it. Ping,
 telemetry, parameter traffic and local feed attempts do not count. The timeout
 is 2 hours to 5 days (7200-432000 seconds), with a 24-hour default (86400
-seconds).
+seconds). On a node with `CONFIG_KFSW_LASTWORDS` the next run reads `last_reason`
+6 and the timeout in `last_detail`.
 
 From another node's console, feed node 2 and read it back:
 

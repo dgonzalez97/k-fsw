@@ -133,6 +133,18 @@ ZTEST(kfsw_platform_lastwords, test_every_reason_has_a_name)
 	zassert_str_equal(kfsw_lastwords_reason_name(KFSW_LASTWORDS_FATAL), "fatal");
 	zassert_str_equal(kfsw_lastwords_reason_name(KFSW_LASTWORDS_STARVED), "starved");
 	zassert_str_equal(kfsw_lastwords_reason_name(KFSW_LASTWORDS_UNKNOWN), "unknown");
+	zassert_str_equal(kfsw_lastwords_reason_name(KFSW_LASTWORDS_GNDWDT), "gndwdt");
+}
+
+ZTEST(kfsw_platform_lastwords, test_the_last_reason_reads_back)
+{
+	struct kfsw_lastwords record;
+
+	clear_record();
+	kfsw_lastwords_write(KFSW_LASTWORDS_GNDWDT, 86400U, 10U, 1U);
+	zassert_true(kfsw_lastwords_take(&record));
+	zassert_equal(record.reason, KFSW_LASTWORDS_GNDWDT);
+	zassert_equal(record.detail, 86400U);
 }
 
 ZTEST(kfsw_platform_lastwords, test_no_detector_is_reported_not_pretended)

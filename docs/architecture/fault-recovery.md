@@ -96,7 +96,8 @@ so a fault before `main()` still resets.
 
 The last words note is a small record in RAM that a reset does not clear. The
 code that causes a reset writes why: `commanded` from a reboot command,
-`starved` from health, `fatal` with the faulting address, `brownout` from the
+`starved` from health, `gndwdt` from the ground watchdog with its timeout in
+seconds, `fatal` with the faulting address, `brownout` from the
 supply detector where the board has one. At the next boot,
 `kfsw-services/src/boot.c` reads it together with the hardware reset cause,
 and table 32 shows both (`last_reason`, `last_detail`, `last_uptime_ms`,

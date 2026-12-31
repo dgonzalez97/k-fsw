@@ -377,7 +377,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `boot` | 0x40 | `boot_revisions` | str | ri | - | Short revision of each repository compiled into this image |
 | `boot` | 0x20 | `boot_count` | u32 | rp | - | Restarts recorded across the life of the node |
 | `boot` | 0x24 | `boot_reset_cause` | KFSW_PARAM_X32 | r | - | Cause latched at boot, before the flags were cleared |
-| `boot` | 0x30 | `last_reason` | u8 | r | - | 0 quiet, 1 commanded, 2 brownout, 3 fatal, 4 starved, 5 unknown |
+| `boot` | 0x30 | `last_reason` | u8 | r | - | 1 commanded, 2 brownout, 3 fatal, 4 starved, 5 unknown, 6 gndwdt |
 | `boot` | 0x34 | `last_detail` | KFSW_PARAM_X32 | r | - | Meaningful with the reason: the faulting address for a fatal |
 | `boot` | 0x38 | `last_uptime_ms` | u32 | r | ms | How long the previous run had been up when it went away |
 | `boot` | 0x28 | `boot_confirmed` | u8 | wcla | - | Mark the running image good; can only be set, never cleared |

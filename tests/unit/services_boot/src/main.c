@@ -78,7 +78,7 @@ ZTEST(boot, test_lastwords_are_exposed_after_capture)
 	/* capture_reset() took the record at init, so the service always has one
 	   to hand out; on a power-on boot its reason is NONE. */
 	zassert_not_null(note);
-	zassert_true(note->reason <= KFSW_LASTWORDS_UNKNOWN);
+	zassert_true(note->reason <= KFSW_LASTWORDS_GNDWDT);
 }
 #endif
 

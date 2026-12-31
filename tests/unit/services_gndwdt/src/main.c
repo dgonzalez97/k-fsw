@@ -738,7 +738,9 @@ ZTEST(services_gndwdt, test_expiry_resets_the_node_once)
 	store_fails = false;
 	struct kfsw_lastwords note;
 
-	zassert_false(kfsw_lastwords_take(&note), "expiry must not leave a commanded note");
+	zassert_true(kfsw_lastwords_take(&note), "expiry must leave a note");
+	zassert_equal(note.reason, KFSW_LASTWORDS_GNDWDT);
+	zassert_equal(note.detail, CONFIG_KFSW_GNDWDT_TIMEOUT_S);
 }
 
 static void select_reset_image(const struct ztest_unit_test *test, void *data)
