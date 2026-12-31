@@ -5,15 +5,16 @@
 [![Software CI](https://github.com/dgonzalez97/k-fsw/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dgonzalez97/k-fsw/actions/workflows/ci.yml)
 [![Documentation](https://img.shields.io/badge/docs-K--FSW-294c69)](https://dgonzalez97.github.io/k-fsw/)
 
-K-FSW gives spacecraft components the common services a mission needs:
-a console, ground links, parameters, files, logs, events, commands,
-housekeeping, and firmware updates. Select what an OBC, radio, ADCS, EPS,
-or payload needs, then only add the mission-specific code.
+K-FSW is a modular Zephyr application for CubeSats and other small
+spacecraft. A team can try commands, parameters, housekeeping and firmware
+updates on a Linux host before wiring a board. Each target selects its
+services, devices and communication links through Kconfig and devicetree.
 
-Zephyr supplies the RTOS, drivers, board support, and build tools, so the
-application can run on different MCU vendors and in Linux simulation.
-Modules and services can be reused in another RTOS port by adapting the
-Zephyr APIs they use.
+The 2.0 reference targets are **Linux simulation** and **NUCLEO-L496ZG**.
+Start with a local console. Add a CAN or UART/KISS link, then check the
+node address, routing table and resource margins against the mission design.
+The [status page](docs/status/index.md) separates recorded bench evidence
+from work that still needs a board.
 
 [Documentation](https://dgonzalez97.github.io/k-fsw/) |
 [Getting started](docs/getting-started/index.md) |
@@ -142,7 +143,7 @@ See [targets](docs/targets/index.md).
 | `linux` | `native_sim/native/64` | x86-64 host | KISS over a PTY; optional CAN via SocketCAN | Reference services and optional profiles |
 | `nucleo_l496zg` | STM32 Nucleo L496ZG | Arm Cortex-M4 | KISS on USART3; optional CAN on PD0/PD1 | Reference services and optional profiles |
 | `nucleo_f746zg` | STM32 Nucleo F746ZG | Arm Cortex-M7 | CAN and UART/KISS through profiles | Second CSP node and Golden prototype; software builds only, HIL NOT RUN |
-| `frdm_k64f` | NXP FRDM-K64F | Arm Cortex-M4 | OpenSDA UART console | Shell only; full services deferred to 2.0 |
+| `frdm_k64f` | NXP FRDM-K64F | Arm Cortex-M4 | OpenSDA UART console | Shell only. Full services are outside the 2.0 scope. |
 | `rpi_pico_w` | Raspberry Pi Pico W | Arm Cortex-M0+ | USB CDC ACM console | Core services, UART0 CSP and persistent LittleFS; recorded software build success, service HIL NOT RUN |
 
 ### Identifying a board

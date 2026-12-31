@@ -13,7 +13,7 @@ for example `rpi_pico_w` maps to `rpi_pico/rp2040/w`.
 | `linux` | `native_sim/native/64` | Full reference composition, including the journal, HK store, command retry and FWU | Software tests in CI |
 | `nucleo_l496zg` | `nucleo_l496zg` | Full MCU composition; shell on the ST-LINK, CSP on USART3 | CI build; boot, storage, UART/KISS, CSP, remote parameters and FTP on the bench |
 | `nucleo_f746zg` | `nucleo_f746zg` | CSP node 3 with parameters and commands, no storage | Software build only; not run on the board |
-| `frdm_k64f` | `frdm_k64f/mk64f12` | Shell only until tag 2.0 | Boot and shell on the board |
+| `frdm_k64f` | `frdm_k64f/mk64f12` | Shell only | Boot and shell on the board |
 | `rpi_pico_w` | `rpi_pico/rp2040/w` | Core services; USB shell, UART0 CSP, persistent LittleFS | Software build only; service HIL not run |
 
 The board files are `app/boards/<board>.conf` and `.overlay`. Only `linux` and
@@ -31,7 +31,7 @@ is no automatic failover.
 | NUCLEO-L496ZG | UART/KISS in the board configuration; CAN from `nucleo-can.conf`. The update images enable both. | Make both links part of the standard composition and acceptance matrix. |
 | NUCLEO-F746ZG | The A and Golden images built by `tools/f746-proof.sh` use CAN1 PD0/PD1 at 500 kbit/s and UART/KISS on USART6, route `1 KISS,0/0 CAN`. CAN needs an external transceiver. | Verify both links on A and Golden. Not run on hardware. |
 | Pico W | UART/KISS only. The RP2040 has no CAN controller, so a transceiver alone is not enough. | Choose an external CAN controller with a Zephyr driver, record its wiring, check RAM and test both links. |
-| FRDM-K64F | Shell only, although the SoC has a CAN peripheral. | CAN and a UART/KISS link in the 2.0 work. |
+| FRDM-K64F | Shell only, although the SoC has a CAN peripheral. | Further links are deferred until after 2.0. |
 
 ## Identifying a unit
 
@@ -251,7 +251,7 @@ overlay, sets USART3 to 57600 baud for the Holybro radio.
 
 The `frdm_k64f` target maps to `frdm_k64f/mk64f12` and uses the OpenSDA serial
 console and the OpenOCD runner. CSP, parameters, persistence, FTP, storage and
-the filesystem are disabled until tag 2.0.
+the filesystem are disabled. Service expansion is deferred until after 2.0.
 
 ```bash
 ./k-fsw/tools/build.sh frdm_k64f

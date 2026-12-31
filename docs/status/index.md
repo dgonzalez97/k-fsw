@@ -1,8 +1,21 @@
 # Project status {#project_status}
 
-Linux and NUCLEO-L496ZG are the reference targets. NUCLEO-F746ZG builds as a
-second CSP node. FRDM-K64F runs a shell only. Pico W builds with the core
-services, which have not been run on the board.
+## Scope for 2.0
+
+Linux simulation and the NUCLEO-L496ZG are the reference configurations.
+Use Linux for repeatable protocol, command and recovery tests. Use the
+L496 to verify timing under load, stack margins, flash behaviour and the
+physical links. Radio enhancements and further development of the F746,
+Pico W and FRDM-K64F targets are deferred until after 2.0. Their existing
+configurations remain available.
+
+For a new CubeSat integration, record the application and module revisions,
+board, enabled profiles and the connected equipment. On the local console,
+check `version`, `status`, `resmon show` and `resmon threads`. Capture a second
+snapshot while the workload runs. Check each link in both directions and
+verify the response to a disconnected peer before relying on it. A stack
+watermark describes the observed workload. It cannot establish a worst-case
+execution time or a safe stack size for another mission.
 
 ## Recorded status
 
@@ -27,30 +40,27 @@ under `tests/hil/`; use @ref testing to find the relevant fixture.
 
 ## Flash and RAM budget
 
-Measured on `nucleo_l496zg`, the reference MCU composition, with
-`size -A build/nucleo_l496zg/zephyr/zephyr.elf` for the sections and
-`readelf -lW` for what is actually loaded. Record these again after any change
-that is meant to move them.
+For the plain `nucleo_l496zg` build on Zephyr 4.4.3, the linker reported
+290,412 bytes in the 983,040-byte flash region and 216,272 bytes in the
+262,144-byte main RAM region. SRAM2 holds a separate RAM volume and reset
+note. Compare signed images with the size of their slot.
 
 | Section | Bytes |
 | --- | --- |
-| `text` | 203,332 |
-| `rodata` | 80,780 |
-| `datas` | 2,273 |
-| `bss` | 83,701 |
-| `noinit` | 131,344 |
+| `text` | 206,636 |
+| `rodata` | 76,328 |
+| `datas` | 2,207 |
+| `bss` | 79,557 |
+| `noinit` | 133,456 |
 
-That is 291,608 bytes of the 983,040-byte flash region, 29.7 per cent, and
-218,384 bytes of the 262,144-byte main RAM region, 83.3 per cent. SRAM2, the
-other 64 KiB, holds the RAM volume and the reset note. Measured on `75fd3b9`.
-The `716e8b5` image used 264,572 bytes of flash and 236,308 bytes of RAM.
-The figure is the plain image; a signed image under MCUboot is measured against
-its slot instead, which is a different denominator and a different number.
-
-The September size work took `text` down to 138,628 bytes. Composing the
-diagnostics layer, meaning last words, the retained log ring, the hardware
-watchdog and health, spent 8,860 of that back. Everything added since has spent
-the rest: `text` is 64,704 bytes above that September figure.
+Reproduce the section breakdown with
+`size -A build/nucleo_l496zg/zephyr/zephyr.elf`. Use the linker's region
+totals to include alignment and sections outside this table. The same
+configuration at `c87075f` used 220,624 bytes of main RAM. Sharing scratch
+space between mutually exclusive operations and encoding UART frames in
+the queue saved 4,352 bytes after alignment. Thread stack sizes and queue
+depths are unchanged. Flash use rose by 960 bytes including the thread
+diagnostics.
 
 Levers, each measured on its own against the `716e8b5` image:
 
