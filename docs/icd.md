@@ -141,6 +141,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `resmon alert` | 1 | Set the stack use that raises an event: alert &lt;percent&gt; | always | `k-fsw/app/src/shell/shell_resmon.c` |
 | `resmon sample` | 0 | Sweep the threads now | always | `k-fsw/app/src/shell/shell_resmon.c` |
 | `resmon show` | 0 | Show what the last sweep found | always | `k-fsw/app/src/shell/shell_resmon.c` |
+| `resmon threads` | 0-1 | List four local threads at a time: threads [offset] | always | `k-fsw/app/src/shell/shell_resmon.c` |
 | `scrub` | - | Resident image checksums. | always | `k-fsw/app/src/shell/shell_scrub.c` |
 | `scrub status` | 0 | Counters and what each region last reported | always | `k-fsw/app/src/shell/shell_scrub.c` |
 | `scrub sweep` | 0-1 | Re-read every region, or one: sweep [slot0\|slot1\|golden] | always | `k-fsw/app/src/shell/shell_scrub.c` |

@@ -1623,11 +1623,27 @@ the sweep before. A thread that stays there raises no second event; another
 thread that reaches it does. The event names the busiest thread, and the log
 line also gives the number of threads over the threshold.
 
-From the shell: `resmon show`, `resmon sample` to sweep now, and
-`resmon alert <percent>`.
+Use `resmon show` for the summary, `resmon sample` for a new sweep and
+`resmon alert <percent>` to set the threshold.
 
-On native_sim the threads run on host stacks, so the values say nothing about
-stack headroom.
+### Inspect individual threads
+
+Run `resmon threads` in the local debug shell. Follow the printed command
+(`resmon threads 4`, for example) for the next four rows. Each call reads
+the current list without updating sweep counters or triggering alerts.
+Offsets start at zero and can shift when threads start or exit.
+
+| Field | How to read it |
+| --- | --- |
+| Name, `prio`, `state` | Thread name, current Zephyr priority and scheduler state. Smaller priority numbers run first. A pending thread may simply be waiting for work. |
+| `free_B` | Unused stack bytes at the high-water mark / stack size. `n/a` means the stack could not be checked or its size fell outside `CONFIG_KFSW_RESMON_MIN_STACK_BYTES` through 4096 bytes. |
+| `cycles` | Cumulative execution cycles when Zephyr collects them. Compare the same named thread across two readings under load. `n/a` means no counter is available. |
+
+The L496 profile reports stack margins and leaves cycle counting off.
+On native_sim the threads use host stacks, so the list shows `free_B=host`.
+The simulator's cycle counts cannot establish MCU execution times.
+The command requires one CPU without MetaIRQ priorities and is unavailable
+through remote execution.
 
 `KFSW_RESMON` selects `INIT_STACKS`, `THREAD_STACK_INFO`, `THREAD_MONITOR` and
 `THREAD_NAME`. Leave the service out where the target cannot afford them.
