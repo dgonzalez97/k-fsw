@@ -100,8 +100,6 @@ def check_binding(arguments, selected_kind, report_sha256):
         raise ValueError("binding context differs from independently expected source/profile/evidence kind")
     if selected_kind is None or selected_kind != expected["evidence_kind"]:
         raise ValueError("binding evidence_kind differs from the required selection")
-    if arguments.board and selected_kind != "physical":
-        raise ValueError("hosted binding cannot satisfy --board evidence")
     for name, path, wanted in (
         ("report", arguments.report, record["report_sha256"]),
         ("image", arguments.image, record["image_sha256"]),
@@ -186,6 +184,8 @@ def main():
         statuses = [status for group in observed.values() for status in group]
         required, kind = (required_cases(arguments.required)
                           if arguments.required is not None else (None, None))
+        if arguments.board and kind == "hosted":
+            raise ValueError("hosted selection cannot satisfy --board evidence")
         if arguments.binding is not None:
             check_binding(arguments, kind, report_sha256)
     except (OSError, ValueError, ET.ParseError, AttributeError) as error:

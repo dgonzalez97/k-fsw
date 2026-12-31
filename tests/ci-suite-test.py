@@ -1251,6 +1251,19 @@ class RequiredEvidence(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('REQUIRED CASES: PASS 1', result.stdout)
 
+    def test_board_rejects_hosted_selection_without_image_binding(self):
+        self.write_report([(('Hil', 'Boot', 'Ready'), 'PASS')])
+        self.assertEqual(self.check('--board').returncode, 0)  # Legacy untyped manifest.
+        self.selection['evidence_kind'] = 'physical'
+        self.manifest.write_text(json.dumps(self.selection))
+        self.assertEqual(self.check('--board').returncode, 0)
+        self.selection['evidence_kind'] = 'hosted'
+        self.manifest.write_text(json.dumps(self.selection))
+        result = self.check('--board')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('hosted', result.stderr)
+        self.assertNotIn('REQUIRED CASES: PASS', result.stdout)
+
     def test_required_case_must_be_present_and_pass_once(self):
         for states in ([], ['SKIP'], ['FAIL'], ['PASS', 'PASS'], ['PASS', 'SKIP']):
             with self.subTest(states=states):
