@@ -56,9 +56,9 @@ A local `param get temp_mcu_mc` runs the callback and prints the value. A
 remote one, `param get 2 temp_mcu_mc` from a ground node, sends a libparam
 request to port 10 of node 2. The PARAM server there runs the same callback
 and replies. Port 12 serves the descriptors, so a ground node can list
-another node's tables without knowing them in advance. A write goes the
-other way: the server runs the entry's `.validate`, stores the value, then
-calls `.changed` or `.apply`, which is where the module's setter runs. See
+another node's tables without knowing them in advance. For a scalar write,
+the server validates the value and runs any fallible `.apply` before changing
+RAM. A `.changed` notification follows a successful update. See
 @ref services for the write modes and persistence.
 
 ## Housekeeping

@@ -12,6 +12,62 @@ SPEC.loader.exec_module(ICD)
 
 
 class IcdSource(unittest.TestCase):
+    def test_shell_variants_keep_nested_guards_and_argument_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            app = workspace / "k-fsw/app"
+            app.mkdir(parents=True)
+            (app / "shell.c").write_text("""
+                SHELL_STATIC_SUBCMD_SET_CREATE(commands,
+                #if CONFIG_SAVE
+                    SHELL_CMD_ARG(verify, NULL,
+                #if CONFIG_REMOTE
+                      "remote", run, 2, 1),
+                #elif CONFIG_LOCAL
+                      "local", run, 2, 0),
+                #else
+                      "fallback", run, 1, 0),
+                #endif
+                #endif
+                #if 0
+                    SHELL_CMD(removed, NULL, "unused", run),
+                #endif
+                    SHELL_SUBCMD_SET_END);
+            """)
+            sets, _, attach = ICD.collect(workspace)
+            rows = []
+            ICD.walk(sets, attach, "commands", "param", rows, set())
+        self.assertEqual([(row[0], row[1], row[4]) for row in rows], [
+            ("param verify", "1-2", "CONFIG_SAVE && CONFIG_REMOTE"),
+            ("param verify", "1", "CONFIG_SAVE && !CONFIG_REMOTE && CONFIG_LOCAL"),
+            ("param verify", "0", "CONFIG_SAVE && !CONFIG_REMOTE && !CONFIG_LOCAL"),
+        ])
+
+    def test_parameter_modes_and_types_across_images(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            app = workspace / "k-fsw/app"
+            app.mkdir(parents=True)
+            (app / "parameters.c").write_text("""
+                static const struct kfsw_param_definition params[] = {
+                    {.name = "bits", .type = KFSW_PARAM_X32,
+                #if !CONFIG_GOLDEN
+                     .flags = KFSW_PARAM_FLAG_PERSISTENT,
+                #else
+                     .flags = KFSW_PARAM_FLAG_READ_ONLY,
+                #endif
+                    },
+                };
+                const struct kfsw_param_definition_set set = {
+                    .table = 1, .name = "board", .definitions = params,
+                };
+            """)
+            page, count = ICD.render_parameters(*ICD.collect_parameters(workspace))
+        self.assertEqual(count, 1)
+        self.assertIn("| x32 | wpb | - | - | `!CONFIG_GOLDEN` |", page)
+        self.assertIn("| x32 | r | - | - | `CONFIG_GOLDEN` |", page)
+        self.assertNotIn("KFSW_PARAM_X32", page)
+
     def test_hk_commands_require_a_claim(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)
@@ -33,6 +89,10 @@ class IcdSource(unittest.TestCase):
         self.assertEqual(commands["golden_enter"]["authority"], "pin")
         self.assertEqual(commands["clock_set"]["authority"], "pin")
         self.assertEqual(commands["info"]["authority"], "-")
+        self.assertEqual(commands["routes_keep"]["authority"], "pin")
+        self.assertIn("CONFIG_KFSW_COMMAND", commands["routes_keep"]["guard"])
+        self.assertIn("!CONFIG_KFSW_GOLDEN_IMAGE", commands["routes_keep"]["guard"])
+        self.assertIn(r"\|\|", ICD.render_commands([commands["golden_enter"]]))
 
     def test_parameter_callbacks_imply_live_mode(self):
         with tempfile.TemporaryDirectory() as directory:

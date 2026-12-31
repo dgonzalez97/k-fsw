@@ -50,41 +50,48 @@ def strip_comments(text):
     return "".join(out)
 
 
-def select_branches(text):
-    """Reduce each #if/#else to its first branch, blanking the rest.
+DIRECTIVE = re.compile(
+    r"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b[ \t]*(.*)$", re.MULTILINE
+)
 
-    A macro call may be split across a conditional with each branch supplying
-    its own closing parenthesis, so counting both leaves the text unbalanced and
-    the enclosing set ends early. Lines are blanked rather than removed, so byte
-    offsets stay valid and guard_at() still reports the condition a call sits
-    under.
+
+def branch_views(text):
+    """Select one balanced source view per conditional arm, preserving offsets.
+
+    A SHELL_CMD_ARG call can start above an #if and close separately in each
+    branch. Explore alternate arms with their enclosing arms selected, without
+    multiplying unrelated conditions into every possible build.
     """
-    chars = list(text)
-
-    def blank(start, end):
-        for i in range(start, end):
-            if chars[i] != "\n":
-                chars[i] = " "
-
-    stack, position = [], 0
-    for line in text.splitlines(keepends=True):
-        start, end = position, position + len(line)
-        position = end
-        dropping = any(stack)
-        match = re.match(r"[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b(.*)", line)
-        if match:
-            kind, rest = match.group(1), match.group(2)
-            blank(start, end)
+    lines, stack, defaults = [], [], {}
+    choices = {(): None}
+    for number, line in enumerate(text.splitlines(keepends=True)):
+        blank = re.sub(r"[^\n]", " ", line)
+        directive = DIRECTIVE.match(line)
+        if directive:
+            kind, condition = directive.groups()
             if kind in ("if", "ifdef", "ifndef"):
-                # `#if 0` guards code that is not built at all.
-                stack.append(kind == "if" and rest.strip().startswith("0"))
-            elif kind in ("elif", "else") and stack:
-                stack[-1] = True
-            elif kind == "endif" and stack:
+                defaults[number] = int(kind == "if" and condition.strip() == "0")
+                stack.append((number, 0))
+            elif stack and kind in ("elif", "else"):
+                group, arm = stack.pop()
+                stack.append((group, arm + 1))
+            elif stack:
                 stack.pop()
-        elif dropping:
-            blank(start, end)
-    return "".join(chars)
+            lines.append((blank, blank, ()))
+        else:
+            lines.append((line, blank, tuple(stack)))
+            if stack:
+                changed = tuple((g, a) for g, a in stack if a > defaults[g])
+                choices[changed] = None
+    for changes in choices:
+        selected = defaults | dict(changes)
+        yield "".join(line if all(selected[g] == a for g, a in path) else blank
+                      for line, blank, path in lines)
+
+
+def select_branches(text):
+    """The primary view for reading simple macro definitions."""
+    return next(branch_views(text))
 
 
 def macro_calls(text, macros, base=0):
@@ -113,25 +120,46 @@ def macro_calls(text, macros, base=0):
         yield match.group(1), text[match.end() : i - 1], base + match.start()
 
 
-def guard_at(text, offset):
-    """The nearest #if still open at offset, as written."""
+def combine_guards(*conditions):
+    parts = list(dict.fromkeys(cond for cond in conditions if cond))
+    return " && ".join(f"({cond})" if len(parts) > 1 and "||" in cond else cond
+                       for cond in parts)
+
+
+def negate(condition):
+    if re.fullmatch(r"!?\w+", condition):
+        return condition[1:] if condition.startswith("!") else "!" + condition
+    return f"!({condition})"
+
+
+def guard_at(source, offset):
+    """Read guards from unmasked source at the selected declaration's offset."""
     stack = []
-    for match in re.finditer(r"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b[ \t]*(.*)$",
-                             text[:offset], re.MULTILINE):
+    for match in DIRECTIVE.finditer(source, 0, offset):
         kind, rest = match.group(1), match.group(2).strip()
         if kind in ("if", "ifdef", "ifndef"):
             prefix = {"if": "", "ifdef": "defined ", "ifndef": "!defined "}[kind]
-            stack.append(prefix + rest)
-        elif kind in ("elif", "else"):
-            if stack:
-                stack[-1] = ("elif " + rest) if kind == "elif" else "else"
+            stack.append([prefix + rest])
+        elif stack and kind in ("elif", "else"):
+            stack[-1][-1] = negate(stack[-1][-1])
+            stack[-1].append(rest if kind == "elif" else "")
         elif stack:
             stack.pop()
-    for condition in reversed(stack):
-        cleaned = re.sub(r"\s+", " ", condition).strip()
-        if "CONFIG_" in cleaned:
-            return cleaned
-    return ""
+    return combine_guards(*(cond for group in stack for cond in group if "CONFIG_" in cond))
+
+
+def registrations(workspace):
+    """The application selects its parameter and command sets in main.c."""
+    path = workspace / "k-fsw/app/src/main.c"
+    if not path.is_file():
+        return {}
+    source = strip_comments(path.read_text())
+    return {match.group(1): guard_at(source, match.start())
+            for match in re.finditer(r"&(\w+_(?:param|command)_definitions)\b", source)}
+
+
+def gate(condition):
+    return "`" + condition.replace("|", r"\|") + "`" if condition else "-"
 
 
 def split_args(text):
@@ -216,23 +244,26 @@ def arity(minimum, optional):
     return f"{low}-{high}"
 
 
-def collect(workspace):
-    sets, roots, attach = {}, [], {}
-    files = []
+def source_views(workspace, marker, lists=None):
     for root in ROOTS:
         base = workspace / root
-        if base.is_dir():
-            files.extend(sorted(base.rglob("*.c")))
+        for path in sorted(base.rglob("*.c")):
+            where = str(path.relative_to(workspace))
+            if "/tests/" in where:
+                continue
+            source = path.read_text(errors="replace")
+            if marker in source:
+                source = strip_comments(source.replace("\\\n", ""))
+                if lists:
+                    # Expand generated entries before masking to keep guard offsets valid.
+                    source = expand_lists(source, function_macros(select_branches(source)), lists)
+                for text in branch_views(source):
+                    yield where, source, text
 
-    for path in files:
-        try:
-            text = select_branches(strip_comments(path.read_text(errors="replace")))
-        except OSError:
-            continue
-        if "SHELL_" not in text:
-            continue
-        where = str(path.relative_to(workspace))
 
+def collect(workspace):
+    sets, roots, attach = {}, [], {}
+    for where, source, text in source_views(workspace, "SHELL_"):
         for _macro, body, offset in macro_calls(
             text, ("SHELL_STATIC_SUBCMD_SET_CREATE", "SHELL_SUBCMD_SET_CREATE")
         ):
@@ -248,7 +279,12 @@ def collect(workspace):
                 body, ("SHELL_CMD_ARG", "SHELL_CMD"), base=start
             ):
                 label = "arg" if kind == "SHELL_CMD_ARG" else "plain"
-                entries.append((label, split_args(inner), where, guard_at(text, at)))
+                # A split macro may declare a different signature in each arm.
+                quote = text.find('"', at, at + len(kind) + len(inner) + 2)
+                guard = guard_at(source, quote if quote >= 0 else at)
+                entry = (label, split_args(inner), where, guard)
+                if entry not in sets.get(name, []):
+                    entries.append(entry)
             for raw in args[1:]:
                 if raw.strip().startswith("("):
                     attach.setdefault(raw.strip("() "), name)
@@ -258,7 +294,7 @@ def collect(workspace):
             text, ("SHELL_CMD_ARG_REGISTER", "SHELL_CMD_REGISTER", "SHELL_SUBCMD_ADD")
         ):
             args = split_args(body)
-            guard = guard_at(text, at)
+            guard = guard_at(source, at)
             if kind == "SHELL_CMD_REGISTER" and len(args) >= 3:
                 roots.append(
                     (args[0].strip(), set_name(args[1]), literal(args[2]), "", where, guard)
@@ -284,7 +320,7 @@ def collect(workspace):
                         guard,
                     )
                 )
-    return sets, roots, attach
+    return sets, list(dict.fromkeys(roots)), attach
 
 
 def entry_fields(kind, args, where, guard):
@@ -308,12 +344,13 @@ def walk(sets, attach, set_ref, path, rows, seen, inherited=""):
             kind, args, where, guard
         )
         full = f"{path} {name}".strip()
-        if full in seen:
+        guard = combine_guards(inherited, cond)
+        if (full, guard) in seen:
             continue
-        seen.add(full)
-        rows.append((full, args_text, help_text, origin, cond or inherited or ""))
+        seen.add((full, guard))
+        rows.append((full, args_text, help_text, origin, guard))
         if child:
-            walk(sets, attach, child, full, rows, seen, cond or inherited)
+            walk(sets, attach, child, full, rows, seen, guard)
 
 
 def render(rows):
@@ -326,10 +363,9 @@ def render(rows):
     out.append("| Command | Args | What it does | Built when | Defined in |")
     out.append("| --- | --- | --- | --- | --- |")
     for full, args_text, help_text, origin, cond in rows:
-        gate = f"`{cond}`" if cond else "always"
         out.append(
             f"| `{full}` | {args_text or '-'} | {cell(help_text) or '-'} "
-            f"| {gate} | `{origin}` |"
+            f"| {gate(cond)} | `{origin}` |"
         )
     out.append("")
     return "\n".join(out)
@@ -353,9 +389,9 @@ def main():
 
     sets, roots, attach = collect(workspace)
     rows, seen = [], set()
-    for name, child, help_text, args_text, where, guard in sorted(roots):
+    for name, child, help_text, args_text, where, guard in sorted(roots, key=lambda row: row[0]):
         rows.append((name, args_text, help_text, where, guard))
-        seen.add(name)
+        seen.add((name, guard))
         if child:
             walk(sets, attach, child, name, rows, seen, guard)
 
@@ -368,21 +404,26 @@ def main():
         [
             "# Interface control document {#icd}",
             "",
-            f"ICD version {version or 'unknown'} (`KFSW_ICD_VERSION`, readable on a node as"
-            " `param_icd_version`). A renamed parameter is listed with the name it"
-            " had, which a node still accepts.",
+            (
+                f"ICD version {version or 'unknown'} (`KFSW_ICD_VERSION`, readable on a node as"
+                " `param_icd_version`). A renamed parameter is listed with the name it"
+                " had, which a node still accepts."
+            ),
             "",
-            "Every shell command, remote command and parameter the sources define."
-            " Read from the sources and not from a running image, so an interface"
-            " a particular configuration switches off is still described. The"
-            " `Built when` column names the condition that has to hold for it to"
-            " be in an image.",
+            (
+                "The tables cover the source definitions across configurations."
+                " `Built when` shows the C guards on declarations and registrations."
+                " A dash means no additional guard was found. The build must also"
+                " include the source file. Check the resolved configuration for your image."
+            ),
             "",
-            "Mode letters: `r` read only, `w` writable, `p` kept across a reset,"
-            " `b` write applied at next boot (without `b`, applied immediately),"
-            " `c` operator configuration, `i` system identity, `d` diagnostic,"
-            " `o` owner persists it, `l` applied live, `n` local writes only,"
-            " `a` remote writes need the PIN of the node.",
+            (
+                "Parameter modes use `r` for read only, `w` for writable, `p` for persistent,"
+                " `b` write applied at next boot (without `b`, applied immediately),"
+                " `c` operator configuration, `i` system identity, `d` diagnostic,"
+                " `o` owner persists it, `l` applied live, `n` local writes only,"
+                " `a` remote writes need the PIN of the node."
+            ),
             "",
             render(rows),
             render_commands(registry),
@@ -391,7 +432,8 @@ def main():
     )
 
     counts = (
-        f"{len(rows)} shell commands, {len(registry)} remote commands, "
+        f"{len({row[0] for row in rows})} shell commands ({len(rows)} forms), "
+        f"{len(registry)} remote commands, "
         f"{len(param_sets)} tables, {parameter_count} parameters"
     )
     target = repository / "docs" / "icd.md"
@@ -425,6 +467,8 @@ HEADER_ROOTS = ROOTS + ("k-fsw/app/src/parameters", "kfsw-services/include")
 TYPE_NAMES = {
     "KFSW_PARAM_U8": "u8", "KFSW_PARAM_U16": "u16", "KFSW_PARAM_U32": "u32",
     "KFSW_PARAM_U64": "u64", "KFSW_PARAM_I8": "i8", "KFSW_PARAM_I16": "i16",
+    "KFSW_PARAM_X8": "x8", "KFSW_PARAM_X16": "x16",
+    "KFSW_PARAM_X32": "x32", "KFSW_PARAM_X64": "x64",
     "KFSW_PARAM_I32": "i32", "KFSW_PARAM_I64": "i64",
     "KFSW_PARAM_FLOAT": "f32", "KFSW_PARAM_DOUBLE": "f64",
     "KFSW_PARAM_STRING": "str", "KFSW_PARAM_DATA": "data",
@@ -610,63 +654,61 @@ def offset_text(raw, numbers):
         return raw
 
 
+def definition_entries(source, text, kind):
+    """Read each initializer with the condition guarding its fields."""
+    pattern = rf"struct\s+kfsw_{kind}_definition\s+(\w+)\s*\[\s*\]\s*="
+    for match in re.finditer(pattern, text):
+        body, end = balanced(text, match.end())
+        start = end - 1 - len(body)
+        position = 0
+        while True:
+            try:
+                inner, position = balanced(body, position)
+            except ValueError:
+                break
+            fields = designators(inner)
+            if "name" in fields:
+                # A configuration can change the access mode inside one entry.
+                at = start + position - 1 - len(inner) + max(0, inner.find(".flags"))
+                yield match.group(1), fields, guard_at(source, at)
+
+
+def definition_sets(source, text, kind, registered):
+    pattern = rf"struct\s+kfsw_{kind}_definition_set\s+(\w+)\s*="
+    for match in re.finditer(pattern, text):
+        body, _ = balanced(text, match.end())
+        guard = combine_guards(registered.get(match.group(1)), guard_at(source, match.start()))
+        yield designators(body), guard
+
+
 def collect_parameters(workspace):
     defines = collect_defines(workspace)
     lists = collect_lists(workspace)
+    registered = registrations(workspace)
     arrays, sets = {}, []
-    for root in ROOTS:
-        base = workspace / root
-        if not base.is_dir():
-            continue
-        for path in sorted(base.rglob("*.c")):
-            try:
-                text = select_branches(strip_comments(path.read_text(errors="replace")))
-            except OSError:
-                continue
-            if "kfsw_param_definition" not in text:
-                continue
-            where = str(path.relative_to(workspace))
-            macros = function_macros(text)
-            numbers = number_defines(text)
-
-            for match in re.finditer(
-                r"struct\s+kfsw_param_definition\s+(\w+)\s*\[\s*\]\s*=", text
-            ):
-                body, _ = balanced(text, match.end())
-                body = expand_lists(body, macros, lists)
-                entries = []
-                position = 0
-                while True:
-                    try:
-                        inner, position = balanced(body, position)
-                    except ValueError:
-                        break
-                    fields = designators(inner)
-                    if "name" in fields:
-                        if any(fields.get(callback, "NULL") not in ("NULL", "0")
-                               for callback in ("apply", "changed", "changed_text", "changed_data")):
-                            fields["flags"] = (fields.get("flags", "0")
-                                               + " | KFSW_PARAM_FLAG_LIVE")
-                        fields["offset"] = offset_text(fields.get("offset"), numbers)
-                        entries.append(fields)
-                arrays[(where, match.group(1))] = entries
-
-            for match in re.finditer(
-                r"struct\s+kfsw_param_definition_set\s+(\w+)\s*=", text
-            ):
-                body, _ = balanced(text, match.end())
-                fields = designators(body)
-                sets.append(
-                    {
-                        "table": resolve(fields.get("table"), defines),
-                        "name": resolve(fields.get("name"), defines),
-                        "holds": literal(fields.get("description", "")),
-                        "description": fields.get("description", ""),
-                        "array": (fields.get("definitions") or "").strip(),
-                        "file": where,
-                        "guard": guard_at(text, match.start()),
-                    }
-                )
+    for where, source, text in source_views(workspace, "kfsw_param_definition", lists):
+        numbers = number_defines(text)
+        for array, fields, guard in definition_entries(source, text, "param"):
+            if any(fields.get(callback, "NULL") not in ("NULL", "0")
+                   for callback in ("apply", "changed", "changed_text", "changed_data")):
+                fields["flags"] = fields.get("flags", "0") + " | KFSW_PARAM_FLAG_LIVE"
+            fields["offset"] = offset_text(fields.get("offset"), numbers)
+            fields["guard"] = guard
+            entries = arrays.setdefault((where, array), [])
+            if fields not in entries:
+                entries.append(fields)
+        for fields, guard in definition_sets(source, text, "param", registered):
+            table = {
+                "table": resolve(fields.get("table"), defines),
+                "name": resolve(fields.get("name"), defines),
+                "holds": literal(fields.get("description", "")),
+                "description": fields.get("description", ""),
+                "array": (fields.get("definitions") or "").strip(),
+                "file": where,
+                "guard": guard,
+            }
+            if table not in sets:
+                sets.append(table)
     return sets, arrays
 
 
@@ -714,21 +756,24 @@ def render_parameters(sets, arrays):
     out.append("| Table | Name | Params | Holds | Built when | Defined in |")
     out.append("| --- | --- | --- | --- | --- | --- |")
     for item in sorted(sets, key=lambda s: (str(s["table"]).zfill(3), s["name"])):
-        count = len(arrays.get((item["file"], item["array"]), []))
-        gate = f"`{item['guard']}`" if item["guard"] else "always"
+        entries = arrays.get((item["file"], item["array"]), [])
+        count = len({entry["name"] for entry in entries})
         out.append(
             f"| {item['table']} | `{item['name']}` | {count} | {cell(item['holds']) or '-'} "
-            f"| {gate} | `{item['file']}` |"
+            f"| {gate(item['guard'])} | `{item['file']}` |"
         )
     out.append("")
     out.append("## Parameters")
     out.append("")
-    out.append("| Table | Offset | Name | Type | Mode | Unit | Holds |")
+    out.append("Each row inherits its table's build conditions. Repeated names show "
+               "different modes across images and count once per table.")
+    out.append("")
+    out.append("| Table | Offset | Name | Type | Mode | Unit | Holds | Built when |")
     out.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
-    total = 0
+    names = set()
     for item in sorted(sets, key=lambda s: (str(s["table"]).zfill(3), s["name"])):
         for entry in arrays.get((item["file"], item["array"]), []):
-            total += 1
+            names.add((item["table"], entry["name"]))
             offset = entry.get("offset", "").rstrip("U")
             kind = TYPE_NAMES.get(entry.get("type", "").strip(), entry.get("type", ""))
             name = f"`{literal(entry.get('name', ''))}`"
@@ -739,10 +784,10 @@ def render_parameters(sets, arrays):
                 f"| `{item['name']}` | {offset} | {name} "
                 f"| {kind} | {flags_text(entry.get('flags'))} "
                 f"| {cell(literal(entry.get('unit',''))) or '-'} "
-                f"| {cell(literal(entry.get('description',''))) or '-'} |"
+                f"| {cell(literal(entry.get('description',''))) or '-'} | {gate(entry['guard'])} |"
             )
     out.append("")
-    return "\n".join(out), total
+    return "\n".join(out), len(names)
 
 
 
@@ -775,51 +820,26 @@ def collect_commands(workspace):
                 digits = re.sub(r"[^0-9]", "", raw.split("/*")[0])
                 ids[name] = digits or raw.strip()
 
+    registered = registrations(workspace)
     rows = []
-    for root in ROOTS:
-        base = workspace / root
-        if not base.is_dir():
-            continue
-        for path in sorted(base.rglob("*.c")):
-            # A fixture is not an interface.
-            if "/tests/" in str(path) or path.name == "main.c":
-                continue
-            try:
-                text = select_branches(strip_comments(path.read_text(errors="replace")))
-            except OSError:
-                continue
-            if "kfsw_command_definition" not in text:
-                continue
-            where = str(path.relative_to(workspace))
-            for match in re.finditer(
-                r"struct\s+kfsw_command_definition\s+(\w+)\s*\[\s*\]\s*=", text
-            ):
-                body, _ = balanced(text, match.end())
-                offset_in_file = text.index(body, match.end())
-                position = 0
-                while True:
-                    try:
-                        inner, position = balanced(body, position)
-                    except ValueError:
-                        break
-                    fields = designators(inner)
-                    if "name" not in fields:
-                        continue
-                    identifier = (fields.get("id") or "").strip()
-                    rows.append(
-                        {
-                            "id": ids.get(identifier, identifier),
-                            "name": literal(fields.get("name", "")),
-                            "help": literal(fields.get("help", "")),
-                            "args": (fields.get("arg_count") or "0").rstrip("U"),
-                            "mutating": "MUTATING" in (fields.get("flags") or ""),
-                            "authority": (
-                                "pin" if "FLAG_PIN" in (fields.get("flags") or "") else "-"
-                            ),
-                            "file": where,
-                            "guard": guard_at(text, offset_in_file + position),
-                        }
-                    )
+    for where, source, text in source_views(workspace, "kfsw_command_definition"):
+        guards = {fields.get("commands"): guard
+                  for fields, guard in definition_sets(source, text, "command", registered)}
+        for array, fields, guard in definition_entries(source, text, "command"):
+            identifier = fields.get("id", "")
+            flags = fields.get("flags", "")
+            row = {
+                "id": ids.get(identifier, identifier),
+                "name": literal(fields["name"]),
+                "help": literal(fields.get("help", "")),
+                "args": fields.get("arg_count", "0").rstrip("U"),
+                "mutating": "MUTATING" in flags,
+                "authority": "pin" if "FLAG_PIN" in flags else "-",
+                "file": where,
+                "guard": combine_guards(guards.get(array), guard),
+            }
+            if row not in rows:
+                rows.append(row)
     return rows
 
 
@@ -844,11 +864,10 @@ def render_commands(rows):
             return (1, 0, row["name"])
 
     for row in sorted(rows, key=sort_key):
-        gate = f"`{row['guard']}`" if row["guard"] else "always"
         out.append(
             f"| {row['id']} | `{row['name']}` | {row['args']} "
             f"| {'yes' if row['mutating'] else '-'} | {row['authority']} | {cell(row['help']) or '-'} "
-            f"| {gate} | `{row['file']}` |"
+            f"| {gate(row['guard'])} | `{row['file']}` |"
         )
     out.append("")
     return "\n".join(out)

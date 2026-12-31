@@ -139,9 +139,11 @@ handler and before the reply. A stuck handler then misses
 `CONFIG_KFSW_COMMAND_HEALTH_DEADLINE_MS` (180 s by default), and the watchdog
 resets the node.
 
-The deadline is above every legal wait: 120 s for a request, 60 s for a reply
-over RDP, and about 100 s for `hk_define` with ten entries on slow nodes. If no
-slot is free, the server starts all the same and logs one warning.
+Size the deadline for the longest interval between reports. A request can wait
+up to 120 s and an RDP reply up to 60 s. All remote entries in `hk_define`
+share one descriptor budget (`CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS`, 10 s by
+default). Allow for the configuration lock and storage latency too. If no
+health slot is free, the server starts and logs a warning.
 
 ### Stage budgets
 
