@@ -811,6 +811,67 @@ static void check_authority(void)
 	zassert_equal(protected_owner, 77);
 }
 
+static void check_raw_request(const uint8_t *data, size_t size, bool answered, uint8_t command)
+{
+	csp_packet_t *packet = csp_buffer_get(CSP_BUFFER_SIZE);
+
+	zassert_not_null(packet);
+	memcpy(packet->data, data, size);
+	packet->length = (uint16_t)size;
+	send_encoded(packet, answered);
+	if (answered) {
+		zassert_equal(reply_command, command);
+	}
+}
+
+/* A pull is decoded by libparam, which trusts it. */
+static void check_pull_requests(void)
+{
+	/* Acknowledged pull of parameter 1:0 on node 7, then its value. */
+	static const uint8_t flat[] = {PARAM_PULL_REQUEST_V2, 1, 0xcd, 0x00, 0x41, 0, 7, 0x01};
+	static const uint8_t array[] = {
+		PARAM_PULL_REQUEST_V2, 1, 0xcd, 0x00, 0x41, 0, 7, 0x92, 0x01, 0x02};
+	static const uint8_t map[] = {
+		PARAM_PULL_REQUEST_V2, 1, 0xcd, 0x00, 0x41, 0, 7, 0x81, 0x01, 0x02};
+	static const uint8_t no_node[] = {PARAM_PULL_REQUEST_V2, 0, 0xcd, 0x00, 0x01};
+	static const uint8_t cut_node[] = {PARAM_PULL_REQUEST_V2, 0, 0xcd, 0x00, 0x41, 0};
+	static const uint8_t cut_id[] = {PARAM_PULL_REQUEST, 0, 0xcd, 0x00};
+	uint8_t nested[208];
+	csp_packet_t *packet;
+	param_queue_t queue = {0};
+	uint16_t node = 7;
+	uint32_t value = 8000;
+	param_t param = {.id = KFSW_PARAM_ID(1, 0),
+			 .node = &node,
+			 .type = PARAM_TYPE_UINT32,
+			 .array_size = 1,
+			 .array_step = sizeof(value)};
+
+	check_raw_request(flat, sizeof(flat), true, PARAM_PULL_RESPONSE_V2);
+	check_raw_request(array, sizeof(array), true, PARAM_PULL_RESPONSE_V2);
+	/* One array inside another, 200 deep: more than the worker's stack. */
+	memcpy(nested, flat, sizeof(flat) - 1U);
+	memset(&nested[sizeof(flat) - 1U], 0x91, 200U);
+	nested[sizeof(nested) - 1U] = 0x01;
+	check_raw_request(nested, sizeof(nested), false, 0U);
+	check_raw_request(map, sizeof(map), false, 0U);
+	check_raw_request(no_node, sizeof(no_node), false, 0U);
+	check_raw_request(cut_node, sizeof(cut_node), false, 0U);
+	check_raw_request(cut_id, sizeof(cut_id), false, 0U);
+
+	/* The values back are a version 2 answer: version 1 gets a plain one. */
+	packet = csp_buffer_get(CSP_BUFFER_SIZE);
+	zassert_not_null(packet);
+	packet->data[0] = PARAM_PUSH_REQUEST;
+	packet->data[1] = PARAM_FLAG_PULLWITHACK;
+	param_queue_init(&queue, &packet->data[2], CSP_BUFFER_SIZE - 6, 0, PARAM_QUEUE_TYPE_SET, 1);
+	zassert_ok(param_queue_add(&queue, &param, -1, &value));
+	packet->length = queue.used + 2;
+	send_encoded(packet, true);
+	zassert_equal(reply_command, PARAM_PUSH_RESPONSE);
+	zassert_equal(reply_flags, PARAM_FLAG_END);
+}
+
 static void inject(uint8_t port)
 {
 	csp_packet_t *packet = csp_buffer_get(8);
@@ -999,6 +1060,7 @@ ZTEST(services_param_worker, test_blocked_sampling_keeps_router_running_and_queu
 #endif
 	check_cached_response();
 	check_authority();
+	check_pull_requests();
 	check_refusal_reply(KFSW_PARAM_PUSH_TELL, true);
 	check_refusal_reply(0, false);
 	check_refusal_reply(KFSW_PARAM_PUSH_TELL | PARAM_FLAG_NOACK, false);
