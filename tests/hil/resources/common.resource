@@ -83,6 +83,12 @@ Prepare Board Fixture
             Log    Saved parameters were not cleared. ${result.stdout}    WARN
         END
     END
+    IF    'destructive' in $TEST_TAGS
+        ${result}=    Run Process    ${KFSW_REPO_DIR}/tests/hil/resources/refill-attempts.sh    stderr=STDOUT
+        IF    $result.rc != 0
+            Log    Boot attempts were not refilled. ${result.stdout}    WARN
+        END
+    END
 
 Run NUCLEO Boot Smoke
     ${result}=    Run Process

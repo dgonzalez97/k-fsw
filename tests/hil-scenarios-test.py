@@ -300,6 +300,8 @@ flock -n -E 75 "$KFSW_HIL_LOCK_FILE" true && exit 99
         resources = self.use_board_setup()
         cleared = self.root / "cleared"
         BootSelection.tool(resources / "clear-parameters.sh", f"echo clear >> {cleared}")
+        refilled = self.root / "refilled"
+        BootSelection.tool(resources / "refill-attempts.sh", f"echo refill >> {refilled}")
         previous = self.root / "output/iperf-bench"
         previous.mkdir(parents=True)
         catalog = self.hil / "catalog.yaml"
@@ -328,15 +330,18 @@ flock -n -E 75 "$KFSW_HIL_LOCK_FILE" true && exit 99
             result = self.run_shape("board", *args)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(cleared.exists())
+            self.assertFalse(refilled.exists())
             self.assertTrue(previous.is_dir())
         result = self.run_shape("board")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(cleared.read_text(), "clear\n")
+        self.assertEqual(refilled.read_text(), "refill\n" * 2)
 
     def test_optional_can_fixtures_precede_board_changes(self):
         resources = self.use_board_setup()
         cleared = self.root / "cleared"
         BootSelection.tool(resources / "clear-parameters.sh", f"touch {cleared}")
+        BootSelection.tool(resources / "refill-attempts.sh", "true")
         catalog = self.hil / "catalog.yaml"
         fixture = json.loads(catalog.read_text())["tests"][0]
         cases = [dict(fixture, id=tag, test=tag, destructive=True, tags=["physical", "can", tag])
@@ -361,6 +366,7 @@ flock -n -E 75 "$KFSW_HIL_LOCK_FILE" true && exit 99
         (self.hil / "fwu").mkdir()
         touched = self.root / "touched"
         BootSelection.tool(resources / "clear-parameters.sh", f"echo clear >> {touched}")
+        BootSelection.tool(resources / "refill-attempts.sh", "true")
         BootSelection.tool(self.hil / "fwu/can-images.sh",
                            f"echo install >> {touched}; echo 'CAN FWU IMAGES: NOT RUN'")
         output = self.root / "output"
@@ -486,6 +492,7 @@ flock -n -E 75 "$KFSW_HIL_LOCK_FILE" true && exit 99
         resources = self.use_board_setup()
         touched = self.root / "touched"
         BootSelection.tool(resources / "clear-parameters.sh", f"touch {touched}")
+        BootSelection.tool(resources / "refill-attempts.sh", "true")
         BootSelection.tool(self.hil / "preflight.sh", """
 echo KFSW_DEBUG_SERIAL=console
 echo KFSW_F746_DEBUG_SERIAL=second
