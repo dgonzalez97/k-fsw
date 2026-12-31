@@ -330,4 +330,30 @@ ZTEST(golden_update, test_erase_write_and_readback_failures_reported)
 		writes = 0;
 	}
 }
+extern struct k_mutex fwu_lock;
+static K_THREAD_STACK_DEFINE(poll_stack, 2048);
+static struct k_thread poll_thread;
+
+static void poll_golden(void *status, void *unused1, void *unused2)
+{
+	ARG_UNUSED(unused1);
+	ARG_UNUSED(unused2);
+	kfsw_golden_update_get_status(status);
+}
+
+/* Parameter samples hold the parameter lock while an erase or a copy runs. */
+ZTEST(golden_update, test_polling_the_state_does_not_wait_for_an_operation)
+{
+	struct kfsw_golden_update_status status;
+	int joined;
+
+	zassert_ok(k_mutex_lock(&fwu_lock, K_NO_WAIT));
+	k_thread_create(&poll_thread, poll_stack, K_THREAD_STACK_SIZEOF(poll_stack), poll_golden,
+			&status, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
+	joined = k_thread_join(&poll_thread, K_SECONDS(1));
+	k_mutex_unlock(&fwu_lock);
+	(void)k_thread_join(&poll_thread, K_FOREVER);
+	zassert_ok(joined, "the poll waited");
+}
+
 ZTEST_SUITE(golden_update, NULL, NULL, before, NULL, NULL);
