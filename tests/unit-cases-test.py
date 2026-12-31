@@ -64,21 +64,27 @@ class NativeCases(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, f"{scenario} {NATIVE64} {required}"):
                     self.check(*peers, uart(scenario, wrong), plan=plan)
 
-    def test_broadcast_boundary_is_checked_for_each_csp_version(self):
-        required = "fbo_schedule.only_unicast_destinations_can_be_scheduled"
+    def check_pair(self, root, family, variants, required):
+        def run(variant):
+            return report(f"{family}.{variant}", root=root, name=required)
 
-        def run(version):
-            return report("kfsw.services.fbo.schedule." + version,
-                          root="services_fbo_schedule", name=required)
-
-        plan = combine(run("csp1"), run("csp2"))
-        self.check(run("csp1"), run("csp2"), plan=plan)
-        for missing, peer in (("csp1", "csp2"), ("csp2", "csp1")):
-            with self.subTest(version=missing), self.assertRaisesRegex(
+        first, second = variants
+        plan = combine(run(first), run(second))
+        self.check(run(first), run(second), plan=plan)
+        for missing, peer in ((first, second), (second, first)):
+            with self.subTest(variant=missing), self.assertRaisesRegex(
                     ValueError, f"{missing} {NATIVE64} {required}"):
                 incomplete = run(missing)
                 incomplete["testsuites"][0]["testcases"].pop()
                 self.check(incomplete, run(peer), plan=plan)
+
+    def test_broadcast_boundary_is_checked_for_each_csp_version(self):
+        self.check_pair("services_fbo_schedule", "kfsw.services.fbo.schedule", ("csp1", "csp2"),
+                        "fbo_schedule.only_unicast_destinations_can_be_scheduled")
+
+    def test_slot_zero_check_runs_in_flight_and_golden(self):
+        self.check_pair("services_fwu", "kfsw.services.fwu", ("mcuboot", "mcuboot_golden"),
+                        "fwu_mcuboot.unconfirmed_primary_even_when_no_revert_is_reported")
 
     def test_each_planned_platform_needs_its_own_pass(self):
         with self.assertRaisesRegex(ValueError, "missing pass: .*native_sim/native command.once"):

@@ -28,6 +28,10 @@ VARIANT_CASES = {
         "comms_uart_validation.open_result_is_stable",
     (UNIT + "comms_uart_validation", "kfsw.comms.uart_duplicate_name"):
         "comms_uart_validation.duplicate_interface_name_is_rejected",
+    # Golden executes outside slot0. Both binaries must check slot0 itself.
+    **{(UNIT + "services_fwu", "kfsw.services.fwu." + image):
+       "fwu_mcuboot.unconfirmed_primary_even_when_no_revert_is_reported"
+       for image in ("mcuboot", "mcuboot_golden")},
     # The broadcast address changes with the CSP wire version.
     **{(UNIT + "services_fbo_schedule", "kfsw.services.fbo.schedule." + version):
        "fbo_schedule.only_unicast_destinations_can_be_scheduled"

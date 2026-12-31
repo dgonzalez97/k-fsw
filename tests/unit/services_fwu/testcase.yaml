@@ -8,6 +8,19 @@ tests:
       - native_sim/native/64
     integration_platforms:
       - native_sim/native/64
+  kfsw.services.fwu.mcuboot:
+    tags: [unit, services, fwu, boot]
+    platform_allow: [native_sim/native/64]
+    extra_configs:
+      - CONFIG_IMG_MANAGER=y
+  kfsw.services.fwu.mcuboot_golden:
+    tags: [unit, services, fwu, boot]
+    platform_allow: [native_sim/native/64]
+    extra_args:
+      - DTC_OVERLAY_FILE="app.overlay;golden.overlay"
+    extra_configs:
+      - CONFIG_IMG_MANAGER=y
+      - CONFIG_KFSW_GOLDEN_IMAGE=y
   kfsw.services.fwu.recovery:
     tags: [unit, services, fwu]
     platform_allow: [native_sim/native/64]

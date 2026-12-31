@@ -357,7 +357,12 @@ means the image is still on trial and the next reset reverts it.
 On the board's own console, `mcuboot confirm` does the same.
 
 To revert, reset without confirming. Upload and abort requests return `busy`
-while MCUboot needs the secondary image for trial rollback.
+while MCUboot needs the secondary image for trial rollback. An unreadable
+trailer also blocks erasure, including Golden replacement. If a TEST request
+succeeds but its readback fails, a reset may still install the trial. Keep
+the node powered, check the trailers and have the owning session cancel the
+request before resetting. The service forgets session ownership at reset.
+Do not use the MCUboot maintenance shell to change slots during an upload.
 
 ## CAN profile
 
@@ -697,4 +702,6 @@ owner's bench session and must not be run as software checks.
   and confirm it from the flight image. Repeat interrupted CAN uploads; each
   primary boot after a cut spends exactly one attempt.
 
-HIL: NOT RUN. No physical acceptance is claimed by the software checks.
+The L496 check in @ref project_status covers
+budget exhaustion, Golden contact and exit to a confirmed primary. The complete
+fault-injection sequence above still needs a dedicated hardware run.

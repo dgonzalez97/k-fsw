@@ -28,7 +28,7 @@ under `tests/hil/`; use @ref testing to find the relevant fixture.
 | Holybro | Bidirectional CSP, remote parameters, file round trips | No RF range or endurance qualification |
 | Radio encryption | Native peers: AES-256-GCM, key changes, plaintext refusal, replay rejection | Encrypted Holybro acceptance pending |
 | Firmware update | `db64963`: radio upload, boot, and confirmation | Signature checked by MCUboot |
-| Recovery image | `bc6bf7c`, with the earlier mechanism that copied Golden into a slot: installed on command over the console, swapped in by the bootloader, and reachable over CAN with the recovery parameter set | The automatic path needs an image that boots unconfirmed repeatedly, which a working revert prevents, so it is unproven on the bench. MCUboot now runs Golden in place; HIL for that is NOT RUN |
+| Recovery image | A previous Golden image booted in place when the startup budget was exhausted. See the L496 check below. | Interrupted swaps, forced hangs and invalid-slot recovery still need separate tests. |
 | CAN firmware update | `e21233f`: FTP and FWU lite uploads, both slot readbacks, a trial reverted without confirmation, then confirmed and rebooted | NUCLEO at 500 kbit/s; the acceptance leaves the board on the candidate, so the baseline is reinstalled between runs |
 | Housekeeping | `54ac87f`: collection, radio retrieval, and Yamcs archive | Measurements cover one report and bench |
 | Watchdog and health | Reset after starving the watchdog; runs with healthy and overdue components | STM32 watchdog cannot be disarmed once started |
@@ -37,6 +37,29 @@ under `tests/hil/`; use @ref testing to find the relevant fixture.
 | Procedures | `e21233f` on the hosted target: `on-error` continue and stop, the `if-event` skip guard, `wait`, `stop` cancelling a wait, a missing procedure refused, and the line counters | Not yet run on a board |
 | Button and LEDs | Debounce, press counts, and observed LED operation | Optional profile |
 | FRDM-K64F / Pico W | Boot and shell commands | Recorded with services disabled. Pico W has since gained the core services; HIL for them is NOT RUN |
+
+### L496 CAN and recovery check
+
+On 31 December 2026 the NUCLEO-L496ZG ran signed application
+`a7290df7` on Zephyr 4.4.3 with MCUboot, FTP, FWU lite and CAN enabled.
+Only the primary application was programmed through the probe. The existing
+bootloader and Golden image used Zephyr 4.4.0. Golden identified itself as
+a modified build of `0c0b9a0`, so this does not qualify a new Golden build.
+
+The loader reported zero attempts left, reason 1, and selected Golden
+at offset `0xc0000`. From ground node 17, the operator read the reason and
+limit over CAN, restored `boot_attempts_left` from 0 to 3, read it back
+and reset the board. Node 2 reported the expected application revision,
+a confirmed image, no pending swap, and zero health faults.
+
+| Check | Observation |
+| --- | --- |
+| CSP ping and identity in both directions at 500 kbit/s | 14.100 ms from ground and 15.388 ms from flight in one exchange |
+| Separate ground smoke test | 12.000 ms, identity and two parameter reads. The adapter reported zero transmit and receive errors before and after the test. |
+| Stack watermark after traffic | All 21 threads measured. The smallest margin was 224 of 512 bytes on `csp_rx_CAN`, above the 128-byte test floor. |
+
+These observations cover exit from recovery and a short CAN exchange.
+They do not measure worst-case latency or exercise a trial swap over CAN.
 
 ## Flash and RAM budget
 

@@ -1,0 +1,6 @@
+/* Golden executes outside both slots. Use the simulator's spare partition. */
+/ {
+	chosen {
+		zephyr,code-partition = &scratch_partition;
+	};
+};

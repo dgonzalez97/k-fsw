@@ -485,6 +485,21 @@ echo "${BOOT_HEAD:-fake-head}" > "$KFSW_BOOT_BUDGET_RECEIPT"
                 self.assertIn(error, result.stdout)
                 self.assertFalse(receipt.exists())
 
+    def test_recovery_reports_cleaned_build_before_invoking_compiler(self):
+        build = self.root / 'recovery'
+        zephyr = build / 'zephyr'
+        zephyr.mkdir(parents=True)
+        (zephyr / '.config').write_text('CONFIG_KFSW_FWU_RECOVERY=y\n')
+        check = REPO / 'tests/unit/services_fwu/check_recovery.py'
+        for available in (zephyr / 'zephyr.exe', build / 'compile_commands.json'):
+            with self.subTest(available=available.name):
+                available.touch()
+                result = self.run_script(Path(sys.executable), check, build)
+                available.unlink()
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn('without --runtime-artifact-cleanup', result.stdout)
+                self.assertNotIn('Traceback', result.stdout)
+
     def test_recovery_rejects_bad_flash_and_sanitizer_output_under_optimization(self):
         build = self.root / 'recovery'
         zephyr = build / 'zephyr'

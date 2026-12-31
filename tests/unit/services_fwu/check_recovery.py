@@ -15,7 +15,12 @@ args = parser.parse_args()
 build = args.build.resolve()
 if "CONFIG_KFSW_FWU_RECOVERY=y" not in (build / "zephyr/.config").read_text():
     parser.error("build must enable CONFIG_KFSW_FWU_RECOVERY")
-entries = json.loads((build / "compile_commands.json").read_text())
+commands = build / "compile_commands.json"
+if not commands.is_file() or not (build / "zephyr/zephyr.exe").is_file():
+    parser.error("recovery needs compile_commands.json and zephyr/zephyr.exe. "
+                 "Rerun tools/ci/unit.sh -s kfsw.services.fwu.recovery without "
+                 "--runtime-artifact-cleanup or use tools/ci/compact.sh unit")
+entries = json.loads(commands.read_text())
 entry = next(item for item in entries if item["file"].endswith("/src/fwu/fwu.c"))
 command = shlex.split(entry["command"])
 

@@ -148,6 +148,64 @@ ZTEST(services_fwu_lite, test_codec_rejects_trailing_and_truncation)
 	zassert_equal(kfsw_fwu_lite_decode(wire, size, &reply), -EBADMSG);
 }
 
+ZTEST(services_fwu_lite, test_control_payload_lengths)
+{
+	static const struct {
+		uint8_t opcode;
+		uint16_t length;
+	} invalid[] = {
+		{KFSW_FWU_LITE_OP_STATUS, 1U},
+		{KFSW_FWU_LITE_OP_VERIFY, 1U},
+		{KFSW_FWU_LITE_OP_ABORT, 1U},
+		{KFSW_FWU_LITE_OP_START_FLASHING, KFSW_AUTHORITY_PIN_SIZE - 1U},
+		{KFSW_FWU_LITE_OP_START_FLASHING, KFSW_AUTHORITY_PIN_SIZE + 1U},
+		{KFSW_FWU_LITE_OP_GOLDEN, KFSW_AUTHORITY_PIN_SIZE - 1U},
+		{KFSW_FWU_LITE_OP_GOLDEN, KFSW_AUTHORITY_PIN_SIZE + 1U},
+	};
+	uint8_t wire[KFSW_FWU_LITE_HEADER_SIZE + KFSW_AUTHORITY_PIN_SIZE + 1U] = {0};
+	size_t size;
+
+	begin();
+	uint32_t refusals = kfsw_authority_refusals();
+	for (size_t i = 0U; i < ARRAY_SIZE(invalid); i++) {
+		control(invalid[i].opcode);
+		zassert_ok(kfsw_fwu_lite_encode(&request, wire, sizeof(wire), &size));
+		zassert_ok(kfsw_fwu_lite_decode(wire, size, &reply));
+		/* Match the frame length so only the opcode's payload rule can reject it. */
+		sys_put_be16(invalid[i].length, wire + 24);
+		size = KFSW_FWU_LITE_HEADER_SIZE + invalid[i].length;
+		zassert_equal(kfsw_fwu_lite_decode(wire, size, &reply), -EBADMSG);
+		request.data = wire + KFSW_FWU_LITE_HEADER_SIZE;
+		request.data_size = invalid[i].length;
+		zassert_equal(ask(owner), KFSW_FWU_LITE_STATUS_INVALID);
+	}
+	zassert_equal(kfsw_authority_refusals(), refusals);
+	zassert_ok(kfsw_fwu_get_status(&status));
+	zassert_equal(status.state, KFSW_FWU_RECEIVING);
+	zassert_equal(stream_writes, 0U);
+}
+
+ZTEST(services_fwu_lite, test_success_receipt_requires_descriptor_and_handle)
+{
+	uint8_t *packed = receipt + (KFSW_FWU_LITE_RECEIPT_SIZE - KFSW_FWU_LITE_DESCRIPTOR_SIZE);
+
+	begin();
+	reply.transfer_id = 0U;
+	zassert_equal(kfsw_fwu_lite_receipt(&reply, &status), -EBADMSG);
+	reply.transfer_id = request.transfer_id;
+	reply.generation = 0U;
+	zassert_equal(kfsw_fwu_lite_receipt(&reply, &status), -EBADMSG);
+	reply.generation = request.generation;
+	receipt[1] ^= 4U;
+	zassert_equal(kfsw_fwu_lite_receipt(&reply, &status), -EBADMSG);
+	receipt[1] ^= 4U;
+	sys_put_be16(BLOCK - 1U, packed + 8);
+	zassert_equal(kfsw_fwu_lite_receipt(&reply, &status), -EBADMSG);
+	sys_put_be16(BLOCK, packed + 8);
+	sys_put_be32(0U, packed);
+	zassert_equal(kfsw_fwu_lite_receipt(&reply, &status), -EBADMSG);
+}
+
 ZTEST(services_fwu_lite, test_oversize_before_narrowing)
 {
 	static uint8_t malicious[65548U];
