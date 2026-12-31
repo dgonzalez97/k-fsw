@@ -546,6 +546,63 @@ ZTEST(comms_uart_irq, test_encoder_contention_has_a_bounded_wait_and_other_link_
 	zassert_equal(atomic_get(&transports[1].completed), 1);
 }
 
+static void hold_encoder_briefly(void *unused1, void *unused2, void *unused3)
+{
+	ARG_UNUSED(unused1);
+	ARG_UNUSED(unused2);
+	ARG_UNUSED(unused3);
+	zassert_ok(k_mutex_lock(&transports[0].encoder_lock, K_FOREVER));
+	/* The router preempts the sender here, in the middle of its frame. */
+	k_sem_give(&encoder_held);
+	k_busy_wait(500);
+	k_mutex_unlock(&transports[0].encoder_lock);
+}
+
+ZTEST(comms_uart_irq, test_router_reply_survives_a_sender_that_is_encoding)
+{
+	int priority = k_thread_priority_get(k_current_get());
+
+	k_thread_priority_set(k_current_get(), K_PRIO_PREEMPT(0));
+	k_thread_create(&locker_thread, locker_stack, K_THREAD_STACK_SIZEOF(locker_stack),
+			hold_encoder_briefly, NULL, NULL, NULL, K_PRIO_PREEMPT(5), 0, K_NO_WAIT);
+	zassert_ok(k_sem_take(&encoder_held, K_SECONDS(1)));
+	int result = send_from(0, 8, 0);
+
+	zassert_ok(k_thread_join(&locker_thread, K_SECONDS(1)));
+	k_thread_priority_set(k_current_get(), priority);
+	zassert_ok(result);
+	zassert_equal(atomic_get(&transports[0].rejected), 0);
+	drain(0);
+}
+
+static K_MUTEX_DEFINE(order_lock);
+static bool local_locked;
+
+static void lock_as_local_sender(void *unused1, void *unused2, void *unused3)
+{
+	ARG_UNUSED(unused1);
+	ARG_UNUSED(unused2);
+	ARG_UNUSED(unused3);
+	local_locked = kfsw_uart_irq_lock_sender(&transports[0], &order_lock, K_FOREVER, 1);
+	k_mutex_unlock(&order_lock);
+}
+
+ZTEST(comms_uart_irq, test_sender_waiting_for_a_frame_does_not_hold_its_lock)
+{
+	fill_queue();
+	local_locked = false;
+	k_thread_create(&locker_thread, locker_stack, K_THREAD_STACK_SIZEOF(locker_stack),
+			lock_as_local_sender, NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
+	k_sleep(K_MSEC(5));
+	zassert_false(local_locked);
+	/* What the router does while a local sender waits for room. */
+	zassert_true(kfsw_uart_irq_lock_sender(&transports[0], &order_lock, K_NO_WAIT, 0));
+	k_mutex_unlock(&order_lock);
+	drain(0);
+	zassert_ok(k_thread_join(&locker_thread, K_SECONDS(1)));
+	zassert_true(local_locked);
+}
+
 static void send_from_interrupt(const void *argument)
 {
 	interrupt_send_result = kfsw_uart_irq_send(&interfaces[0], 8, (csp_packet_t *)argument, 1);
@@ -804,6 +861,26 @@ ZTEST(comms_uart_irq, test_deferred_parser_drops_exhausted_frames_and_recovers)
 	zassert_equal(interfaces[0].drop, 2);
 	zassert_equal(interfaces[0].frame, 0);
 	zassert_equal(interfaces[0].rx_error, 0);
+}
+
+ZTEST(comms_uart_irq, test_frame_after_an_empty_or_cut_frame_is_kept)
+{
+	/* A break on the line reads as a zero byte between two delimiters. */
+	static const uint8_t empty[] = {0xc0U, 0x00U, 0xc0U};
+	/* The byte after the escape was lost. */
+	static const uint8_t cut[] = {0xc0U, 0x00U, 0x11U, 0xdbU, 0xc0U};
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+
+	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(32), 1));
+	__real_csp_kiss_rx(&interfaces[0], empty, sizeof(empty), NULL);
+	__real_csp_kiss_rx(&interfaces[0], reference, reference_length, NULL);
+	zassert_equal(decoded_packets, 1, "lost the frame after an empty one");
+	zassert_equal(interfaces[0].frame, 0);
+	__real_csp_kiss_rx(&interfaces[0], cut, sizeof(cut), NULL);
+	__real_csp_kiss_rx(&interfaces[0], reference, reference_length, NULL);
+	zassert_equal(decoded_packets, 2, "lost the frame after a cut one");
+	zassert_equal(interfaces[0].frame, 1);
 }
 
 static void parse_reference_from_interrupt(const void *argument)

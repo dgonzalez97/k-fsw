@@ -46,7 +46,7 @@ manifest:
 
     - name: kfsw-comms
       remote: kfsw
-      revision: 88a7035b32bb52993c3c3054fd5c514e5a0e2182
+      revision: 7b4c04978f51ef60ad453bfa4828d920cb6d192f
       path: kfsw-comms
 
     - name: kfsw-modules
@@ -57,7 +57,7 @@ manifest:
     - name: libcsp
       remote: kfsw
       repo-path: kfsw-libcsp
-      revision: 816bbc08b2fc14542eefc0a7e86f29f78e245b61
+      revision: 6221c66cb925b05889f402b31de29de488f943eb
       path: kfsw-comms/third_party/libcsp
 
     - name: libparam

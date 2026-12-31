@@ -419,6 +419,14 @@ static void can_tx_after(void *fixture)
 	zassert_ok(send_packet(can_interface(), &elapsed_ms));
 }
 
+static int refuse_timing_once(const struct device *device, const struct can_timing *timing)
+{
+	ARG_UNUSED(device);
+	ARG_UNUSED(timing);
+	fake_can_set_timing_fake.custom_fake = NULL;
+	return -ENOTSUP;
+}
+
 static void *can_tx_setup(void)
 {
 	static csp_iface_t subnet = {
@@ -437,6 +445,12 @@ static void *can_tx_setup(void)
 	zassert_equal(fake_can_stop_fake.call_count, 1U);
 	kfsw_can_get_info(&info);
 	zassert_true(info.ready);
+	zassert_equal(info.bitrate, KFSW_CAN_BITRATE_500K);
+	/* A controller that cannot make the new bitrate keeps the old one. */
+	fake_can_set_timing_fake.custom_fake = refuse_timing_once;
+	zassert_not_ok(kfsw_can_set_bitrate(KFSW_CAN_BITRATE_800K));
+	kfsw_can_get_info(&info);
+	zassert_true(info.ready, "a refused bitrate took the interface away");
 	zassert_equal(info.bitrate, KFSW_CAN_BITRATE_500K);
 	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
 	return NULL;

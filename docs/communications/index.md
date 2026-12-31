@@ -251,7 +251,7 @@ All operational defaults below are **PROVISIONAL, pending owner approval**:
 | Kconfig suffix (`KFSW_CSP_UART_`) | Default | Meaning |
 | --- | --- | --- |
 | `TX_QUEUE_DEPTH` | 4 frames | Includes the active frame, per link |
-| `TX_CALLER_WAIT_MS` | 0 ms | Maximum blocking on the encoder lock |
+| `TX_CALLER_WAIT_MS` | 5 ms | Maximum blocking on the encoder lock |
 | `TX_SLOT_WAIT_MS` | 200 ms | Maximum wait of a local sender for a free frame when the queue is full |
 | `TX_DEADLINE_MS` | 1000 ms | Admission through final wire completion, including queue time |
 | `RX_BATCH_SIZE` | 256 bytes | Static deferred RX storage and maximum reads per work invocation |
@@ -268,12 +268,14 @@ identifies a fatal polling error; `irq_max_us` and `irq_over_budget` measure
 RX notification time. These timing measurements exclude TX service and their
 own final accounting. `rx_passes` counts deferred RX batches on this backend.
 Counters wrap at 32 bits and diagnostic snapshots are not transactional.
-Nonzero encoder lock waits use Zephyr timeouts, including tick rounding and
-scheduler latency; the provisional zero-wait default avoids blocking.
+Encoder lock waits use Zephyr timeouts, including tick rounding and scheduler
+latency. The lock is held for the encoding of one frame, so a sender that
+interrupts another one, such as the router with a reply, waits for it instead
+of losing its packet.
 
 An answer of many packets, such as a log read, is produced faster than the UART
 sends it, so a local sender waits for a free frame instead of losing the rest of
-the answer. The CSP router never waits: forwarded packets and ping replies are
+the answer. The CSP router never waits for a free frame: forwarded packets and ping replies are
 rejected at once when the queue is full, and count in `rejected`.
 
 Board verification has **NOT RUN** for this change. With the existing dedicated
