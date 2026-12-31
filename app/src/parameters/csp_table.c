@@ -62,16 +62,15 @@ static int read_history(void)
 {
 	int result = kfsw_boot_store_open();
 
-	if (result == 0) {
-		result = kfsw_boot_store_read_routes(&boot_routes);
-		if (result == -ENOENT) {
-			return result;
-		}
-	}
 	if (result != 0) {
+		kfsw_log_error("Boot store unavailable (%d), keeping compiled routes", result);
+		return -ENODEV;
+	}
+	result = kfsw_boot_store_read_routes(&boot_routes);
+	if (result != 0 && result != -ENOENT) {
 		kfsw_log_error("Route history unreadable (%d), keeping compiled routes", result);
 	}
-	return result == -ENOENT ? -ENODEV : result;
+	return result;
 }
 #endif
 
@@ -101,6 +100,9 @@ static bool is_compiled(const char *table)
 	return table[0] == '\0' || strcmp(table, compiled_routes()) == 0;
 }
 
+/* -ENOLINK: loaded without the routes of a link that did not open.
+ * -ENODEV: no link of the table opened, and the routes before stay.
+ */
 static int apply_table(const char *table)
 {
 	int result = is_compiled(table) ? CSP_ERR_NONE : kfsw_csp_route_table_apply(table);
@@ -110,8 +112,8 @@ static int apply_table(const char *table)
 		struct kfsw_csp_info info;
 
 		if (kfsw_csp_get_info(&info) != 0 || info.skipped_routes != 0U) {
-			kfsw_log_error("Stored routes were only partially loaded");
-			return -EINVAL;
+			kfsw_log_error("Routes only partially loaded, a link did not open");
+			return -ENOLINK;
 		}
 #endif
 		return 0;
@@ -154,6 +156,18 @@ void kfsw_csp_parameters_without_snapshot(void)
 	no_snapshot = true;
 }
 
+/* A snapshot can hold other parameters only. The value in RAM is then the
+ * compiled default, which nobody asked for.
+ */
+static bool request_saved(void)
+{
+#if CONFIG_KFSW_PARAM_PERSISTENCE
+	return !no_snapshot && kfsw_param_persist_restored("csp_route_table");
+#else
+	return false;
+#endif
+}
+
 static void clear_trial(void)
 {
 	if (boot_routes.tried[0] != '\0') {
@@ -188,7 +202,8 @@ static int use_kept(bool rollback)
 {
 	int result = apply_table(boot_routes.kept);
 
-	if (result != 0) {
+	/* The links that work keep their confirmed routes. */
+	if (result != 0 && result != -ENOLINK) {
 		return use_compiled(result);
 	}
 	if (strcmp(csp_route_table, boot_routes.kept) == 0) {
@@ -201,16 +216,20 @@ static int use_kept(bool rollback)
 	return 0;
 }
 
-/* An unusable legacy request must not leave the next change exempt from trial. */
+/* An unusable legacy request must not leave the next change exempt from trial.
+ * A link that is down now says nothing about the table, so that one is kept.
+ */
 static int adopt_routes(const char *wanted)
 {
 	int result = apply_table(wanted);
 
-	if (result != 0) {
+	if (result != 0 && result != -ENOLINK) {
 		if (use_compiled(result) != 0) {
 			return -EIO;
 		}
-		wanted = compiled_routes();
+		if (result != -ENODEV) {
+			wanted = compiled_routes();
+		}
 	}
 	strcpy(boot_routes.kept, wanted);
 	boot_routes.tried[0] = '\0';
@@ -222,15 +241,38 @@ static int adopt_routes(const char *wanted)
 	return 0;
 }
 
+/* Nothing in a damaged record is trusted. Start again from the compiled table
+ * with the request already spent, so that only a later change gets a trial.
+ */
+static void repair_history(void)
+{
+	memset(&boot_routes, 0, sizeof(boot_routes));
+	strcpy(boot_routes.kept, compiled_routes());
+	if (request_saved() && !is_compiled(csp_route_table)) {
+		strcpy(boot_routes.tried, csp_route_table);
+	}
+	int result = kfsw_boot_store_write_routes(&boot_routes);
+
+	if (result != 0) {
+		kfsw_log_error("Damaged route history could not be replaced: %d", result);
+	} else {
+		kfsw_log_warning("Damaged route history replaced, compiled routes kept");
+	}
+}
+
 static int flight_routes(void)
 {
 	store_result = read_history();
+	if (store_result == -EBADMSG) {
+		repair_history();
+		return 0;
+	}
 	if (store_result != 0 && store_result != -ENOENT) {
 		return 0;
 	}
 	bool first = store_result == -ENOENT;
 
-	if (no_snapshot) {
+	if (!request_saved()) {
 		return first ? adopt_routes(compiled_routes()) : use_kept(false);
 	}
 	/* Freeze an explicit default request before marking the trial. A cut
@@ -263,10 +305,10 @@ static int flight_routes(void)
 	}
 	result = apply_table(wanted);
 	if (result != 0) {
-		/* A partial load may have displaced the compiled table. */
-		if (use_compiled(result) != 0) {
-			return -EIO;
-		}
+		/* A partial load may have displaced the compiled table. The kept
+		 * one can work even if the compiled one does not.
+		 */
+		(void)use_compiled(result);
 		return use_kept(true);
 	}
 	atomic_set(&trial_pending, 1);

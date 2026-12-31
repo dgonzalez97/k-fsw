@@ -414,7 +414,7 @@ opened is a startup failure and is not registered; UART's `receiver_opened`
 signal is separate from `interface_started`, which can survive a failed open.
 
 Quiet links keep feeding indefinitely, including between ground passes. Ground
-contact expiry remains the separate 24 h ground watchdog. CAN bus-off alone
+contact expiry remains the separate ground watchdog (24 h by default). CAN bus-off alone
 is not a health fault: an external bus fault is not repaired by resetting the
 node, and resets consume boot attempts. Starvation that stops a receiver from
 running does count as a stall.
@@ -439,7 +439,7 @@ fed. With 1, `kiss` stops reporting and the watchdog resets the node; every such
 reset spends a boot attempt, so a transmitter that fails soon after each
 start ends in Golden. A silently disabled RX interrupt on a quiet link is an accepted
 coverage gap. The `app` component, router
-self-ping and 24 h ground watchdog provide the remaining coverage. The UART
+self-ping and the ground watchdog provide the remaining coverage. The UART
 codec worker is also outside this supervision; successful receiver open does
 not prove that worker is healthy. NUCLEO Golden leaves CSP liveness off,
 runs health and startup supervision, and retains its ground watchdog. The

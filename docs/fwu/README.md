@@ -52,7 +52,8 @@ or an invalid slot0, selects Golden. MCUboot validates its signature and bounds
 and executes it from `0x080c0000`, leaving the flight image in slot0.
 
 Golden remains latched at zero and never confirms slot0. It runs B013 startup
-and system workqueue supervision, plus the separate 24 h ground watchdog.
+and system workqueue supervision, plus the separate ground watchdog
+(24 h by default).
 Ground can refill `boot_attempts_left`, or activate a new flight image through
 FWU, then reboot. Both front ends refill at activation. A trial that reverts
 returns to the previous slot0 flight image, subject to the remaining budget;
@@ -636,7 +637,8 @@ the maximum never refills, lowering clamps. `golden attempts 3` or
 `param set boot_attempts_left 3` refills immediately in the platform boot store;
 `param save` is unnecessary. Snapshots and defaults never overwrite it.
 Operators refill before planned reboots if they need to preserve the budget.
-Stable healthy flight runs refill after 600 s by default. Golden never
+A stable healthy flight run refills after 600 s by default. While the ground
+watchdog is armed it also needs a ground feed in the same run. Golden never
 schedules this refill. FWU activation refills. A refill that cannot be stored
 is counted in `fwu_budget_refill_failed` (table 30, offset `0x3c`) and does not
 invalidate the activation.

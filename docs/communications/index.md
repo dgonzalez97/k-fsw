@@ -569,7 +569,13 @@ The boot store records the trial before activation. A restart without
 confirmation returns to the confirmed table. A failed rollback write leaves
 the trial marked as spent. Losing, clearing or corrupting the parameter file,
 or omitting the route entry, keeps the confirmed routes. An unreadable boot
-store uses compiled routes and prevents automatic adoption.
+store uses compiled routes and prevents automatic adoption. A damaged record is
+replaced at that start: the compiled table becomes the confirmed one and the
+old request is not tried. Stage it again for a new trial.
+
+If a link does not open, the confirmed routes of the other links still load.
+A table on trial needs all its links, otherwise the node returns to the
+confirmed one.
 
 Golden reads only the confirmed table. The dual-link L496 profile must still
 reach nodes 3 and 17 directly over CAN and node 16 directly over KISS.

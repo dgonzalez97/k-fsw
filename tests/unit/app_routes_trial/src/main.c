@@ -16,6 +16,10 @@ static int save_result;
 /* What libcsp was told to use in this start; empty while the compiled table is. */
 static char active[KFSW_BOOT_STORE_ROUTES_SIZE];
 static int apply_result;
+/* A link of the table did not open, so its routes were left out. */
+static bool link_down;
+/* Whether the parameter file held the route table. */
+static bool restored;
 
 int kfsw_boot_store_open(void)
 {
@@ -40,6 +44,12 @@ int kfsw_boot_store_write_routes(const struct kfsw_boot_routes *routes)
 	return write_result;
 }
 
+bool kfsw_param_persist_restored(const char *name)
+{
+	zassert_str_equal(name, "csp_route_table");
+	return restored;
+}
+
 int kfsw_param_persist_save_one(const char *name)
 {
 	zassert_str_equal(name, "csp_route_table");
@@ -53,6 +63,16 @@ int __real_kfsw_param_set_volatile(const char *name, const struct kfsw_param_val
 int __wrap_kfsw_param_set_volatile(const char *name, const struct kfsw_param_value *value)
 {
 	return set_result != 0 ? set_result : __real_kfsw_param_set_volatile(name, value);
+}
+
+int __real_kfsw_csp_get_info(struct kfsw_csp_info *info);
+
+int __wrap_kfsw_csp_get_info(struct kfsw_csp_info *info)
+{
+	int result = __real_kfsw_csp_get_info(info);
+
+	info->skipped_routes = link_down && active[0] != '\0' ? 1U : 0U;
+	return result;
 }
 
 int __real_kfsw_csp_route_table_apply(const char *table);
@@ -105,6 +125,8 @@ static void before(void *fixture)
 	write_result = 0;
 	save_result = 0;
 	apply_result = CSP_ERR_NONE;
+	link_down = false;
+	restored = true;
 #if !CONFIG_KFSW_GOLDEN_IMAGE
 	no_snapshot = false;
 #endif
@@ -168,8 +190,12 @@ ZTEST(routes_trial, test_golden_falls_back_to_its_compiled_routes)
 	apply_result = CSP_ERR_DRIVER;
 	start_node();
 	zassert_str_equal(active, "");
-	read_result = -EBADMSG;
 	apply_result = CSP_ERR_NONE;
+	link_down = true;
+	start_node();
+	zassert_str_equal(active, "", "a partial table cannot prove the recovery paths");
+	link_down = false;
+	read_result = -EBADMSG;
 	start_node();
 	zassert_str_equal(active, "");
 	zassert_equal(writes, 0U);
@@ -259,17 +285,85 @@ ZTEST(routes_trial, test_a_lost_parameter_file_does_not_lose_the_kept_table)
 	zassert_equal(atomic_get(&trial_pending), 0U);
 }
 
-ZTEST(routes_trial, test_corrupt_or_unreadable_history_never_promotes_a_request)
+/* A scoped save of another parameter leaves a file without the routes. */
+ZTEST(routes_trial, test_a_file_without_the_routes_asks_for_nothing)
 {
-	const int errors[] = {-EIO, -EBADMSG};
+	strcpy(stored.kept, "5 LOOP");
+	read_result = 0;
+	restored = false;
+	start_node();
+	zassert_str_equal(active, "5 LOOP");
+	zassert_equal(atomic_get(&trial_pending), 0U);
+	zassert_equal(writes, 0U);
+}
 
+ZTEST(routes_trial, test_a_link_that_is_down_costs_only_its_own_routes)
+{
 	want("5 LOOP");
-	for (size_t i = 0U; i < ARRAY_SIZE(errors); i++) {
-		read_result = errors[i];
-		start_node();
-		zassert_str_equal(active, "");
-		zassert_equal(kfsw_csp_parameters_keep_routes(), errors[i]);
-	}
+	start_node();
+	link_down = true;
+	start_node();
+	zassert_str_equal(active, "5 LOOP", "the working links keep their routes");
+	zassert_str_equal(stored.kept, "5 LOOP");
+	/* Half a table says nothing about the whole one, so there is no trial. */
+	want("6 LOOP");
+	start_node();
+	zassert_str_equal(active, "5 LOOP");
+	zassert_str_equal(csp_route_table, "5 LOOP");
+	zassert_equal(atomic_get(&trial_pending), 0U);
+}
+
+ZTEST(routes_trial, test_a_link_down_on_the_first_upgrade_does_not_lose_the_table)
+{
+	want("5 LOOP");
+	link_down = true;
+	start_node();
+	zassert_str_equal(active, "5 LOOP");
+	zassert_str_equal(stored.kept, "5 LOOP");
+
+	read_result = -ENOENT;
+	link_down = false;
+	apply_result = CSP_ERR_DRIVER;
+	start_node();
+	zassert_str_equal(active, "");
+	zassert_str_equal(stored.kept, "5 LOOP");
+	apply_result = CSP_ERR_NONE;
+	start_node();
+	zassert_str_equal(active, "5 LOOP");
+	zassert_equal(atomic_get(&trial_pending), 0U);
+}
+
+/* A damaged record costs one start on compiled routes, never the trials. */
+ZTEST(routes_trial, test_a_damaged_record_is_replaced_without_a_trial)
+{
+	want("5 LOOP");
+	read_result = -EBADMSG;
+	write_result = -EIO;
+	start_node();
+	zassert_str_equal(active, "");
+	zassert_equal(kfsw_csp_parameters_keep_routes(), -EBADMSG);
+	write_result = 0;
+	start_node();
+	zassert_str_equal(active, "");
+	zassert_str_equal(stored.kept, CONFIG_KFSW_CSP_ROUTE_TABLE);
+	zassert_str_equal(stored.tried, "5 LOOP");
+	start_node();
+	zassert_str_equal(active, "", "the old request got a trial");
+	zassert_str_equal(csp_route_table, CONFIG_KFSW_CSP_ROUTE_TABLE);
+	zassert_equal(atomic_get(&trial_pending), 0U);
+	want("5 LOOP");
+	start_node();
+	zassert_str_equal(active, "5 LOOP");
+	zassert_equal(atomic_get(&trial_pending), 1U);
+}
+
+ZTEST(routes_trial, test_unreadable_history_never_promotes_a_request)
+{
+	want("5 LOOP");
+	read_result = -EIO;
+	start_node();
+	zassert_str_equal(active, "");
+	zassert_equal(kfsw_csp_parameters_keep_routes(), -EIO);
 	open_result = -ENOENT;
 	start_node();
 	zassert_str_equal(active, "", "an unavailable partition is not an empty record");

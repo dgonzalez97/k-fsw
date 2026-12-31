@@ -46,6 +46,7 @@ static const uint8_t pre_refactor_snapshot[] = {
 /* Set to split each write, as a file system may, and to fail after the first part. */
 static size_t write_part;
 static int write_error;
+static int rename_error;
 static unsigned int parts_written;
 
 ssize_t __real_fs_write(struct fs_file_t *file, const void *data, size_t size);
@@ -58,6 +59,12 @@ ssize_t __wrap_fs_write(struct fs_file_t *file, const void *data, size_t size)
 		return write_error;
 	}
 	return __real_fs_write(file, data, MIN(size, write_part));
+}
+
+int __real_fs_rename(const char *from, const char *to);
+int __wrap_fs_rename(const char *from, const char *to)
+{
+	return rename_error != 0 ? rename_error : __real_fs_rename(from, to);
 }
 
 static void erase_storage_partition(void)
@@ -413,9 +420,70 @@ ZTEST(param_persistence, test_only_saved_entries_are_restored)
 	zassert_false(kfsw_param_persist_restored("m_same"));
 }
 
+/* An older image, which knows only the former name, saved after a newer one. */
+ZTEST(param_persistence, test_the_current_name_wins_over_a_former_one)
+{
+	const size_t bytes = SNAPSHOT_ENTRY_HEADER_SIZE + 6U + 4U;
+
+	for (int former_first = 0; former_first < 2; former_first++) {
+		set_u32("m_same", 77U);
+		size_t size = read_snapshot();
+		size_t offset = find_snapshot_entry("m_same", size);
+
+		zassert_not_equal(offset, SIZE_MAX);
+		memcpy(snapshot + size, snapshot + offset, bytes);
+		size_t former = former_first != 0 ? offset : size;
+
+		memcpy(snapshot + former + SNAPSHOT_ENTRY_HEADER_SIZE, "m_prev", 6U);
+		snapshot[former + SNAPSHOT_ENTRY_HEADER_SIZE + 6U] ^= 0x55U;
+		sys_put_be16(sys_get_be16(snapshot + 12U) + 1U, snapshot + 12U);
+		size += bytes;
+		sys_put_be32(size - SNAPSHOT_HEADER_SIZE, snapshot + 8U);
+		update_snapshot_crc(size);
+		write_snapshot(size);
+
+		zassert_ok(kfsw_param_restore_defaults());
+		zassert_ok(kfsw_param_persist_load());
+		zassert_equal(get_u32("m_same"), 77U);
+		zassert_ok(kfsw_param_persist_verify("m_same"));
+		/* The next save of it leaves one entry. */
+		zassert_ok(kfsw_param_persist_save_one("m_same"));
+		size = read_snapshot();
+		zassert_equal(find_snapshot_entry("m_prev", size), SIZE_MAX);
+		zassert_not_equal(find_snapshot_entry("m_same", size), SIZE_MAX);
+	}
+}
+
+/* The write path of a scoped save: the file is read, compacted, then replaced. */
+ZTEST(param_persistence, test_an_interrupted_scoped_save_keeps_every_entry)
+{
+	int *const faults[] = {&write_error, &rename_error};
+	struct kfsw_param_value value;
+
+	set_u32("test_u32", 100U);
+	set_i32("test_i32", -77);
+	zassert_ok(kfsw_param_get("test_u32", &value));
+	for (size_t i = 0U; i < ARRAY_SIZE(faults); i++) {
+		value.scalar.u32 = 200U;
+		zassert_ok(kfsw_param_set_volatile("test_u32", &value));
+		write_part = 16U;
+		parts_written = 0U;
+		*faults[i] = -EIO;
+		int result = kfsw_param_persist_save_one("test_u32");
+
+		*faults[i] = 0;
+		write_part = 0U;
+		zassert_equal(result, -EIO);
+		zassert_ok(kfsw_param_restore_defaults());
+		zassert_ok(kfsw_param_persist_load());
+		zassert_equal(get_u32("test_u32"), 100U);
+		zassert_equal(get_i32("test_i32"), -77);
+	}
+}
+
 ZTEST(param_persistence, test_duplicate_and_ambiguous_names_fail_before_callbacks)
 {
-	static const char *const invalid[] = {"m_same", "m_prev", "m\0same"};
+	static const char *const invalid[] = {"m_same", "m\0same"};
 
 	for (size_t i = 0U; i < ARRAY_SIZE(invalid); i++) {
 		zassert_ok(kfsw_param_persist_save());

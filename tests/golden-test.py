@@ -57,6 +57,14 @@ class GoldenComposition(unittest.TestCase):
                 self.assertIn('comparison NOT RUN', output.getvalue())
             flight.write_text(golden.read_text())
             self.assertEqual(GOLDEN.main(), 0)
+            weekend = (REPO / 'config/profiles/weekend.conf').read_text()
+            for line in (enabled, timeout + '345600\n', 'CONFIG_KFSW_GNDWDT_ENABLED_AT_START=y\n'):
+                self.assertIn(line, weekend)
+            for path in (flight, golden):
+                path.write_text(weekend)
+            self.assertEqual(GOLDEN.main(), 0)
+            for path in (flight, golden):
+                path.write_text(enabled + timeout + '86400\n')
             for path in (flight, golden):
                 original = path.read_text()
                 for bad in (enabled, timeout + '86400\n', enabled + timeout + '7200\n',

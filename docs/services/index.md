@@ -113,7 +113,9 @@ HK tries the older whole-node list, which must fit the same cache.
 All remote lookups for one definition share `CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS`
 (10 s by default). A collection has its own `CONFIG_KFSW_HK_REMOTE_BUDGET_MS`
 (1 s by default), including any table reloads and value reads. On a slow link,
-allow time for a cold cache or split the report by table. Missing values stay
+allow time for a cold cache. Tables of one node stay cached together while they
+fit in the pool. Values from several nodes, or from tables that do not fit, are
+listed again on every collection, so give those reports more time. Missing values stay
 zero and the sample is marked incomplete. Local callbacks and storage drivers
 need their own time limits. Redefining a report cancels a collection in progress.
 
@@ -1391,7 +1393,7 @@ and no node is on a list. There is no session either: every request carries it.
 
 | Protected action | Where the PIN goes |
 | --- | --- |
-| `reboot`, `golden_enter`, `clock_set`, `limits_load`, `fbo_stop`, `storage_format`, `param_clear` | First argument of the command |
+| `reboot`, `golden_enter`, `clock_set`, `routes_keep`, `limits_load`, `fbo_stop`, `storage_format`, `param_clear` | First argument of the command |
 | Remote write of a parameter with mode letter `a` | After the libparam queue |
 | Upload to `/firmware.bin` over FTP | After the options of the extended PUT |
 | FWU-lite activation and Golden replacement | Payload of the request |

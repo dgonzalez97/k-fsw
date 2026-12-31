@@ -191,11 +191,17 @@ ZTEST(services_param_auth, test_router_authenticates_value_updates)
 		     "CSP buffers still in use after the list worker finished");
 
 	uint32_t saved = first;
+	struct kfsw_param_value unsaved = {
+		.type = KFSW_PARAM_U32, .size = 4U, .scalar.u32 = second + 100U};
+
+	/* A remote write saves its own entries, not what else changed in RAM. */
+	zassert_ok(kfsw_param_set_volatile("second", &unsaved));
+	check_update(PARAM_PUSH_REQUEST_V2, SIGNED, false);
 
 	first = 0;
 	second = 0;
 	zassert_ok(kfsw_param_persist_load());
-	zassert_equal(first, saved);
+	zassert_equal(first, saved + 1U);
 	zassert_equal(second, saved);
 }
 

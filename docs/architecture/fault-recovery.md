@@ -5,7 +5,7 @@
 K-FSW has no single fault service. Each mechanism watches one thing and does
 one thing when it goes wrong, and most only tell the ground. The ones that act
 escalate in a fixed order: report, then a command the operator wrote in
-advance, then a reset, and after enough unsuccessful startups, the recovery
+advance, then a reset, and after enough startups without a ground feed, the recovery
 image. @ref services describes each one.
 
 ```mermaid
@@ -125,15 +125,21 @@ fault or a commanded reboot. With three attempts the fourth restart in a row
 without a feed runs Golden, also on the bench. Feed the node once per start, or
 disarm the ground watchdog, to refill.
 
-| `boot_attempts_max` | Restarts without a feed until Golden | Longest time at the default 24 hours |
-|---|---|---|
-| 3 | 4 | about 4 days |
-| 5 | 6 | about 6 days |
-| 10 | 11 | about 11 days |
+| `boot_attempts_max` | Restarts without a feed until Golden | Longest time at the default 24 hours | With the `weekend` profile, 96 hours |
+|---|---|---|---|
+| 3 | 4 | about 4 days | about 16 days |
+| 5 | 6 | about 6 days | about 24 days |
+| 10 | 11 | about 11 days | about 44 days |
+
+These times are for a full budget and a node that restarts only when the ground
+watchdog expires. Any other restart makes them shorter.
 
 A healthy node goes to Golden too when the ground is off for that long. Golden
 has no housekeeping, files, procedures or limits, so the mission work stops. Feed
-the node before a planned break, and raise `boot_attempts_max` for a long one. A
+the node before a planned break. For a long one set `boot_attempts_max` and then
+`boot_attempts_left` to the same value, because raising the maximum does not
+refill. For example `param set <node> boot_attempts_max 10 <pin>` and then
+`param set <node> boot_attempts_left 10 <pin>`. A
 changed `ground_wtd_timeout` lasts only until the next reset. To return to the
 same image, send `param set <node> boot_attempts_left 3 <pin>`, `csp reboot <node>
 <pin>` and then `gndwdt feed <node>`.

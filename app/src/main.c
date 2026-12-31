@@ -328,7 +328,7 @@ static void restore_parameters(struct startup *startup)
 
 	had_snapshot = (result == 0);
 #if CONFIG_KFSW_CSP && CONFIG_KFSW_BOOT_STORE && !CONFIG_KFSW_GOLDEN_IMAGE
-	if (!had_snapshot || !kfsw_param_persist_restored("csp_route_table")) {
+	if (!had_snapshot) {
 		kfsw_csp_parameters_without_snapshot();
 	}
 #endif

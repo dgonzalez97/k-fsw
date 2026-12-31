@@ -756,6 +756,7 @@ ZTEST(kfsw_hk_persistence, test_class_survives_snapshot_and_bad_class_is_refused
 #define OTHER_NODE 17U
 static bool other_answers;
 static unsigned int other_asked;
+static uint32_t other_delay_ms;
 
 int __wrap_kfsw_param_remote_visit_table_until(uint16_t node, uint8_t table,
 					       kfsw_param_visitor_t visitor, void *context,
@@ -770,10 +771,10 @@ int __wrap_kfsw_param_remote_visit_table_until(uint16_t node, uint8_t table,
 		.name = "other_u32",
 	};
 
-	ARG_UNUSED(deadline);
 	zassert_equal(table, info.table);
 	other_asked++;
-	if (!other_answers) {
+	k_sleep(K_MSEC(other_delay_ms));
+	if (!other_answers || k_uptime_get() >= deadline) {
 		return -ETIMEDOUT;
 	}
 	(void)visitor(&info, context);
@@ -883,6 +884,32 @@ ZTEST(kfsw_hk_persistence, test_an_older_remote_report_is_finished_after_startup
 	(void)read_file(after, sizeof(after));
 	zassert_equal(after[4], 4U, "the next restart would ask the node again");
 	check_remote_report();
+}
+
+/* One slow report must not use up the time of the next one. */
+ZTEST(kfsw_hk_persistence, test_each_older_remote_report_has_its_own_time)
+{
+	const struct kfsw_hk_entry entry = {.node = OTHER_NODE, .param_id = KFSW_PARAM_ID(1U, 0)};
+	const size_t item = 17U + 6U;
+	uint8_t saved[256];
+
+	other_answers = true;
+	zassert_ok(kfsw_hk_define(0U, &entry, 1U));
+	zassert_ok(kfsw_hk_define(1U, &entry, 1U));
+	size_t size = read_file(saved, sizeof(saved));
+
+	zassert_equal(size, 12U + 2U * item);
+	/* Version 3 has no width after each entry. */
+	memmove(&saved[12U + item - 2U], &saved[12U + item], item);
+	size -= 4U;
+	saved[4] = 3U;
+	seal(saved, size);
+	restart_with(saved, size);
+	zassert_equal(kfsw_hk_persist_load(), -EAGAIN);
+	other_delay_ms = CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS * 6U / 10U;
+	kfsw_hk_persist_resolve();
+	other_delay_ms = 0U;
+	zassert_false(kfsw_hk_restore_pending());
 }
 
 /* Settings changed while the node was away are the newer ones. */

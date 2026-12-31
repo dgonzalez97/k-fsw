@@ -36,6 +36,8 @@ enum response_mode {
 	LIST_LARGE_CHANGED_COUNT,
 	LIST_TOO_LARGE,
 	LIST_LEGACY,
+	LIST_LEGACY_LARGE,
+	LIST_TWO_TABLES,
 	LIST_FOREIGN_TABLE,
 	LIST_LARGE_PEER,
 	VALUE_NO_END,
@@ -54,6 +56,9 @@ static uint8_t port;
 static uint16_t requested_index;
 static uint8_t requested_table;
 static uint16_t peer_count;
+/* LIST_TWO_TABLES: the sizes of tables 1 and 2, and the reads so far. */
+static uint16_t table_sizes[2];
+static unsigned int pulls;
 static uint32_t list_crc;
 static uint8_t sent_push[64];
 static uint16_t sent_push_size;
@@ -110,10 +115,50 @@ int __wrap_csp_close(csp_conn_t *connection)
 	return 0;
 }
 
+static param_transfer3_t table_item(uint8_t table, uint16_t index)
+{
+	param_transfer3_t item = descriptors[0];
+
+	item.id = sys_cpu_to_be16((uint16_t)(table << 8) + index);
+	snprintk(item.name, sizeof(item.name), "t%u_%u", table, index);
+	return item;
+}
+
+static csp_packet_t *two_tables_reply(void)
+{
+	const size_t size = offsetof(param_transfer3_t, help) + 1U;
+	csp_packet_t *packet = csp_buffer_get(CSP_BUFFER_SIZE);
+	uint16_t count = table_sizes[requested_table - 1U];
+	uint32_t crc = 0U;
+
+	zassert_not_null(packet);
+	for (uint16_t i = 0U; i < count; i++) {
+		param_transfer3_t item = table_item(requested_table, i);
+
+		crc = crc32_ieee_update(crc, (uint8_t *)&item, size);
+	}
+	packet->data[0] = 7U;
+	packet->data[1] = requested_index == count ? 1U : 0U;
+	sys_put_be16(requested_index, &packet->data[2]);
+	sys_put_be16(count, &packet->data[4]);
+	sys_put_be32(crc, &packet->data[6]);
+	packet->length = LIST_HEADER;
+	if (requested_index < count) {
+		param_transfer3_t item = table_item(requested_table, requested_index);
+
+		memcpy(&packet->data[LIST_HEADER], &item, size);
+		packet->length += size;
+	}
+	return packet;
+}
+
 static csp_packet_t *list_reply(void)
 {
+	if (mode == LIST_TWO_TABLES) {
+		return two_tables_reply();
+	}
 	if ((mode == LIST_NO_END && requested_index == 2) ||
-	    (mode == LIST_LEGACY && requested_table != 0U)) {
+	    ((mode == LIST_LEGACY || mode == LIST_LEGACY_LARGE) && requested_table != 0U)) {
 		return NULL;
 	}
 	csp_packet_t *packet = csp_buffer_get(CSP_BUFFER_SIZE);
@@ -124,7 +169,8 @@ static csp_packet_t *list_reply(void)
 	packet->data[1] = requested_index == 2 ? 1 : 0;
 	sys_put_be16(requested_index, &packet->data[2]);
 	sys_put_be16(mode == LIST_BAD_COUNT && requested_index == 1 ? 3 : 2, &packet->data[4]);
-	if (mode == LIST_TOO_LARGE || mode == LIST_LARGE_BAD_INDEX || mode == LIST_LARGE_BAD_ITEM ||
+	if (mode == LIST_LEGACY_LARGE || mode == LIST_TOO_LARGE || mode == LIST_LARGE_BAD_INDEX ||
+	    mode == LIST_LARGE_BAD_ITEM ||
 	    (mode == LIST_LARGE_CHANGED_COUNT && requested_index == 1)) {
 		sys_put_be16(CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE + 1U, &packet->data[4]);
 	}
@@ -195,6 +241,12 @@ csp_packet_t *__wrap_csp_read(csp_conn_t *connection, uint32_t timeout)
 	packet->data[0] = PARAM_PULL_RESPONSE_V2;
 	packet->data[1] = mode == VALUE_NO_END || mode == VALUE_TRICKLE ? 0 : PARAM_FLAG_END;
 	param_queue_init(&queue, &packet->data[2], CSP_BUFFER_SIZE - 2, 0, PARAM_QUEUE_TYPE_SET, 2);
+	if (mode == LIST_TWO_TABLES) {
+		/* One value of each table in turn. */
+		append_value(&queue, pulls++ % 2U == 0U ? 0x100U : 0x200U, value_a, false);
+		packet->length = queue.used + 2;
+		return packet;
+	}
 	append_value(&queue, mode == VALUE_UNEXPECTED ? 0x123 : ID_A, value_a, mode == VALUE_WIDE);
 	if (mode != VALUE_MISSING && mode != VALUE_TRICKLE) {
 		append_value(&queue, ID_B, value_b, false);
@@ -498,6 +550,62 @@ ZTEST(param_replies, test_hk_collects_from_nodes_larger_than_the_pool)
 		zassert_equal(transactions, 5U, "a complete table should be reused");
 		zassert_equal(csp_buffer_remaining(), buffers);
 	}
+}
+
+/* The silence of an older node and a lost packet look the same. */
+ZTEST(param_replies, test_table_silence_from_a_large_node_can_be_tried_again)
+{
+	unsigned int count = 0U;
+
+	mode = LIST_TOO_LARGE;
+	zassert_equal(kfsw_param_remote_refresh(PEER), -ENOSPC);
+	mode = LIST_LEGACY_LARGE;
+	zassert_equal(kfsw_param_remote_visit_table_until(PEER, 1U, count_parameters, &count,
+							  k_uptime_get() + 1000),
+		      -EAGAIN);
+	zassert_equal(count, 0U);
+}
+
+ZTEST(param_replies, test_a_report_of_two_tables_reads_each_list_once)
+{
+	const struct kfsw_hk_entry entries[] = {
+		{.node = PEER, .param_id = 0x100},
+		{.node = PEER, .param_id = 0x200},
+	};
+	struct kfsw_hk_sample sample;
+	int buffers = csp_buffer_remaining();
+
+	mode = LIST_TOO_LARGE;
+	zassert_equal(kfsw_param_remote_refresh(PEER), -ENOSPC);
+	mode = LIST_TWO_TABLES;
+	pulls = 0U;
+	table_sizes[0] = CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE - 3U;
+	table_sizes[1] = 3U;
+	zassert_ok(kfsw_hk_define(0U, entries, ARRAY_SIZE(entries)));
+	for (int i = 0; i < 3; i++) {
+		transactions = 0U;
+		zassert_ok(kfsw_hk_collect(0U));
+		zassert_equal(transactions, 2U, "collection %d asked for a list again", i);
+		zassert_ok(kfsw_hk_get(0U, 0U, &sample));
+		zassert_false(sample.flags & KFSW_HK_FLAG_INCOMPLETE);
+	}
+
+	/* A full table and another one take turns in the pool. */
+	table_sizes[0] = CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE;
+	mode = LIST_TOO_LARGE;
+	zassert_equal(kfsw_param_remote_refresh(PEER), -ENOSPC);
+	mode = LIST_TWO_TABLES;
+	for (int i = 0; i < 2; i++) {
+		zassert_ok(kfsw_hk_collect(0U));
+		zassert_ok(kfsw_hk_get(0U, 0U, &sample));
+		zassert_false(sample.flags & KFSW_HK_FLAG_INCOMPLETE);
+	}
+	mode = LIST_TOO_LARGE;
+	zassert_equal(kfsw_param_remote_refresh(PEER), -ENOSPC);
+	mode = LIST_TWO_TABLES;
+	table_sizes[1] = CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE + 1U;
+	zassert_equal(kfsw_hk_define(1U, &entries[1], 1U), -ENOSPC);
+	zassert_equal(csp_buffer_remaining(), buffers);
 }
 
 ZTEST(param_replies, test_trickle_does_not_extend_deadline)

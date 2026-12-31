@@ -135,7 +135,10 @@ RAM values, so a missing entry leaves the current value alone.
 updates just the parameters accepted in that request. Updating the restart
 counter, learning a scrub reference or rolling back a route preserves other
 entries, including ones from a different image. An unreadable snapshot
-blocks these updates. Inspect the error before explicitly replacing the file.
+blocks these updates: a set still works in RAM, but `param_save_failures` goes
+up and `param verify` fails. Inspect the error before replacing the file. From
+another node, run `param clear <node> <pin>` and then set every value again that
+differs from its default. On the node itself `param save` writes them all.
 
 A remote reply can arrive before the save completes. Read the value back,
 then run `param verify <node> <name>` to compare RAM with the validated file.

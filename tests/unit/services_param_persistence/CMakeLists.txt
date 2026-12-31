@@ -29,7 +29,8 @@ target_include_directories(app PRIVATE
     ../../support/include
 )
 target_link_libraries(app PRIVATE kfsw::services)
-zephyr_link_libraries(-Wl,--wrap=fs_write -Wl,--wrap=fs_read -Wl,--wrap=fs_close)
+zephyr_link_libraries(-Wl,--wrap=fs_write -Wl,--wrap=fs_read -Wl,--wrap=fs_close
+    -Wl,--wrap=fs_rename)
 
 # The remote-acceptance hook and the snapshot reader are internal to the services.
 target_include_directories(app PRIVATE
