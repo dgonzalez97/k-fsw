@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import tty
 
@@ -23,8 +24,10 @@ class Ground:
     def open_ground_pair(self, output, procedure='', baud='', drop_param_reply=False,
                          flight_executable=None, flight_flash=None, expected_services='ok'):
         self.stack = ExitStack()
-        self.output = Path(output)
-        self.output.mkdir(parents=True, exist_ok=False)
+        # Robot reuses the case directory. Keep flash and logs separate for each run.
+        Path(output).mkdir(parents=True, exist_ok=True)
+        self.output = Path(tempfile.mkdtemp(prefix='run-', dir=output))
+        print(f'Ground pair logs: {self.output}')
         root = Path(os.environ.get('KFSW_OUTPUT_ROOT', REPO.parent / 'build'))
         self.flight_image = Path(flight_executable) if flight_executable else root / 'linux/zephyr/zephyr.exe'
         ground_root = Path(os.environ.get('KGROUND_BUILD_ROOT', root / 'k-ground'))
