@@ -77,8 +77,9 @@ int kfsw_param_persist_load(void)
 	restore_order = ++order;
 	return SCENARIO == 7 ? -EIO : 0;
 }
-int kfsw_param_persist_save(void)
+int kfsw_param_persist_save_one(const char *name)
 {
+	zassert_str_equal(name, "boot_count");
 	return 0;
 }
 void kfsw_boot_count_restart(void)

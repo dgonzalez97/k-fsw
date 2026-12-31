@@ -22,8 +22,8 @@ DEFINE_FFF_GLOBALS;
 #define FIRST_ID KFSW_PARAM_ID(20U, 0U)
 #define SECOND_ID KFSW_PARAM_ID(20U, 4U)
 
-FAKE_VALUE_FUNC(int, __wrap_kfsw_param_remote_visit_until, uint16_t, kfsw_param_visitor_t, void *,
-		int64_t);
+FAKE_VALUE_FUNC(int, __wrap_kfsw_param_remote_visit_table_until, uint16_t, uint8_t,
+		kfsw_param_visitor_t, void *, int64_t);
 // codechecker_false_positive [bugprone-sizeof-expression] fff records pointer arguments by value.
 FAKE_VALUE_FUNC(int, __wrap_kfsw_param_remote_get_many_until, uint16_t, const char *const *, size_t,
 		struct kfsw_param_value *, int64_t);
@@ -35,8 +35,8 @@ static size_t offered_count;
 static enum kfsw_param_type offered_type = KFSW_PARAM_U32;
 static uint32_t handed_values[17];
 
-static int offer_parameters(uint16_t node, kfsw_param_visitor_t visitor, void *context,
-			    int64_t deadline)
+static int offer_parameters(uint16_t node, uint8_t table, kfsw_param_visitor_t visitor,
+			    void *context, int64_t deadline)
 {
 	ARG_UNUSED(deadline);
 	for (size_t index = 0U; index < offered_count; index++) {
@@ -51,6 +51,9 @@ static int offer_parameters(uint16_t node, kfsw_param_visitor_t visitor, void *c
 			.name = name,
 		};
 
+		if (info.table != table) {
+			continue;
+		}
 		(void)snprintf(name, sizeof(offered_names[index]), "remote%u", (unsigned int)index);
 		if (!visitor(&info, context)) {
 			break;
@@ -64,12 +67,13 @@ static int hand_values(uint16_t node, const char *const *names, size_t count,
 {
 	ARG_UNUSED(deadline);
 	ARG_UNUSED(node);
-	ARG_UNUSED(names);
-
 	for (size_t index = 0U; index < count; index++) {
+		size_t source = strtoul(names[index] + 6, NULL, 10);
+
+		zassert_true(source < offered_count);
 		values[index].type = KFSW_PARAM_U32;
 		values[index].size = sizeof(uint32_t);
-		values[index].scalar.u32 = handed_values[index];
+		values[index].scalar.u32 = handed_values[source];
 	}
 	return 0;
 }
@@ -87,11 +91,11 @@ static void define_report(size_t entry_count)
 	offered_ids[0] = FIRST_ID;
 	offered_ids[1] = SECOND_ID;
 	offered_count = 2U;
-	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = offer_parameters;
+	__wrap_kfsw_param_remote_visit_table_until_fake.custom_fake = offer_parameters;
 
 	zassert_ok(kfsw_hk_define(REPORT_ID, entries, entry_count));
 
-	RESET_FAKE(__wrap_kfsw_param_remote_visit_until);
+	RESET_FAKE(__wrap_kfsw_param_remote_visit_table_until);
 	FFF_RESET_HISTORY();
 	memset(offered_ids, 0, sizeof(offered_ids));
 	offered_count = 0U;
@@ -101,7 +105,7 @@ static void reset_fakes(void *fixture)
 {
 	ARG_UNUSED(fixture);
 
-	RESET_FAKE(__wrap_kfsw_param_remote_visit_until);
+	RESET_FAKE(__wrap_kfsw_param_remote_visit_table_until);
 	RESET_FAKE(__wrap_kfsw_param_remote_get_many_until);
 	FFF_RESET_HISTORY();
 
@@ -116,6 +120,74 @@ static void reset_fakes(void *fixture)
 
 ZTEST_SUITE(services_hk_remote, NULL, NULL, reset_fakes, NULL, NULL);
 
+ZTEST(services_hk_remote, test_interleaved_tables_share_one_deadline_and_keep_sample_order)
+{
+	const struct kfsw_hk_entry entries[] = {
+		{.node = REMOTE_NODE, .param_id = FIRST_ID},
+		{.node = REMOTE_NODE, .param_id = KFSW_PARAM_ID(21U, 0U)},
+		{.node = REMOTE_NODE, .param_id = SECOND_ID},
+	};
+	struct kfsw_hk_sample sample;
+
+	offered_count = ARRAY_SIZE(entries);
+	for (size_t i = 0U; i < offered_count; i++) {
+		offered_ids[i] = entries[i].param_id;
+		handed_values[i] = 100U + i;
+	}
+	__wrap_kfsw_param_remote_visit_table_until_fake.custom_fake = offer_parameters;
+	__wrap_kfsw_param_remote_get_many_until_fake.custom_fake = hand_values;
+	zassert_ok(kfsw_hk_define(REPORT_ID, entries, ARRAY_SIZE(entries)));
+	zassert_equal(__wrap_kfsw_param_remote_visit_table_until_fake.call_count, 2U);
+	zassert_equal(__wrap_kfsw_param_remote_visit_table_until_fake.arg4_history[0],
+		      __wrap_kfsw_param_remote_visit_table_until_fake.arg4_history[1]);
+	zassert_ok(kfsw_hk_collect(REPORT_ID));
+	zassert_ok(kfsw_hk_get(REPORT_ID, 0U, &sample));
+	zassert_equal(sample.flags & KFSW_HK_FLAG_INCOMPLETE, 0U);
+	zassert_equal(__wrap_kfsw_param_remote_visit_table_until_fake.call_count, 4U);
+	zassert_equal(__wrap_kfsw_param_remote_get_many_until_fake.call_count, 2U);
+	for (size_t i = 0U; i < 2U; i++) {
+		zassert_equal(__wrap_kfsw_param_remote_visit_table_until_fake.arg1_history[i + 2U],
+			      20U + i);
+		zassert_equal(__wrap_kfsw_param_remote_visit_table_until_fake.arg4_history[i + 2U],
+			      __wrap_kfsw_param_remote_get_many_until_fake.arg4_history[0]);
+		zassert_equal(__wrap_kfsw_param_remote_get_many_until_fake.arg4_history[i],
+			      __wrap_kfsw_param_remote_get_many_until_fake.arg4_history[0]);
+	}
+	for (size_t i = 0U; i < offered_count; i++) {
+		zassert_equal(sys_get_be32(&sample.data[KFSW_HK_HEADER_SIZE + i * 4U]),
+			      handed_values[i]);
+	}
+}
+
+static int widened_values(uint16_t node, const char *const *names, size_t count,
+			  struct kfsw_param_value *values, int64_t deadline)
+{
+	int result = hand_values(node, names, count, values, deadline);
+
+	values[0].type = KFSW_PARAM_U64;
+	values[0].size = sizeof(uint64_t);
+	values[0].scalar.u64 = UINT64_MAX;
+	return result;
+}
+
+ZTEST(services_hk_remote, test_width_change_during_read_leaves_the_slot_empty)
+{
+	struct kfsw_hk_sample sample;
+
+	define_report(2U);
+	offered_ids[0] = FIRST_ID;
+	offered_ids[1] = SECOND_ID;
+	offered_count = 2U;
+	handed_values[1] = 42U;
+	__wrap_kfsw_param_remote_visit_table_until_fake.custom_fake = offer_parameters;
+	__wrap_kfsw_param_remote_get_many_until_fake.custom_fake = widened_values;
+	zassert_ok(kfsw_hk_collect(REPORT_ID));
+	zassert_ok(kfsw_hk_get(REPORT_ID, 0U, &sample));
+	zassert_true(sample.flags & KFSW_HK_FLAG_INCOMPLETE);
+	zassert_equal(sys_get_be32(&sample.data[KFSW_HK_HEADER_SIZE]), 0U);
+	zassert_equal(sys_get_be32(&sample.data[KFSW_HK_HEADER_SIZE + 4U]), 42U);
+}
+
 ZTEST(services_hk_remote, test_silent_node_fails_every_entry_it_owed)
 {
 	struct kfsw_hk_stats before;
@@ -124,12 +196,12 @@ ZTEST(services_hk_remote, test_silent_node_fails_every_entry_it_owed)
 	define_report(2U);
 	kfsw_hk_get_stats(&before);
 
-	__wrap_kfsw_param_remote_visit_until_fake.return_val = -ETIMEDOUT;
+	__wrap_kfsw_param_remote_visit_table_until_fake.return_val = -ETIMEDOUT;
 
 	(void)kfsw_hk_collect(REPORT_ID);
 
 	kfsw_hk_get_stats(&after);
-	zassert_equal(__wrap_kfsw_param_remote_visit_until_fake.call_count, 1U,
+	zassert_equal(__wrap_kfsw_param_remote_visit_table_until_fake.call_count, 1U,
 		      "the node should be asked once");
 	zassert_equal(__wrap_kfsw_param_remote_get_many_until_fake.call_count, 0U,
 		      "nothing should be read from a node that did not answer");
@@ -146,7 +218,7 @@ ZTEST(services_hk_remote, test_own_address_is_read_locally)
 	zassert_ok(kfsw_csp_init());
 	/* Nothing local carries that ID, so the define fails, but no node is asked. */
 	zassert_not_ok(kfsw_hk_define(REPORT_ID, &entry, 1U));
-	zassert_equal(__wrap_kfsw_param_remote_visit_until_fake.call_count, 0U);
+	zassert_equal(__wrap_kfsw_param_remote_visit_table_until_fake.call_count, 0U);
 
 	define_report(1U);
 	zassert_ok(kfsw_hk_get_definition(REPORT_ID, &stored, &count));
@@ -165,7 +237,7 @@ ZTEST(services_hk_remote, test_node_that_answers_carries_its_values_into_the_sam
 	handed_values[0] = 0xA1B2C3D4U;
 	handed_values[1] = 0x0000BEEFU;
 
-	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = offer_parameters;
+	__wrap_kfsw_param_remote_visit_table_until_fake.custom_fake = offer_parameters;
 	__wrap_kfsw_param_remote_get_many_until_fake.custom_fake = hand_values;
 
 	zassert_ok(kfsw_hk_collect(REPORT_ID));
@@ -193,7 +265,7 @@ ZTEST(services_hk_remote, test_node_short_of_values_leaves_the_sample_incomplete
 	offered_count = 1U;
 	handed_values[0] = 0x11223344U;
 
-	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = offer_parameters;
+	__wrap_kfsw_param_remote_visit_table_until_fake.custom_fake = offer_parameters;
 	__wrap_kfsw_param_remote_get_many_until_fake.custom_fake = hand_values;
 
 	/* A partial sample is kept and flagged. */
@@ -220,7 +292,7 @@ ZTEST(services_hk_remote, test_value_with_another_width_is_not_read)
 	offered_ids[0] = FIRST_ID;
 	offered_count = 1U;
 	offered_type = KFSW_PARAM_U64;
-	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = offer_parameters;
+	__wrap_kfsw_param_remote_visit_table_until_fake.custom_fake = offer_parameters;
 	__wrap_kfsw_param_remote_get_many_until_fake.custom_fake = hand_values;
 
 	zassert_ok(kfsw_hk_collect(REPORT_ID));
@@ -243,7 +315,7 @@ ZTEST(services_hk_remote, test_read_failure_after_listing_still_counts_the_entri
 	offered_count = 2U;
 
 	/* The node lists both, then refuses the read. */
-	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = offer_parameters;
+	__wrap_kfsw_param_remote_visit_table_until_fake.custom_fake = offer_parameters;
 	__wrap_kfsw_param_remote_get_many_until_fake.return_val = -EIO;
 
 	(void)kfsw_hk_collect(REPORT_ID);
@@ -287,7 +359,7 @@ ZTEST(services_hk_remote, test_later_windows_do_not_hide_an_earlier_failure)
 			(struct kfsw_hk_entry){.node = REMOTE_NODE, .param_id = offered_ids[i]};
 	}
 	offered_count = ARRAY_SIZE(entries);
-	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = offer_parameters;
+	__wrap_kfsw_param_remote_visit_table_until_fake.custom_fake = offer_parameters;
 	zassert_ok(kfsw_hk_define(REPORT_ID, entries, ARRAY_SIZE(entries)));
 	__wrap_kfsw_param_remote_get_many_until_fake.custom_fake = fail_first_window;
 	kfsw_hk_get_stats(&before);
@@ -345,7 +417,7 @@ ZTEST(services_hk_remote, test_readers_and_redefinition_progress_during_remote_r
 	offered_count = 2;
 	handed_values[0] = 25;
 	handed_values[1] = 26;
-	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = offer_parameters;
+	__wrap_kfsw_param_remote_visit_table_until_fake.custom_fake = offer_parameters;
 	__wrap_kfsw_param_remote_get_many_until_fake.custom_fake = hand_values;
 	zassert_ok(kfsw_hk_collect(REPORT_ID));
 	zassert_ok(kfsw_hk_get(REPORT_ID, 0, &original));
@@ -371,12 +443,12 @@ ZTEST(services_hk_remote, test_readers_and_redefinition_progress_during_remote_r
 	zassert_equal(depth, 0);
 }
 
-static int blocked_listing(uint16_t node, kfsw_param_visitor_t visitor, void *context,
-			   int64_t deadline)
+static int blocked_listing(uint16_t node, uint8_t table, kfsw_param_visitor_t visitor,
+			   void *context, int64_t deadline)
 {
 	k_sem_give(&remote_entered);
 	(void)k_sem_take(&remote_release, K_FOREVER);
-	return offer_parameters(node, visitor, context, deadline);
+	return offer_parameters(node, table, visitor, context, deadline);
 }
 
 static void define_in_thread(void *a, void *b, void *c)
@@ -399,7 +471,7 @@ ZTEST(services_hk_remote, test_a_slow_definition_does_not_hold_the_next_one_for_
 	offered_count = 1U;
 	k_sem_reset(&remote_entered);
 	k_sem_reset(&remote_release);
-	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = blocked_listing;
+	__wrap_kfsw_param_remote_visit_table_until_fake.custom_fake = blocked_listing;
 	k_thread_create(&collection_thread, collection_stack,
 			K_THREAD_STACK_SIZEOF(collection_stack), define_in_thread, NULL, NULL, NULL,
 			3, 0, K_NO_WAIT);
@@ -411,6 +483,6 @@ ZTEST(services_hk_remote, test_a_slow_definition_does_not_hold_the_next_one_for_
 	k_sem_give(&remote_release);
 	zassert_ok(k_thread_join(&collection_thread, K_SECONDS(1)));
 	zassert_ok(collection_result, "the slow definition itself must still finish");
-	__wrap_kfsw_param_remote_visit_until_fake.custom_fake = offer_parameters;
+	__wrap_kfsw_param_remote_visit_table_until_fake.custom_fake = offer_parameters;
 	zassert_ok(kfsw_hk_define(REPORT_ID, &entry, 1U));
 }

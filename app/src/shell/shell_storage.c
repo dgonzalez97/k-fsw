@@ -131,13 +131,9 @@ static int cmd_storage_test(const struct shell *sh, size_t argc, char **argv)
 #if CONFIG_KFSW_COMMAND
 static int cmd_storage_format(const struct shell *sh, size_t argc, char **argv)
 {
-	uint16_t node;
-	int result = kfsw_shell_parse_node(sh, argv[1], &node);
+	ARG_UNUSED(argc);
 
-	/* The pin is checked on the node that formats its storage. */
-	return (result != 0)
-		       ? result
-		       : kfsw_shell_run_command(sh, node, "storage_format", argc - 2U, &argv[2]);
+	return kfsw_shell_run_pin_command(sh, "storage_format", argv[1], argv[2]);
 }
 #endif
 

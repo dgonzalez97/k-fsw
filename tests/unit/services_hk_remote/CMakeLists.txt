@@ -21,6 +21,6 @@ target_link_libraries(app PRIVATE kfsw::services kfsw::comms)
 # The remote reads are wrapped so the fakes can act as a slow, silent or
 # incomplete node.
 zephyr_link_libraries(
-    -Wl,--wrap=kfsw_param_remote_visit_until
+    -Wl,--wrap=kfsw_param_remote_visit_table_until
     -Wl,--wrap=kfsw_param_remote_get_many_until
 )

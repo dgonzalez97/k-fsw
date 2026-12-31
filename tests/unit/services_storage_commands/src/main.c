@@ -147,6 +147,23 @@ ZTEST(storage_commands, test_a_wrong_or_missing_pin_changes_nothing)
 	zassert_true(exists(SAVED_PATH));
 }
 
+ZTEST(storage_commands, test_verify_reads_storage_without_mutating_ram)
+{
+	struct kfsw_command_result result;
+
+	zassert_ok(send(KFSW_COMMAND_ID_PARAM_VERIFY, "setting", &result));
+	zassert_str_equal(result.detail, "snapshot=matches");
+	setting = 9U;
+	zassert_not_equal(send(KFSW_COMMAND_ID_PARAM_VERIFY, "setting", &result), 0);
+	zassert_equal(result.status, KFSW_COMMAND_FAILED);
+	zassert_equal(setting, 9U);
+	zassert_ok(kfsw_param_persist_load());
+	zassert_equal(setting, 7U);
+	zassert_ok(kfsw_param_persist_clear());
+	zassert_not_equal(send(KFSW_COMMAND_ID_PARAM_VERIFY, "setting", &result), 0);
+	zassert_false(exists(SAVED_PATH));
+}
+
 ZTEST(storage_commands, test_param_clear_deletes_the_file_and_keeps_ram)
 {
 	struct kfsw_command_result result;

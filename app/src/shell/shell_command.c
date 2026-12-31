@@ -192,3 +192,25 @@ int kfsw_shell_run_command(const struct shell *sh, uint16_t node, const char *na
 	kfsw_shell_print_fields(sh, result.detail);
 	return 0;
 }
+
+int kfsw_shell_run_pin_command(const struct shell *sh, const char *name, const char *target,
+			       char *pin)
+{
+	uint16_t node = KFSW_SHELL_THIS_NODE;
+	int result;
+
+	/* Mask the PIN even if the node is invalid or the registry is unavailable. */
+	if (pin != NULL) {
+		result = kfsw_shell_take_pin(sh, KFSW_AUTHORITY_IRREVERSIBLE, pin);
+		if (result != 0) {
+			return result;
+		}
+	}
+	if (target != NULL) {
+		result = kfsw_shell_parse_node(sh, target, &node);
+		if (result != 0) {
+			return result;
+		}
+	}
+	return kfsw_shell_run_command(sh, node, name, pin != NULL ? 1U : 0U, &pin);
+}
