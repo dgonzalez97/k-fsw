@@ -56,12 +56,17 @@ fail()
 	failures=$((failures + 1))
 }
 
+# Where wait_for starts reading. Moved forward before a reset, because the first
+# boot already printed @READY.
+console_start=0
+
 wait_for()
 {
 	local needle="$1" deadline=$((SECONDS + ${2:-30}))
 
 	while ((SECONDS < deadline)); do
-		grep -qa -- "$needle" "$work_dir/node.log" && return 0
+		tail -c "+$((console_start + 1))" "$work_dir/node.log" | grep -a -- "$needle" >/dev/null &&
+			return 0
 		sleep 0.5
 	done
 	return 1
@@ -105,6 +110,7 @@ wait_for "clock: " 20 || fail "the clock could not be set"
 sleep 2
 
 # The local command: the node refuses a reboot it sends to itself over CSP.
+console_start="$(stat -c %s "$work_dir/node.log")"
 printf '%s\r\n' "reboot ${KFSW_REBOOT_PIN:-1234}" >"$debug_serial"
 wait_for "reset_cause=software" 60 || fail "the board did not reset on command"
 wait_for "@READY " 60 || fail "the board did not come back"
