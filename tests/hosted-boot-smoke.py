@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hosted boot markers and persistent count; no hardware reset evidence."""
 import argparse
+import tempfile
 from pathlib import Path
 from firmware_fixture import NativeNode
 
@@ -9,9 +10,12 @@ parser.add_argument('--executable', required=True)
 parser.add_argument('--output', type=Path, required=True)
 parser.add_argument('--restart', action='store_true')
 args = parser.parse_args()
-args.output.mkdir(parents=True, exist_ok=False)
-flash = args.output / 'flash.bin'
-with NativeNode(args.executable, args.output / 'first', flash) as node:
+# Each invocation starts from erased flash, even when Robot reuses its output directory.
+args.output.mkdir(parents=True, exist_ok=True)
+run = Path(tempfile.mkdtemp(prefix='run-', dir=args.output))
+print(f'boot logs: {run}')
+flash = run / 'flash.bin'
+with NativeNode(args.executable, run / 'first', flash) as node:
     text = node.log.read_text()
     assert text.index('@BOOT ') < text.index('@READY ')
     offset = node.send('param table 32')
@@ -24,8 +28,10 @@ with NativeNode(args.executable, args.output / 'first', flash) as node:
         count = node.parameter('boot_count')
         node.command('param save', 'Parameter snapshot save: PASS')
 if args.restart:
-    with NativeNode(args.executable, args.output / 'second', flash) as node:
+    with NativeNode(args.executable, run / 'second', flash) as node:
         after = node.parameter('boot_count')
         assert after > count, (count, after)
         print(f'boot_count advanced: {count} -> {after}')
+# Retain the console logs. Only a failed check needs its simulated flash.
+flash.unlink()
 print('HOSTED BOOT RESULT: PASS')

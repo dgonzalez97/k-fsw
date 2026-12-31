@@ -23,6 +23,20 @@ Run them from the west workspace root:
 - `tools/ci/integration.sh` builds the flight, ground and three-node routing
   images and runs the shell, CSP, parameter, persistence, storage, FTP,
   multi-KISS, housekeeping, ground watchdog and k-ground scripts.
+  `tests/temperature-smoke.py` sends payload command 64 over CSP with a
+  surplus argument and then with no arguments. Both paths preserve the
+  configured 80 °C threshold and table 51 report. The hosted image has no
+  sensor. The module unit test covers clearing nonzero counters.
+  The `tests/ground-services-smoke.py` check uses temporary Linux flash images.
+  Node 19 replaces a verified 4,096-byte file on node 1 with 127 bytes
+  starting at offset 1. Two local comparisons must report `-EILSEQ` for
+  the original versus its prefix and for the prefix versus the shifted slice.
+  After node 1 restarts, the test checks the exact size and downloads a fresh
+  copy for comparison through EOF. Truncating the original would fail.
+  Use `--only ftp-replacement` or `--only param-and-hk` for one path.
+  Robot exposes separate IDs `ground-services.ftp-replacement` and
+  `ground-services.temperature`. Preview both with
+  `./k-fsw/tests/hil/run.sh --plan software --id ground-services.ftp-replacement --id ground-services.temperature`.
 - `tools/ci/robot.sh` checks every Robot suite and runs the cases that are not
   tagged `physical`. It reports executed, skipped and failed counts; unavailable
   optional host tools or vcan cases skip by default. Set

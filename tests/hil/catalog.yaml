@@ -844,13 +844,45 @@ tests:
     tags: [software, ground, ground-services, param, hk]
     requirements: []  # no selection in k-fsw tests/requirements
     hardware: ["none"]
-    duration_s: 19  # measured on the hosted software run, 2026-12-05
+    duration_s: 27  # hosted, 2026-12-31, warm build, one worker
     destructive: false
     preconditions:
       - "Hosted ground dependencies are available."
     evidence:
       - "Pass marker GROUND SERVICES RESULT: PASS."
       - "Process log ground-services.out."
+
+  - id: ground-services.ftp-replacement
+    suite: Ground-Services
+    test: FTP Replacement Survives A Hosted Restart
+    purpose: >
+      Replace a 4,096-byte file with a shifted 127-byte slice, restart
+      the receiver and compare the downloaded bytes through EOF.
+    tags: [software, ground, ground-services, ftp, persistence]
+    requirements: []
+    hardware: ["none"]
+    duration_s: 26  # hosted, 2026-12-31, warm build, one worker
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Process log ftp-replacement.out with both mismatch checks and the final readback."
+
+  - id: ground-services.temperature
+    suite: Ground-Services
+    test: Temperature Clear Preserves The Alarm Threshold
+    purpose: >
+      Reject an extra argument to command 64 and accept a valid clear.
+      Read table 51 after each reply and check the invalid reading and threshold.
+    tags: [software, ground, ground-services, temperature, command, hk]
+    requirements: []
+    hardware: ["none"]
+    duration_s: 1  # hosted, 2026-12-31, warm build, one worker
+    destructive: false
+    preconditions:
+      - "Linux image built with the linux-temperature profile."
+    evidence:
+      - "Pass marker TEMPERATURE RESULT: PASS."
 
   - id: ground-services.watchdog-expiry
     suite: Ground-Services

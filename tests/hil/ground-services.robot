@@ -9,8 +9,22 @@ Ground Parameters And Remote Housekeeping Keep Their Reply Checks
     [Tags]    software    ground    ground-services    param    hk
     Require Hosted Ground Dependencies
     ${result}=    Run Process    ${KFSW_PYTHON}    ${KFSW_REPO_DIR}/tests/ground-services-smoke.py
-    ...    stdout=${OUTPUT DIR}/ground-services.out    stderr=STDOUT    timeout=180
+    ...    --only    param-and-hk    stdout=${OUTPUT DIR}/ground-services.out    stderr=STDOUT    timeout=420
     HIL Command Should Pass    ${result}    GROUND SERVICES RESULT: PASS
+
+FTP Replacement Survives A Hosted Restart
+    [Tags]    software    ground    ground-services    ftp    persistence
+    Require Hosted Ground Dependencies
+    ${result}=    Run Process    ${KFSW_PYTHON}    ${KFSW_REPO_DIR}/tests/ground-services-smoke.py
+    ...    --only    ftp-replacement    stdout=${OUTPUT DIR}/ftp-replacement.out    stderr=STDOUT    timeout=420
+    HIL Command Should Pass    ${result}    GROUND SERVICES RESULT: PASS
+
+Temperature Clear Preserves The Alarm Threshold
+    [Tags]    software    ground    ground-services    temperature    command    hk
+    ${result}=    Run Process    ${KFSW_PYTHON}    ${KFSW_REPO_DIR}/tests/temperature-smoke.py
+    ...    --executable    ${KFSW_BUILD_ROOT}/linux/zephyr/zephyr.exe
+    ...    stderr=STDOUT    timeout=45
+    HIL Command Should Pass    ${result}    TEMPERATURE RESULT: PASS
 
 Silence Expires The Ground Watchdog And Reboots The Node
     [Documentation]    Coarse native_sim ticks accelerate the normal two-hour minimum.

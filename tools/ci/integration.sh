@@ -31,10 +31,13 @@ KFSW_PRISTINE=always "$KFSW_REPO_DIR/tests/build-linux-node2.sh"
 
 echo "INTEGRATION: ground tools and HK capture/replay"
 "$kfsw_python" -m unittest discover -s "$KFSW_REPO_DIR/tests/ground" -v
+linux_image="${KFSW_OUTPUT_ROOT:-$KFSW_REPO_DIR/../build}/linux/zephyr/zephyr.exe"
+echo "INTEGRATION: temperature command and housekeeping"
+"$kfsw_python" "$KFSW_REPO_DIR/tests/temperature-smoke.py" --executable "$linux_image"
 echo "INTEGRATION: explicit ground watchdog command"
 gndwdt_output="$(mktemp -d /tmp/kfsw-gndwdt.XXXXXX)"
 "$kfsw_python" "$KFSW_REPO_DIR/tests/gndwdt-smoke.py" \
-	--executable "${KFSW_OUTPUT_ROOT:-$KFSW_REPO_DIR/../build}/linux/zephyr/zephyr.exe" \
+	--executable "$linux_image" \
 	--output "$gndwdt_output/run"
 rm -rf -- "$gndwdt_output"
 echo "INTEGRATION: ground watchdog expiry and reboot (accelerated native_sim)"
