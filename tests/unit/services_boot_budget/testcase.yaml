@@ -75,3 +75,11 @@ tests:
       - CONFIG_KFSW_WATCHDOG=y
       - CONFIG_KFSW_HEALTH=y
     extra_args: BOOT_BUDGET_RECOVERY=ON
+  kfsw.services.boot_budget.gndwdt:
+    tags: [unit, services, boot, gndwdt]
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+    extra_args: BOOT_BUDGET_GNDWDT=ON
+    extra_configs:
+      - CONFIG_KFSW_BOOT_BUDGET_STABLE_S=1
+      - CONFIG_KFSW_GNDWDT=y

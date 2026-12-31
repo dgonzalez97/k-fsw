@@ -481,8 +481,9 @@ stays running. These software checks provide no physical boot evidence.
 
 ## Returning from Golden over CAN {#firmware_golden_return}
 
-A node that is running Golden stays on the recovery image until an application
-is installed again. These steps do that over CAN from a ground node. The reboot
+A node that is running Golden stays on the recovery image until its boot
+attempts are refilled or an application is installed. To start the image it
+already has, see @ref architecture_fault_recovery. These steps install a new one over CAN from a ground node. The reboot
 and swap times were measured on a NUCLEO-L496ZG on 20 November 2026, with CAN at
 1 Mbit/s and CSP v1. The upload was measured there on 21 November at 500 kbit/s,
 in one pass with no block resent.
@@ -577,8 +578,9 @@ sudo ip link set can0 txqueuelen 1000
 
 If step 7 is skipped, the application stays on trial until the next reset. Any
 reset, including a watchdog reset or a commanded reboot, makes MCUboot swap the
-previous image back. The node then runs Golden again. Check it with step 1 and
-repeat from step 2.
+previous image back. Activation refilled the boot attempts, so the node then
+runs that previous image, not Golden. Check it with step 1 and repeat from
+step 2.
 
 ## Related
 

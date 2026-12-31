@@ -77,8 +77,9 @@ A stage past its budget starves the watchdog for good (see the health guide,
 system workqueue, and the queue itself is watched as `sys_workq`.
 
 The ground watchdog (`KFSW_GNDWDT`) asks whether anybody still talks to the
-node. Only a feed command from the ground restarts its countdown, 24 hours by
-default. At zero it reboots the node, on the assumption that a node nobody
+node. Only a `ground_wtd` feed command restarts its countdown, 24 hours by
+default. Any node can send it, so do not schedule feeds on another node: they
+would hide the loss of the ground. At zero it reboots the node, on the assumption that a node nobody
 has reached for a day has lost its way and should start again from a known
 state.
 The reference Golden and flight images enable it with the same compiled
@@ -117,7 +118,27 @@ partition bound and reset vector, and leaves slot0 untouched. Golden stays
 latched until a ground refill or FWU activation; it never confirms slot0 or
 refills itself. Its startup supervision still starts. A stable flight run
 refills after `CONFIG_KFSW_BOOT_BUDGET_STABLE_S`, with a healthy supervision
-window when health is enabled. Linux has no MCUboot and no automatic consumption.
+window when health is enabled. After a ground watchdog reset the refill also waits
+for the first ground feed, so with three attempts the fourth silent restart in a
+row runs Golden. This reads the last words note of the previous run only: a power
+cut or another kind of reset in between lets the next stable run refill. With the
+ground watchdog disarmed the refill does not wait.
+
+| `boot_attempts_max` | Silent restarts until Golden | Time at the default 24 hours |
+|---|---|---|
+| 3 | 4 | about 4 days |
+| 5 | 6 | about 6 days |
+| 10 | 11 | about 11 days |
+
+A healthy node goes to Golden too when the ground is off for that long. Golden
+has no housekeeping, files, procedures or limits, so the mission work stops. Feed
+the node before a planned break, and raise `boot_attempts_max` for a long one. A
+changed `ground_wtd_timeout` lasts only until the next reset. To return to the
+same image, send `param set <node> boot_attempts_left 3 <pin>`, `csp reboot <node>
+<pin>` and then `gndwdt feed <node>`.
+
+Linux has no MCUboot and no
+automatic consumption.
 
 Table 32 reports `boot_golden_reason` (0 primary, 1 budget, 2 primary invalid,
 255 unavailable) and `boot_golden_entries` (saturating transition count; 65535
