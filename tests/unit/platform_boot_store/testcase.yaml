@@ -1,5 +1,7 @@
 tests:
   kfsw.platform.boot_store:
+    # The coverage build is not optimised and needs about 90 s.
+    timeout: 400
     tags: [unit, platform, boot]
     platform_allow: [native_sim/native/64]
     integration_platforms: [native_sim/native/64]

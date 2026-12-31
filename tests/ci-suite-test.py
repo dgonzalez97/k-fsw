@@ -41,7 +41,7 @@ class Suites(unittest.TestCase):
         self.binary.mkdir()
         for command in ('bash', 'env', 'python3', 'readlink', 'dirname', 'mktemp',
                         'rm', 'tr', 'cat', 'grep', 'sed', 'mkdir', 'date', 'find',
-                        'flock', 'sort', 'stat'):
+                        'flock', 'sleep', 'sort', 'stat'):
             (self.binary / command).symlink_to(shutil.which(command))
         self.env['PATH'] = str(self.binary)
         self.stub_paths = set()
@@ -134,7 +134,9 @@ class Suites(unittest.TestCase):
 
     def twister_success(self, directory):
         report = {"testsuites": [dict(name="example", platform="native", status="passed")]}
+        # unit.sh tells two reports apart by inode and time, so let the clock move.
         return f"""mkdir -p "{directory}"
+sleep 0.05
 echo '{json.dumps(report)}' > "{directory}/twister.json"
 """
 
