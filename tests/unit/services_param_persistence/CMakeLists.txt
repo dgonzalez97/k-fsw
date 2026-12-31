@@ -22,13 +22,17 @@ project(kfsw_services_param_persistence_tests LANGUAGES C)
 
 target_sources(app PRIVATE
     src/main.c
+    src/snapshot_read.c
     ../../support/parameter_definitions.c
 )
 target_include_directories(app PRIVATE
     ../../support/include
 )
 target_link_libraries(app PRIVATE kfsw::services)
-zephyr_link_libraries(-Wl,--wrap=fs_write)
+zephyr_link_libraries(-Wl,--wrap=fs_write -Wl,--wrap=fs_read -Wl,--wrap=fs_close)
 
-# The remote-acceptance hook is internal to the parameter service.
-target_include_directories(app PRIVATE "${KFSW_WORKSPACE_ROOT}/kfsw-services/src/parameter")
+# The remote-acceptance hook and the snapshot reader are internal to the services.
+target_include_directories(app PRIVATE
+    "${KFSW_WORKSPACE_ROOT}/kfsw-services/src"
+    "${KFSW_WORKSPACE_ROOT}/kfsw-services/src/parameter"
+)

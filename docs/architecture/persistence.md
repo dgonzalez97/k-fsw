@@ -72,6 +72,8 @@ version or the new one, never half of each. `kfsw_snapshot_write()`
 (`kfsw-services/src/snapshot_file.c`) writes a temporary file, syncs it and
 renames it over the old one. LittleFS makes the rename atomic, so a power cut
 at any point leaves one complete copy.
+`kfsw_snapshot_read()` in the same file reads a whole record back for all of
+them except the command queue, which is read piece by piece.
 
 Five services use it: the parameter snapshot, the HK report definitions, the
 boot trial record, the table files and the time-tagged command queue
