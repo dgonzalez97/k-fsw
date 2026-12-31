@@ -6,6 +6,7 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
+#include <csp/csp_error.h>
 #include <kfsw/comms/csp.h>
 #include <kfsw/services/ftp.h>
 #include <kfsw/platform/storage.h>
@@ -533,6 +534,31 @@ ZTEST(app_param_tables, test_the_route_table_is_stored_for_the_next_boot)
 	zassert_ok(kfsw_param_get("csp_route_table", &value));
 	zassert_str_equal(value.text, "5 LOOP,0/0 LOOP");
 
+	set_routes(CONFIG_KFSW_CSP_ROUTE_TABLE, 0);
+}
+
+static bool link_failed;
+
+int __real_kfsw_csp_route_table_apply(const char *route_table);
+
+int __wrap_kfsw_csp_route_table_apply(const char *route_table)
+{
+	return link_failed ? CSP_ERR_DRIVER : __real_kfsw_csp_route_table_apply(route_table);
+}
+
+/* The link may open at the next boot, so its routes are not thrown away. */
+ZTEST(app_param_tables, test_stored_routes_survive_a_boot_without_their_link)
+{
+	struct kfsw_param_value value;
+
+	set_routes("0/0 CAN", 0);
+	link_failed = true;
+	int result = kfsw_csp_parameters_apply_routes();
+
+	link_failed = false;
+	zassert_ok(result);
+	zassert_ok(kfsw_param_get("csp_route_table", &value));
+	zassert_str_equal(value.text, "0/0 CAN");
 	set_routes(CONFIG_KFSW_CSP_ROUTE_TABLE, 0);
 }
 

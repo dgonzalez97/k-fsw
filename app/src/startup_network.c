@@ -32,6 +32,19 @@
 #endif
 #include "startup.h"
 
+/* A node that lost one link still runs on the others, but it is not healthy. */
+static void report_links(struct startup *startup)
+{
+	struct kfsw_csp_info info;
+
+	(void)kfsw_csp_get_info(&info);
+	if (info.failed_links > 0U) {
+		startup->failures++;
+		kfsw_log_error("%u CSP links did not open; %u routes left out", info.failed_links,
+			       info.skipped_routes);
+	}
+}
+
 /* Apply stored routes and start PARAM before the router can receive traffic. */
 static void prepare_csp(struct startup *startup)
 {
@@ -51,8 +64,10 @@ static void prepare_csp(struct startup *startup)
 	struct kfsw_uart_info uart_info;
 
 	(void)kfsw_uart_get_info(&uart_info);
-	kfsw_log_info("CSP KISS UART initialized on %s at %u baud", uart_info.device_name,
-		      uart_info.baudrate);
+	if (uart_info.receiver_opened) {
+		kfsw_log_info("CSP KISS UART initialized on %s at %u baud", uart_info.device_name,
+			      uart_info.baudrate);
+	}
 #endif
 
 #if CONFIG_KFSW_PARAM_CSP
@@ -95,6 +110,7 @@ void kfsw_app_start_csp(struct startup *startup)
 	}
 	kfsw_log_info("CSP initialized as node %d", CONFIG_KFSW_CSP_ADDRESS);
 	prepare_csp(startup);
+	report_links(startup);
 
 	result = kfsw_csp_start();
 	if (result != 0) {
@@ -112,7 +128,7 @@ void kfsw_app_start_csp(struct startup *startup)
 	if (can.restart_required) {
 		startup->failures++;
 		kfsw_log_error("CAN bitrate rollback failed. Restart the node to restore CAN.");
-	} else if (!can.started) {
+	} else if (can.ready && !can.started) {
 		kfsw_log_warning("CAN controller did not start. Retrying.");
 	}
 #endif

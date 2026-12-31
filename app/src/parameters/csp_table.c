@@ -69,6 +69,13 @@ int kfsw_csp_parameters_apply_routes(void)
 		kfsw_log_info("Stored routes applied: %s", csp_route_table);
 		return 0;
 	}
+	if (result == CSP_ERR_DRIVER) {
+		/* The table is good and its link may open next time: keep the value. */
+		kfsw_log_error("Stored routes need a link that did not open; using compiled "
+			       "routes %s",
+			       compiled_routes());
+		return 0;
+	}
 	kfsw_log_error("Stored routes rejected (%d); using compiled routes %s", result,
 		       compiled_routes());
 	result = kfsw_csp_route_table_apply(compiled_routes());

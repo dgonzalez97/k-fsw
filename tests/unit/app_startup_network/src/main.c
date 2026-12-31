@@ -52,6 +52,16 @@ int kfsw_csp_init(void)
 	return attempt(INIT);
 }
 
+static uint8_t failed_links;
+
+int kfsw_csp_get_info(struct kfsw_csp_info *info)
+{
+	/* Read after the stored routes, which can leave out other entries. */
+	zassert_true(next > ROUTES);
+	*info = (struct kfsw_csp_info){.failed_links = failed_links, .skipped_routes = 2U};
+	return 0;
+}
+
 int kfsw_csp_parameters_apply_routes(void)
 {
 	return attempt(ROUTES);
@@ -134,6 +144,13 @@ ZTEST(startup_network, test_can_rollback_degrades_startup_but_preserves_remote_s
 ZTEST(startup_network, test_router_before_command_server)
 {
 	check_start(COMPLETE, COMPLETE, true);
+}
+
+ZTEST(startup_network, test_failed_link_degrades_startup_but_keeps_the_node_reachable)
+{
+	failed_links = 1U;
+	zassert_equal(start_network(COMPLETE, COMPLETE, true), 1U);
+	failed_links = 0U;
 }
 
 ZTEST(startup_network, test_block_remote_without_router)

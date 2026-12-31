@@ -170,9 +170,14 @@ chosen by `kfsw,csp-can` as a CAN interface (`src/can.c`), gives the loopback
 interface the node's address, then checks and loads the route table, and
 binds the ping handler. Services bind their ports after it returns. The router
 thread (`kfsw_csp_router_thread`, calling `csp_route_work()`) starts in
-`kfsw_csp_start()`. The application first tries to apply stored routes and
+`kfsw_csp_start()`. Every link is opened on its own.
+When one fails, the node logs an error, counts it against readiness and runs on
+the others. Route entries that name the failed link are left out, so their
+destinations use a wider route if the table has one, such as `0/0`. CSP does not
+start when no link opened. The application first tries to apply stored routes and
 start the PARAM server. If the stored table is rejected, the node logs an
-error and restores the compiled routes. A failed restore or PARAM startup
+error and restores the compiled routes. A stored table that only names failed
+links is kept for the next boot, and the compiled routes apply until then. A failed restore or PARAM startup
 counts against readiness. The node still tries to start the router.
 
 Packets for the node's own address use `LOOP`. For other destinations the
