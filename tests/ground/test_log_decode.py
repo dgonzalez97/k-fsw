@@ -6,6 +6,7 @@ import io
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -92,6 +93,21 @@ class DecodeTests(unittest.TestCase):
         with self.assertRaises(struct.error):
             database = Strings('hello')
             log.decode(log.LogParserV3(database), database, b'\0' * 4)
+
+
+class CaptureFileTests(unittest.TestCase):
+    def test_noise_on_the_line_does_not_stop_the_decoder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'capture.txt'
+            path.write_bytes(b'noise \xff\xfe\n' + capture(b'hello').encode() + b'\n')
+            raw = io.BytesIO()
+            with patch.object(log, 'ElfStrings', return_value=Strings('hello')), \
+                    patch.object(sys, 'argv', ['log-decode', '--elf', 'image.elf', str(path)]), \
+                    patch.object(sys, 'stdout', io.TextIOWrapper(raw, encoding='utf-8')) as output:
+                self.assertEqual(log.main(), 0)
+                output.flush()
+                self.assertEqual(raw.getvalue(),
+                                 b'noise \xff\xfe\n1 t=2ms core level=1 hello\n')
 
 
 if __name__ == '__main__':

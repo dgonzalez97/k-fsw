@@ -103,21 +103,40 @@ class Upstream:
             self.socket = None
         return self.socket is not None
 
-    def send(self, text):
-        """Return the daemon's reply, or None when there is no daemon."""
-        if not self.connect():
+    def send(self, text, lines=1):
+        """Return the daemon's reply, or None when no daemon is configured.
+
+        A daemon that is configured but does not answer is a refusal: Gpredict
+        must not be told that an antenna moved when nothing moved it.
+        """
+        if self.endpoint is None:
             return None
-        try:
-            self.socket.sendall(text.encode())
-            return self.socket.recv(256).decode(errors="replace")
-        except OSError as error:
-            # A daemon that went away is reconnected on the next command rather
-            # than bringing the proxy down in the middle of a pass.
-            self.counters.add("upstream_failures")
-            print(f"upstream {self.endpoint}: {error}", file=sys.stderr, flush=True)
-            self.socket.close()
-            self.socket = None
-            return None
+        # A daemon that restarted leaves a dead connection behind, which only
+        # shows when it is used. Every command here can be sent twice.
+        for _ in range(2 if self.socket is not None else 1):
+            if not self.connect():
+                break
+            try:
+                self.socket.sendall(text.encode())
+                return self.reply(lines)
+            except OSError as error:
+                self.counters.add("upstream_failures")
+                print(f"upstream {self.endpoint}: {error}", file=sys.stderr, flush=True)
+                self.close()
+                if isinstance(error, TimeoutError):
+                    # It is there and silent; asking again only delays Gpredict.
+                    break
+        return RPRT_REFUSED
+
+    def reply(self, lines):
+        """Read a whole reply: one line, or two for a position, or an error."""
+        data = b""
+        while data.count(b"\n") < (1 if data.startswith(b"RPRT") else lines):
+            received = self.socket.recv(256)
+            if not received:
+                raise ConnectionError("the daemon closed the connection")
+            data += received
+        return data.decode(errors="replace")
 
     def close(self):
         if self.socket is not None:
@@ -158,10 +177,11 @@ class Proxy:
             self.azimuth, self.elevation = azimuth, elevation
             self.say(f"az {azimuth:7.2f}  el {elevation:6.2f}  {self.profile.name}")
             reply = self.rotator.send(f"P {azimuth} {elevation}\n")
-            self.counters.add("bearings_out")
+            if reply == RPRT_OK:
+                self.counters.add("bearings_out")
             return reply if reply is not None else RPRT_OK
         if verb == "p":
-            reply = self.rotator.send("p\n")
+            reply = self.rotator.send("p\n", lines=2)
             if reply is not None:
                 return reply
             # No daemon: answer with what was last accepted, which is what a
@@ -184,7 +204,7 @@ class Proxy:
             self.counters.add("frequencies_in")
             try:
                 frequency = int(float(fields[1]))
-            except ValueError:
+            except (ValueError, OverflowError):
                 return RPRT_REFUSED
             if self.profile.policy == "ignore" or not self.profile.enabled:
                 self.counters.add("refused")
@@ -196,7 +216,8 @@ class Proxy:
             self.frequency_hz = frequency
             self.say(f"freq {frequency} Hz  {self.profile.name} ({self.profile.policy})")
             reply = self.radio.send(f"F {frequency}\n")
-            self.counters.add("frequencies_out")
+            if reply == RPRT_OK:
+                self.counters.add("frequencies_out")
             return reply if reply is not None else RPRT_OK
         if verb == "f":
             reply = self.radio.send("f\n")
@@ -232,7 +253,11 @@ def serve(proxy, rotator_port, radio_port, seconds=None):
                     client, _ = key.fileobj.accept()
                     selector.register(client, selectors.EVENT_READ, ("client", handler, b""))
                     continue
-                data = key.fileobj.recv(256)
+                try:
+                    data = key.fileobj.recv(256)
+                except OSError:
+                    # A client that was killed resets the connection.
+                    data = b""
                 if not data:
                     selector.unregister(key.fileobj)
                     key.fileobj.close()
@@ -241,12 +266,16 @@ def serve(proxy, rotator_port, radio_port, seconds=None):
                 while b"\n" in pending:
                     line, _, pending = pending.partition(b"\n")
                     reply = handler(line.decode(errors="replace").strip())
+                    try:
+                        if reply is not None:
+                            key.fileobj.sendall(reply.encode())
+                    except OSError:
+                        reply = None
                     if reply is None:
                         selector.unregister(key.fileobj)
                         key.fileobj.close()
                         pending = b""
                         break
-                    key.fileobj.sendall(reply.encode())
                 else:
                     selector.modify(key.fileobj, selectors.EVENT_READ, ("client", handler, pending))
     finally:
