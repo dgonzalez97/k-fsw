@@ -47,6 +47,14 @@ def projects():
     return [p for p in manifest.projects[1:] if manifest.is_active(p)]
 
 
+def checked_pin(project, revision):
+    # A tag may be absent from a shallow checkout. Only a full SHA is a direct pin.
+    pin = getattr(project, "revision", "")
+    if re.fullmatch(r"[0-9a-fA-F]{40}", pin) and revision != pin.lower():
+        raise ValueError(f"{project.name}: revision {revision} differs from west pin {pin}")
+    return revision
+
+
 def source_state(frozen):
     expected = {p["name"]: p for p in frozen["manifest"]["projects"]}
     active = projects()
@@ -57,7 +65,7 @@ def source_state(frozen):
             raise ValueError(f"{project.name}: frozen path or URL differs from west")
     revisions = {}
     for name, path, wanted in [("k-fsw", REPO, required("KFSW_RELEASE_SOURCE"))] + [
-        (p.name, Path(p.abspath), expected[p.name]["revision"]) for p in active
+        (p.name, Path(p.abspath), checked_pin(p, expected[p.name]["revision"])) for p in active
     ]:
         if not re.fullmatch(r"[0-9a-f]{40}", wanted):
             raise ValueError(f"{name}: a full commit SHA is required")
@@ -86,7 +94,7 @@ def patched_files(name):
     if name != "zephyr":
         return set()
     patches = [REPO / "patches/zephyr" / filename for filename in (
-        "shell-tab-help.patch", "zms-close-error.patch",
+        "shell-tab-help.patch", "zms-close-error.patch", "nvs-close-error.patch",
     )]
     run(str(REPO / "tools/zephyr-patch.sh"), "--check", str(WORKSPACE / "zephyr"))
     files = {
@@ -217,11 +225,13 @@ def build_recovery(output, target, env):
 
     A release that carries only the flight image leaves a board with an empty
     recovery partition, so there is nothing to fall back to on the day it is
-    needed. Targets without that partition have no recovery image and say so.
+    needed. This release tool currently packages recovery only for the L496.
     """
     profile = REPO / "config/profiles/nucleo-golden.conf"
-    if target != "nucleo_l496zg" or not profile.is_file():
+    if target != "nucleo_l496zg":
         return None
+    if not profile.is_file():
+        raise ValueError(f"Missing recovery profile for {target}: {profile}")
     build = output / "build-golden"
     recovery_env = env.copy()
     recovery_env["KFSW_GOLDEN_BUILD_DIR"] = str(build)
@@ -318,6 +328,7 @@ def assemble_release(output, target, bundle):
     bundle["current_check"] = "recovery"
     recovery = build_recovery(output, target, env)
     if recovery is not None:
+        verify_build(output / "build-golden", inputs)
         recovery_name = f"kfsw-{target}-recovery.signed.bin"
         shutil.copy2(recovery, artifacts / recovery_name)
         bundle["configuration_sha256"]["build-golden"] = configuration_hashes(output / "build-golden")
@@ -343,7 +354,7 @@ def main():
     if args.action == "freeze":
         frozen = {"manifest": {"version": "1.2", "projects": [
             {"name": p.name, "url": p.url, "path": p.path,
-             "revision": run("git", "rev-parse", "HEAD", cwd=p.abspath)} for p in projects()
+             "revision": checked_pin(p, run("git", "rev-parse", "HEAD", cwd=p.abspath))} for p in projects()
         ], "self": {"path": "k-fsw"}}}
         print(yaml.safe_dump(frozen, sort_keys=False), end="")
     elif args.action == "check":

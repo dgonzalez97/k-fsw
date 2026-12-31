@@ -28,6 +28,14 @@ static bool count_route(const struct kfsw_csp_route_info *info, void *context)
 
 static void *routing_setup(void)
 {
+	char table[24];
+
+	/* Restored parameters can be validated before libcsp knows the wire version. */
+	snprintk(table, sizeof(table), "%u LOOP", KFSW_CSP_BROADCAST_ADDRESS + 1U);
+	zassert_equal(kfsw_csp_route_table_syntax_check(table, NULL), CSP_ERR_INVAL);
+	snprintk(table, sizeof(table), "0/%u LOOP", KFSW_CSP_HOST_BITS + 1U);
+	zassert_equal(kfsw_csp_route_table_syntax_check(table, NULL), CSP_ERR_INVAL);
+	zassert_ok(kfsw_csp_route_table_syntax_check("0/0 LOOP", NULL));
 	zassert_equal(kfsw_csp_init(), CSP_ERR_NONE);
 	csp_iflist_add(&kiss_1);
 	csp_iflist_add(&kiss_2);
@@ -68,6 +76,9 @@ ZTEST(comms_routing, test_strict_syntax_rejects_what_libcsp_would_let_through)
 	zassert_equal(kfsw_csp_route_table_check("10/99 KISS_1", NULL), CSP_ERR_INVAL);
 	zassert_equal(kfsw_csp_route_table_check("10  KISS_1", NULL), CSP_ERR_INVAL);
 	zassert_equal(kfsw_csp_route_table_check("10 KISS_1,", NULL), CSP_ERR_INVAL);
+	zassert_equal(kfsw_csp_route_table_syntax_check("10 KISS.1", NULL), CSP_ERR_INVAL);
+	zassert_equal(kfsw_csp_route_table_syntax_check("10 KISS123456", NULL), CSP_ERR_INVAL);
+	zassert_ok(kfsw_csp_route_table_syntax_check("10 KISS12345", NULL));
 	zassert_equal(kfsw_csp_route_table_check("4294967306 KISS_1", NULL), CSP_ERR_INVAL);
 	zassert_equal(kfsw_csp_route_table_check("", NULL), CSP_ERR_INVAL);
 
@@ -128,6 +139,45 @@ ZTEST(comms_routing, test_limits_follow_the_protocol_version)
 	zassert_equal(kfsw_csp_route_table_check(route, NULL), CSP_ERR_INVAL);
 	(void)snprintf(route, sizeof(route), "%u KISS_1", KFSW_CSP_BROADCAST_ADDRESS + 1U);
 	zassert_equal(kfsw_csp_route_table_check(route, NULL), CSP_ERR_INVAL);
+}
+
+ZTEST(comms_routing, test_hyphenated_uart_name_is_routable)
+{
+	static csp_iface_t link = {.name = "KISS-3"};
+	struct kfsw_csp_route_info route;
+
+	csp_iflist_add(&link);
+	zassert_ok(kfsw_csp_route_table_apply("12 KISS-3"));
+	zassert_ok(kfsw_csp_route_lookup(12U, &route));
+	zassert_str_equal(route.interface_name, link.name);
+}
+
+ZTEST(comms_routing, test_lookup_reports_each_source_of_multiple_links)
+{
+	struct kfsw_csp_route_info route;
+
+	zassert_ok(kfsw_csp_route_table_apply("12 KISS_1,12 KISS_2"));
+	zassert_ok(kfsw_csp_route_lookup(12U, &route));
+	zassert_true(route.multiple_interfaces);
+	zassert_str_equal(route.interface_name, kiss_2.name);
+
+	kiss_1.netmask = KFSW_CSP_HOST_BITS - 2U;
+	kiss_2.netmask = KFSW_CSP_HOST_BITS - 2U;
+	zassert_ok(kfsw_csp_route_lookup(10U, &route));
+	zassert_true(route.multiple_interfaces);
+	zassert_str_equal(route.interface_name, kiss_1.name);
+	kiss_1.netmask = KFSW_CSP_HOST_BITS;
+	kiss_2.netmask = KFSW_CSP_HOST_BITS;
+
+	kiss_1.is_default = 1U;
+	kiss_2.is_default = 1U;
+	zassert_ok(kfsw_csp_route_lookup(10U, &route));
+	zassert_true(route.multiple_interfaces);
+	zassert_str_equal(route.interface_name, kiss_1.name);
+	kiss_2.is_default = 0U;
+	zassert_ok(kfsw_csp_route_lookup(10U, &route));
+	zassert_false(route.multiple_interfaces);
+	kiss_1.is_default = 0U;
 }
 
 ZTEST_SUITE(comms_routing, NULL, routing_setup, NULL, NULL, NULL);

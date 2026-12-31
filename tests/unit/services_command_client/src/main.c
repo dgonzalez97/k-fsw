@@ -3,6 +3,7 @@
 #include <zephyr/ztest.h>
 #include <csp/csp.h>
 #include <kfsw/comms/csp.h>
+#include "command_admission.h"
 #include "command_internal.h"
 
 static csp_packet_t tx;
@@ -12,8 +13,27 @@ static unsigned int executions;
 static unsigned int lose_prepares;
 static bool lose_execution;
 static bool fail_connect;
+static bool fail_allocation;
 static bool pending;
 static uint8_t response_status;
+static uint32_t connect_timeout_ms;
+static uint32_t read_timeout_ms;
+static uint32_t timeout_after_connect;
+static int32_t budget_ms;
+static int32_t connect_ms;
+static int32_t allocation_ms;
+static int32_t read_ms;
+static unsigned int closes;
+static unsigned int unsent_frees;
+
+static int32_t remaining_ms(struct kfsw_command_window *window, bool sent)
+{
+	ARG_UNUSED(window);
+	zassert_equal(sent, executions != 0U);
+	return budget_ms;
+}
+
+static struct kfsw_command_window window = {.remaining_ms = remaining_ms};
 
 int __wrap_kfsw_csp_get_info(struct kfsw_csp_info *info)
 {
@@ -32,26 +52,37 @@ csp_conn_t *__wrap_csp_connect(uint8_t priority, uint16_t node, uint8_t port, ui
 {
 	ARG_UNUSED(priority);
 	ARG_UNUSED(port);
-	ARG_UNUSED(timeout);
 	ARG_UNUSED(options);
 	zassert_equal(node, 2U);
+	budget_ms -= connect_ms;
+	connect_timeout_ms = timeout;
+	if (timeout_after_connect != 0U) {
+		zassert_ok(kfsw_command_set_timeout_ms(timeout_after_connect));
+		timeout_after_connect = 0U;
+	}
 	return fail_connect ? NULL : (csp_conn_t *)&tx;
 }
 
 int __wrap_csp_close(csp_conn_t *connection)
 {
 	zassert_equal_ptr(connection, &tx);
+	closes++;
 	return 0;
 }
 
 csp_packet_t *__wrap_csp_buffer_get(size_t size)
 {
 	ARG_UNUSED(size);
-	return &tx;
+	budget_ms -= allocation_ms;
+	return fail_allocation ? NULL : &tx;
 }
 
 void __wrap_csp_buffer_free(void *packet)
 {
+	if (packet == &tx) {
+		unsent_frees++;
+		return;
+	}
 	zassert_equal_ptr(packet, &rx);
 }
 
@@ -87,7 +118,8 @@ void __wrap_csp_send(csp_conn_t *connection, csp_packet_t *packet)
 
 csp_packet_t *__wrap_csp_read(csp_conn_t *connection, uint32_t timeout)
 {
-	ARG_UNUSED(timeout);
+	budget_ms -= read_ms;
+	read_timeout_ms = timeout;
 	zassert_equal_ptr(connection, &tx);
 	if (!pending) {
 		return NULL;
@@ -137,8 +169,164 @@ static void before(void *unused)
 	lose_prepares = 0U;
 	lose_execution = false;
 	fail_connect = false;
+	fail_allocation = false;
 	pending = false;
 	response_status = KFSW_COMMAND_ACCEPTED;
+	connect_timeout_ms = 0U;
+	read_timeout_ms = 0U;
+	timeout_after_connect = 0U;
+	budget_ms = 100;
+	connect_ms = 0;
+	allocation_ms = 0;
+	read_ms = 0;
+	closes = 0U;
+	unsent_frees = 0U;
+}
+
+ZTEST(command_client, test_expiry_before_legacy_send_releases_the_packet_and_connection)
+{
+	struct kfsw_command_result result;
+
+	connect_ms = 101;
+	zassert_equal(
+		kfsw_command_invoke_remote_window(2U, "reboot", NULL, 0U, false, &result, &window),
+		-ETIME);
+	zassert_equal(connect_timeout_ms, 100U);
+	zassert_equal(executions, 0U);
+	zassert_equal(closes, 1U);
+	zassert_equal(unsent_frees, 1U);
+	zassert_equal(result.status, KFSW_COMMAND_UNAVAILABLE);
+}
+
+ZTEST(command_client, test_expiry_during_the_last_failed_prepare_connection)
+{
+	struct kfsw_command_result result;
+
+	fail_connect = true;
+	connect_ms = 34;
+	zassert_equal(
+		kfsw_command_invoke_remote_window(2U, "read", NULL, 0U, true, &result, &window),
+		-ETIME);
+	zassert_equal(connect_timeout_ms, 32U);
+	zassert_equal(closes, 0U);
+	zassert_equal(prepares, 0U);
+	zassert_equal(executions, 0U);
+	zassert_equal(result.status, KFSW_COMMAND_UNAVAILABLE);
+}
+
+ZTEST(command_client, test_failed_allocation_reports_expiry_only_after_the_deadline)
+{
+	struct kfsw_command_result result;
+
+	fail_allocation = true;
+	allocation_ms = 100;
+	zassert_equal(
+		kfsw_command_invoke_remote_window(2U, "reboot", NULL, 0U, false, &result, &window),
+		-ENOMEM);
+	zassert_equal(closes, 1U);
+	budget_ms = 100;
+	allocation_ms = 101;
+	zassert_equal(
+		kfsw_command_invoke_remote_window(2U, "reboot", NULL, 0U, false, &result, &window),
+		-ETIME);
+	zassert_equal(closes, 2U);
+	zassert_equal(unsent_frees, 0U);
+	zassert_equal(executions, 0U);
+	zassert_equal(result.status, KFSW_COMMAND_UNAVAILABLE);
+}
+
+ZTEST(command_client, test_late_ticket_cannot_authorize_execution)
+{
+	struct kfsw_command_result result;
+
+	read_ms = 101;
+	zassert_equal(
+		kfsw_command_invoke_remote_window(2U, "reboot", NULL, 0U, true, &result, &window),
+		-ETIME);
+	zassert_equal(prepares, 1U);
+	zassert_equal(executions, 0U);
+	zassert_equal(read_timeout_ms, 100U);
+	zassert_equal(result.status, KFSW_COMMAND_UNAVAILABLE);
+}
+
+ZTEST(command_client, test_prepare_retries_share_the_remaining_budget)
+{
+	struct kfsw_command_result result;
+
+	lose_prepares = 3U;
+	read_ms = 60;
+	zassert_equal(
+		kfsw_command_invoke_remote_window(2U, "read", NULL, 0U, true, &result, &window),
+		-ETIME);
+	zassert_equal(prepares, 2U);
+	zassert_equal(executions, 0U);
+	zassert_equal(connect_timeout_ms, 40U);
+	zassert_equal(read_timeout_ms, 40U);
+	zassert_equal(closes, 2U);
+}
+
+ZTEST(command_client, test_execution_at_the_limit_keeps_its_late_reply)
+{
+	struct kfsw_command_result result;
+
+	read_ms = 100;
+	zassert_ok(
+		kfsw_command_invoke_remote_window(2U, "reboot", NULL, 0U, true, &result, &window));
+	zassert_equal(connect_timeout_ms, 0U);
+	zassert_equal(read_timeout_ms, kfsw_command_get_timeout_ms());
+	zassert_equal(executions, 1U);
+	zassert_equal(result.status, KFSW_COMMAND_ACCEPTED);
+	zassert_equal(result.ticket, 123U);
+}
+
+ZTEST(command_client, test_missing_irreversible_reply_after_expiry_stays_unknown)
+{
+	struct kfsw_command_result result;
+
+	read_ms = 60;
+	lose_execution = true;
+	zassert_equal(
+		kfsw_command_invoke_remote_window(2U, "reboot", NULL, 0U, true, &result, &window),
+		-ETIMEDOUT);
+	zassert_equal(executions, 1U);
+	zassert_equal(result.status, KFSW_COMMAND_OUTCOME_UNKNOWN);
+	zassert_equal(result.ticket, 123U);
+}
+
+ZTEST(command_client, test_expiry_stops_retries_without_erasing_the_first_execution)
+{
+	struct kfsw_command_result result;
+
+	read_ms = 60;
+	lose_execution = true;
+	zassert_equal(
+		kfsw_command_invoke_remote_window(2U, "read", NULL, 0U, true, &result, &window),
+		-ETIMEDOUT);
+	zassert_equal(executions, 1U);
+	zassert_equal(result.status, KFSW_COMMAND_UNAVAILABLE);
+	zassert_equal(result.ticket, 123U);
+}
+
+ZTEST(command_client, test_timeout_change_applies_to_the_next_invocation)
+{
+	struct kfsw_command_result result;
+	uint32_t initial = kfsw_command_get_timeout_ms();
+
+	zassert_ok(kfsw_command_set_timeout_ms(KFSW_COMMAND_TIMEOUT_MIN_MS));
+	timeout_after_connect = KFSW_COMMAND_TIMEOUT_MAX_MS;
+	lose_prepares = 1U;
+	zassert_ok(kfsw_command_invoke_remote_retry(2U, "read", NULL, 0U, &result));
+	zassert_equal(prepares, 2U);
+	zassert_equal(executions, 1U);
+	zassert_equal(connect_timeout_ms, KFSW_COMMAND_TIMEOUT_MIN_MS);
+	zassert_equal(read_timeout_ms, KFSW_COMMAND_TIMEOUT_MIN_MS);
+
+	zassert_equal(kfsw_command_set_timeout_ms(KFSW_COMMAND_TIMEOUT_MAX_MS + 1U), -ERANGE);
+	zassert_equal(kfsw_command_get_timeout_ms(), KFSW_COMMAND_TIMEOUT_MAX_MS);
+	zassert_ok(kfsw_command_invoke_remote(2U, "read", NULL, 0U, &result));
+	zassert_equal(connect_timeout_ms, KFSW_COMMAND_TIMEOUT_MAX_MS);
+	zassert_equal(read_timeout_ms, KFSW_COMMAND_TIMEOUT_MAX_MS);
+	zassert_ok(kfsw_command_set_timeout_ms(initial));
 }
 
 ZTEST(command_client, test_lost_irreversible_reply_is_unknown_and_sent_once)

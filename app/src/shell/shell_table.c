@@ -107,7 +107,7 @@ static int cmd_table_revert(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_table_dump(const struct shell *sh, size_t argc, char **argv)
 {
-	uint16_t entries = 0U;
+	struct kfsw_table_dump_report report;
 	unsigned long table;
 	int parse_error = 0;
 	int result;
@@ -120,13 +120,27 @@ static int cmd_table_dump(const struct shell *sh, size_t argc, char **argv)
 		return -EINVAL;
 	}
 
-	result = kfsw_table_dump((uint8_t)table, argv[2], &entries);
+	result = kfsw_table_dump_with_report((uint8_t)table, argv[2], &report);
+	if (report.skipped_apply != 0U) {
+		shell_warn(sh, "Skipped %u values that each need a separate file",
+			   report.skipped_apply);
+	}
+	if (report.skipped_type != 0U) {
+		shell_warn(sh, "Skipped %u values with unsupported file types",
+			   report.skipped_type);
+	}
+	if (result == -ENOENT) {
+		shell_error(sh,
+			    "Table dump failed: %d (no writable parameters or missing directory)",
+			    result);
+		return result;
+	}
 	if (result != 0) {
 		shell_error(sh, "Table dump failed: %d", result);
 		return result;
 	}
 
-	shell_print(sh, "Table %lu written to %s, %u entries", table, argv[2], entries);
+	shell_print(sh, "Table %lu written to %s, %u entries", table, argv[2], report.entries);
 	return 0;
 }
 

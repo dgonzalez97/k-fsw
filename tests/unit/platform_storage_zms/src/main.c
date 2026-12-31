@@ -31,7 +31,7 @@ static uint8_t readback[2U * SIZE];
 static int64_t fail_after = -1;
 static size_t operations;
 static size_t erases;
-static bool fail_read;
+static off_t fail_area_read_offset = -1;
 static bool fail_close_once;
 static size_t fail_zms_read_length;
 static off_t fail_zms_read_offset = -1;
@@ -51,7 +51,10 @@ int __real_flash_area_read(const struct flash_area *fa, off_t off, void *dst, si
 
 int __wrap_flash_area_read(const struct flash_area *fa, off_t off, void *dst, size_t len)
 {
-	return fail_read ? -EIO : __real_flash_area_read(fa, off, dst, len);
+	if (fail_area_read_offset >= 0 && off % PHYSICAL_SIZE == fail_area_read_offset) {
+		return -EIO;
+	}
+	return __real_flash_area_read(fa, off, dst, len);
 }
 
 int storage_zms_test_flash_read(const struct device *dev, off_t offset, void *dst, size_t len)
@@ -147,7 +150,7 @@ static void remount(void)
 static void reset_media(void)
 {
 	fail_after = -1;
-	fail_read = false;
+	fail_area_read_offset = -1;
 	fail_close_once = false;
 	fail_zms_read_length = 0U;
 	fail_zms_read_offset = -1;
@@ -231,6 +234,31 @@ ZTEST(storage_zms, test_unsupported_version_preserved)
 	header[0] = crc8_ccitt(0xff, header + 1, 15);
 	memcpy(snapshot, memory + area->fa_off, sizeof(snapshot));
 	zassert_equal(disk_access_init(NAME), -EPROTONOSUPPORT);
+	zassert_mem_equal(snapshot, memory + area->fa_off, sizeof(snapshot));
+}
+
+ZTEST(storage_zms, test_mount_refuses_data_outside_active_sector)
+{
+	struct zms_fs raw = {
+		.flash_device = area->fa_dev,
+		.offset = area->fa_off,
+		.sector_size = PHYSICAL_SIZE,
+		.sector_count = 2,
+	};
+
+	reset_media();
+	zassert_ok(zms_mount(&raw));
+	memset(data, 0x55, SIZE);
+	zassert_equal(zms_write(&raw, 1, data, SIZE), SIZE);
+	/* Keep the ATE CRC valid while pointing the payload outside its sector. */
+	uint8_t *ate = memory + area->fa_off + (raw.ate_wra >> 32) * PHYSICAL_SIZE +
+		       (uint32_t)raw.ate_wra + raw.ate_size;
+
+	sys_put_le32(PHYSICAL_SIZE, ate + 8U);
+	ate[0] = crc8_ccitt(0xff, ate + 1U, 15U);
+	memcpy(snapshot, memory + area->fa_off, sizeof(snapshot));
+	zassert_equal(disk_access_init(NAME), -EFAULT);
+	zassert_false(kfsw_storage_zms_ready());
 	zassert_mem_equal(snapshot, memory + area->fa_off, sizeof(snapshot));
 }
 
@@ -334,6 +362,20 @@ ZTEST(storage_zms, test_full_live_set_repeated_gc)
 	       2U * PHYSICAL_SIZE, COUNT * SIZE, erases);
 }
 
+/* The simulator refuses to reprogram a partially written close ATE, even when
+ * ZMS repeats the same bytes. Keep checking the remounted contents in that case.
+ */
+static bool closing(size_t cut)
+{
+	for (size_t index = 0U; index < trace_count; index++) {
+		if (!trace[index].erase &&
+		    trace[index].offset == area->fa_off + PHYSICAL_SIZE - 32U) {
+			return cut > trace[index].start && cut < trace[index].start + 16U;
+		}
+	}
+	return false;
+}
+
 static void sweep_replacement(bool gc)
 {
 	reset_media();
@@ -403,6 +445,14 @@ static void sweep_replacement(bool gc)
 		} else {
 			zassert_equal(result, -EIO);
 		}
+		if (closing(cut)) {
+			continue;
+		}
+		/* The bytes of a write cut short must not be written over. */
+		memset(readback + SIZE, 0x5a, SIZE);
+		zassert_ok(disk_access_write(NAME, readback + SIZE, 0, 1), "cut %zu", cut);
+		zassert_ok(disk_access_read(NAME, readback, 0, 1), "cut %zu", cut);
+		zassert_mem_equal(readback, readback + SIZE, SIZE, "cut %zu", cut);
 	}
 	printk("%s: %zu cuts, span 0..%zu; %zu traced runs, %zu metadata bytes\n",
 	       gc ? "GC" : "Append", tested, total, trace_count, metadata_bytes);
@@ -426,9 +476,15 @@ ZTEST(storage_zms, test_read_failure_preserves_media)
 	zassert_ok(disk_access_write(NAME, data, 0, 1));
 	deinitialize();
 	memcpy(snapshot, memory + area->fa_off, sizeof(snapshot));
-	fail_read = true;
+	fail_area_read_offset = 0;
 	zassert_equal(disk_access_init(NAME), -EIO);
-	fail_read = false;
+	/* The first reverse scan ends below the empty, close, GC, data and next ATEs.
+	 * Recognition reads aligned chunks and never starts at this offset.
+	 */
+	fail_area_read_offset = PHYSICAL_SIZE - 5U * 16U - 256U;
+	zassert_equal(disk_access_init(NAME), -EIO);
+	zassert_false(kfsw_storage_zms_ready());
+	fail_area_read_offset = -1;
 	zassert_mem_equal(snapshot, memory + area->fa_off, sizeof(snapshot));
 	zassert_ok(disk_access_init(NAME));
 	zassert_ok(disk_access_read(NAME, readback, 0, 1));
@@ -580,6 +636,65 @@ ZTEST(storage_zms, test_littlefs_tree_full_and_remount)
 	zassert_ok(fs_close(&file));
 	zassert_ok(kfsw_storage_unmount());
 	printk("LittleFS full-volume payload: %zu bytes\n", stored);
+}
+
+static int save(uint8_t fill)
+{
+	struct fs_file_t file;
+	int result;
+	int closed;
+
+	memset(data, fill, 300U);
+	fs_file_t_init(&file);
+	result = fs_open(&file, "/kfsw/saved.tmp", FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+	if (result != 0) {
+		return result;
+	}
+	result = (int)fs_write(&file, data, 300U);
+	closed = fs_close(&file);
+	if (result != 300) {
+		return result < 0 ? result : -EIO;
+	}
+	return (closed != 0) ? closed : fs_rename("/kfsw/saved.tmp", "/kfsw/saved");
+}
+
+static void check_saved(uint8_t fill, uint8_t other)
+{
+	struct fs_file_t file;
+
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, "/kfsw/saved", FS_O_READ));
+	zassert_equal(fs_read(&file, readback, 300U), 300);
+	zassert_ok(fs_close(&file));
+	zassert_true(readback[0] == fill || readback[0] == other, "read %u", readback[0]);
+	memset(data, readback[0], 300U);
+	zassert_mem_equal(data, readback, 300U);
+}
+
+/* The store stays closed after a failed write until the next mount. Files saved
+ * after that mount must not meet the bytes the failed write left.
+ */
+ZTEST(storage_zms, test_files_save_again_after_a_write_cut_short)
+{
+	reset_media();
+	zassert_ok(kfsw_storage_mount());
+	zassert_ok(save(1U));
+	for (int64_t written = 0; written < 5 * SIZE; written += 777) {
+		zassert_ok(save(1U));
+		fail_after = written;
+		int first = save(2U);
+
+		fail_after = -1;
+		if (first < 0) {
+			for (int attempt = 0; attempt < 3; attempt++) {
+				zassert_true(save(3U) < 0);
+			}
+		}
+		zassert_ok(kfsw_storage_unmount());
+		zassert_ok(kfsw_storage_mount());
+		check_saved(first == 0 ? 2U : 1U, 2U);
+	}
+	zassert_ok(kfsw_storage_unmount());
 }
 
 ZTEST(storage_zms, test_shared_budget_history_and_failure_recovery)

@@ -1,11 +1,13 @@
 ---
+common:
+  tags: [unit, platform, time]
 tests:
   kfsw.platform.time:
-    tags:
-      - unit
-      - platform
-      - time
-    platform_allow:
-      - native_sim/native/64
-    integration_platforms:
-      - native_sim/native/64
+    platform_allow: [native_sim/native/64]
+    integration_platforms: [native_sim/native/64]
+  kfsw.platform.time.rtc:
+    platform_allow: [native_sim/native, native_sim/native/64]
+    integration_platforms: [native_sim/native, native_sim/native/64]
+    extra_args: DTC_OVERLAY_FILE=rtc.overlay
+    extra_configs:
+      - CONFIG_RTC=y

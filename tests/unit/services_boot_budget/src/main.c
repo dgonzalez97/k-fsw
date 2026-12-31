@@ -274,6 +274,52 @@ ZTEST(boot_budget, test_failed_write_preserves_cached_budget)
 	zassert_equal(remaining(), 1U);
 }
 
+#define BUDGET_NODE DT_CHOSEN(kfsw_boot_budget_partition)
+#define BUDGET_PAGE_SIZE (DT_REG_SIZE(BUDGET_NODE) / 2U)
+
+static int refuse_budget_close(const struct device *device, off_t offset, uint8_t value)
+{
+	/* Each page reserves its last eight bytes for the NVS close marker. */
+	const off_t first = DT_REG_ADDR(BUDGET_NODE) + BUDGET_PAGE_SIZE - 8U;
+	const off_t second = first + BUDGET_PAGE_SIZE;
+
+	ARG_UNUSED(device);
+	return offset == first || offset == second ? -EIO : value;
+}
+
+ZTEST(boot_budget, test_close_refusal_remounts_on_next_budget_request)
+{
+	static const struct flash_simulator_cb callbacks = {.write_byte = refuse_budget_close};
+	const struct device *flash = DEVICE_DT_GET(DT_MTD_FROM_FIXED_PARTITION(BUDGET_NODE));
+	uint8_t left, maximum;
+	uint8_t last = 3U;
+	int result = 0;
+
+	zassert_ok(kfsw_boot_budget_set_max(5U));
+	flash_simulator_set_callbacks(flash, &callbacks);
+	/* Alternate values to force rotation regardless of the initial free space. */
+	for (size_t i = 0U; i < BUDGET_PAGE_SIZE / 8U; i++) {
+		uint8_t next = 1U + i % 2U;
+
+		result = kfsw_boot_budget_set_left(next);
+		if (result != 0) {
+			break;
+		}
+		last = next;
+	}
+	flash_simulator_set_callbacks(flash, NULL);
+	zassert_equal(result, -EIO);
+	zassert_equal(kfsw_boot_store_read(&left, &maximum), -ENODEV);
+
+	zassert_ok(kfsw_boot_budget_set_max(10U));
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_equal(left, last);
+	zassert_equal(maximum, 10U);
+	zassert_ok(kfsw_boot_budget_mark_stable());
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_equal(left, 10U);
+}
+
 ZTEST(boot_budget, test_evidence_parameters_and_reserved_offset)
 {
 	struct kfsw_param_value value;

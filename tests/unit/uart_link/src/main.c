@@ -324,6 +324,43 @@ ZTEST(uart_link, test_corrupt_hardware_and_silence)
 	zassert_equal(local.result.verdict, KFSW_UART_TEST_NO_RESPONSE);
 }
 
+ZTEST(uart_link, test_initiator_deadline_after_fifo_acceptance_without_wire_idle)
+{
+	struct kfsw_uart_link_engine local;
+
+	fixture_engine_init(&local, 115200U, 0U, true, true);
+	zassert_ok(kfsw_uart_link_engine_begin(&local, 20, 8U));
+	kfsw_uart_link_engine_tx_progress(&local, local.tx_len, false, 0, 30);
+	zassert_equal(local.phase, KFSW_UART_LINK_PHASE_INIT_TX);
+	kfsw_uart_link_engine_tick(&local, local.deadline_ms);
+	zassert_true(local.finished);
+	zassert_true(local.quarantine);
+	zassert_equal(local.result.error, -EIO);
+	zassert_equal(local.result.verdict, KFSW_UART_TEST_NONE);
+	zassert_equal(local.result.tx_bytes, local.tx_len);
+}
+
+ZTEST(uart_link, test_reply_cannot_win_a_race_with_the_deadline)
+{
+	struct kfsw_uart_link_engine local;
+	struct kfsw_uart_link_engine remote;
+	uint8_t csp[8];
+
+	for (int idle = 0; idle <= 1; idle++) {
+		init_pair(&local, &remote, 115200U, 115200U);
+		zassert_ok(kfsw_uart_link_engine_begin(&local, 20, 8U));
+		kfsw_uart_link_engine_tx_progress(&local, local.tx_len, idle != 0, 0, 30);
+		zassert_equal(feed(&remote, local.tx, local.tx_len, 30, 0, csp, sizeof(csp)), 0U);
+		zassert_equal(feed(&local, remote.tx, remote.tx_len, local.deadline_ms, 0, csp,
+				   sizeof(csp)),
+			      0U);
+		zassert_true(local.finished);
+		zassert_equal(local.quarantine, idle == 0);
+		zassert_equal(local.result.verdict,
+			      idle ? KFSW_UART_TEST_NO_RESPONSE : KFSW_UART_TEST_NONE);
+	}
+}
+
 ZTEST(uart_link, test_timeouts_partial_tx_and_late_response)
 {
 	struct kfsw_uart_link_engine local;
@@ -357,6 +394,7 @@ ZTEST(uart_link, test_timeouts_partial_tx_and_late_response)
 	zassert_ok(kfsw_uart_link_engine_begin(&local, 20, 8U));
 	complete_tx(&local, 20);
 	kfsw_uart_link_engine_tick(&local, 1020);
+	zassert_false(local.quarantine);
 	zassert_equal(local.result.verdict, KFSW_UART_TEST_NO_RESPONSE);
 	zassert_equal(feed(&local, saved, saved_len, 1021, 0, csp, sizeof(csp)), 0U);
 	zassert_equal(local.result.verdict, KFSW_UART_TEST_NO_RESPONSE);

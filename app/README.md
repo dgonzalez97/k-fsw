@@ -7,6 +7,25 @@ The core parameter tables are here because the platform and comms layers can't
 depend on the parameter service. Shell commands parse arguments, call a service
 and print the result.
 
+## Startup
+
+`src/main.c` orders the stages and records failures. See
+`Kconfig.startup` for their time budgets. The router and remote servers
+start in `src/startup_network.c`. The app applies stored routes and starts
+the PARAM server before starting the router. A failure in either step counts
+against readiness but still permits a router start. The remaining servers
+wait for a working router. Local firmware files mount during boot even
+when CSP is disabled.
+
+After network startup, `src/startup_monitors.c` starts housekeeping and the
+local monitors, then registers the main loop and optional CSP probe with
+health. Local monitors also run on nodes without a router.
+
+After the journal starts, health checks the last stage and switches to
+runtime monitoring. A build with automatic confirmation enabled can only
+confirm a trial after that transition and with zero startup failures.
+`@SERVICES` records the failure count. `@READY` marks the end of startup.
+
 ## Communications
 
 Kconfig selects the links; devicetree selects their devices. The application
@@ -41,10 +60,11 @@ their own temporary flash files.
 The snapshot is restored after table registration, before the CSP server
 starts. A missing or invalid snapshot leaves the compiled defaults.
 
-`/kfsw/params/parameters.dat` holds the persistent values with a versioned
+`/kfsw/params/parameters.dat` holds the shared snapshot with a versioned
 header and a CRC32. A save writes and syncs `parameters.tmp` and renames it
-over the active file. `param defaults` only changes RAM and `param clear` only
-deletes the saved file.
+over the active file. `param defaults` resets snapshot values in RAM and
+`param clear` deletes the saved snapshot. Neither changes the boot attempt
+budget, which has its own store.
 
 ## File transfer
 

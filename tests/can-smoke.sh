@@ -11,29 +11,76 @@ KFSW_REPO_DIR="$(dirname "$KFSW_TESTS_DIR")"
 KFSW_WORKSPACE_ROOT="$(dirname "$KFSW_REPO_DIR")"
 
 interface="${KFSW_CAN_INTERFACE:-vcan0}"
-node2_build_dir="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-can"
-node17_build_dir="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/k-ground/kfsw-gnd-can-node-17"
+root="$(realpath -m -- "${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}")"
+export KFSW_OUTPUT_ROOT="$root"
+mode=smoke
+case "${1:-}" in
+	--terminal) mode=terminal; shift ;;
+	--routes) mode=routes; shift ;;
+esac
+phase=both
+case "${1:-}" in
+	--build-only) phase=build; shift ;;
+	--run-only) phase=run; shift ;;
+esac
+if [[ $# -ne 0 || ( "$mode" == terminal && "$phase" != both ) ]]; then
+	echo "Usage: $0 [--routes] [--build-only|--run-only] or $0 --terminal"
+	exit 2
+fi
+
+node2_build_dir="$root/tests/linux-can"
+node17_build_dir="$root/k-ground/kfsw-gnd-can-node-17"
+node16_build_dir="$root/tests/linux-kiss-16"
+node2_conf="$KFSW_TESTS_DIR/config/linux-can.conf"
+if [[ "$mode" == routes ]]; then
+	node2_build_dir="$root/tests/linux-can-routes"
+	node17_build_dir="$root/tests/linux-can-routes-17"
+	node2_conf="$KFSW_TESTS_DIR/config/linux-can-routes.conf"
+fi
 node2_executable="$node2_build_dir/zephyr/zephyr.exe"
 node17_executable="$node17_build_dir/zephyr/zephyr.exe"
-
-mode="smoke"
-case "${1:-}" in
-	--terminal) mode="terminal"; shift ;;
-	--routes) mode="routes"; shift ;;
-esac
-if [[ $# -ne 0 ]]; then
-	echo "ERROR: unknown argument: $1"
-	exit 1
-fi
-
-if [[ "$mode" == "routes" ]]; then
-	node2_build_dir="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-can-routes"
-	node2_executable="$node2_build_dir/zephyr/zephyr.exe"
-	node17_build_dir="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-can-routes-17"
-	node17_executable="$node17_build_dir/zephyr/zephyr.exe"
-fi
-node16_build_dir="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-kiss-16"
 node16_executable="$node16_build_dir/zephyr/zephyr.exe"
+
+# Robot gives the cold builds a separate budget. Keep direct calls self-contained.
+build_nodes()
+{
+	if [[ "$mode" != terminal || ! -x "$node2_executable" ]]; then
+		KFSW_BUILD_DIR="$node2_build_dir" \
+			KFSW_EXTRA_CONF_FILE="$node2_conf" \
+			KFSW_EXTRA_DTC_OVERLAY_FILE="$KFSW_TESTS_DIR/config/linux-can.overlay" \
+			"$KFSW_REPO_DIR/tools/build.sh" linux
+	fi
+	if [[ "$mode" == routes ]]; then
+		KFSW_BUILD_DIR="$node17_build_dir" \
+			KFSW_EXTRA_CONF_FILE="$KFSW_TESTS_DIR/config/linux-can.conf;$KFSW_REPO_DIR/config/profiles/ground-can.conf" \
+			KFSW_EXTRA_DTC_OVERLAY_FILE="$KFSW_TESTS_DIR/config/linux-can.overlay" \
+			"$KFSW_REPO_DIR/tools/build.sh" linux
+		KFSW_BUILD_DIR="$node16_build_dir" \
+			KFSW_EXTRA_CONF_FILE="$KFSW_REPO_DIR/config/profiles/ground-kiss.conf" \
+			"$KFSW_REPO_DIR/tools/build.sh" linux
+	elif [[ "$mode" != terminal || ! -x "$node17_executable" ]]; then
+		KGROUND_BUILD_ROOT="$root/k-ground" KGROUND_STATION_DIR="$KFSW_REPO_DIR/ground-station" \
+			"$KFSW_REPO_DIR/tools/k-ground" build kfsw-gnd-can
+	fi
+}
+
+check_images()
+{
+	local images=("$node2_executable" "$node17_executable")
+	local image
+	if [[ "$mode" == routes ]]; then images+=("$node16_executable"); fi
+	for image in "${images[@]}"; do
+		if [[ ! -x "$image" || ! -f "$image" ]]; then
+			echo "ERROR: missing hosted CAN executable: $image"
+			exit 1
+		fi
+	done
+}
+
+case "$phase" in
+	build) build_nodes; check_images; exit 0 ;;
+	run) check_images ;;
+esac
 
 work_dir="$(mktemp -d /tmp/kfsw-can-smoke.XXXXXX)"
 node2_pid=""
@@ -91,31 +138,12 @@ trap 'exit 143' TERM
 ip link show "$interface" >"$work_dir/interface.log" 2>&1 || \
 	fail "$interface is unavailable: $(cat "$work_dir/interface.log")"
 
-if [[ ! -x "$node2_executable" || "$mode" == "routes" ]]; then
-	node2_conf="$KFSW_TESTS_DIR/config/linux-can.conf"
-	[[ "$mode" != "routes" ]] || node2_conf="$KFSW_TESTS_DIR/config/linux-can-routes.conf"
-	echo "CAN SMOKE: building node 2"
-	KFSW_BUILD_DIR="$node2_build_dir" \
-		KFSW_EXTRA_CONF_FILE="$node2_conf" \
-		KFSW_EXTRA_DTC_OVERLAY_FILE="$KFSW_TESTS_DIR/config/linux-can.overlay" \
-		"$KFSW_REPO_DIR/tools/build.sh" linux
-fi
-
-if [[ "$mode" == "routes" ]]; then
-	KFSW_BUILD_DIR="$node17_build_dir" \
-		KFSW_EXTRA_CONF_FILE="$KFSW_TESTS_DIR/config/linux-can.conf;$KFSW_REPO_DIR/config/profiles/ground-can.conf" \
-		KFSW_EXTRA_DTC_OVERLAY_FILE="$KFSW_TESTS_DIR/config/linux-can.overlay" \
-		"$KFSW_REPO_DIR/tools/build.sh" linux
-elif [[ ! -x "$node17_executable" ]]; then
-	echo "CAN SMOKE: building node 17"
-	"$KFSW_REPO_DIR/tools/k-ground" build kfsw-gnd-can
-fi
-
-if [[ "$mode" == "routes" ]]; then
+if [[ "$mode" == routes ]]; then
 	command -v socat >/dev/null 2>&1 || fail "socat is required"
-	KFSW_BUILD_DIR="$node16_build_dir" \
-		KFSW_EXTRA_CONF_FILE="$KFSW_REPO_DIR/config/profiles/ground-kiss.conf" \
-		"$KFSW_REPO_DIR/tools/build.sh" linux
+fi
+if [[ "$phase" == both ]]; then
+	build_nodes
+	check_images
 fi
 
 mkfifo "$work_dir/node2.in" "$work_dir/node17.in" "$work_dir/node16.in"
@@ -217,11 +245,7 @@ if [[ "$mode" == "terminal" ]]; then
 	exit 0
 fi
 
-printf '%s\n' \
-	'csp ping 17' \
-	'csp interfaces' \
-	'csp counters' >&3
-
+printf '%s\n' 'csp ping 17' >&3
 printf '%s\n' \
 	'csp ping 2' \
 	'csp ident 2' \
@@ -229,25 +253,31 @@ printf '%s\n' \
 	'param get 2 board_node_id' \
 	'comms can info' \
 	'comms can test 2' \
-	'comms can test 17' \
-	'csp interfaces' \
-	'csp counters' >&4
+	'comms can test 17' >&4
 
-wait_for_output "$work_dir/node17.log" "CSP ping 2: success" "$node17_pid" || \
-	fail "node 17 could not ping node 2 over $interface"
-wait_for_output "$work_dir/node2.log" "CSP ping 17: success" "$node2_pid" || \
+# Sample both nodes after the last exchange. A successful first ping
+# does not rule out an error during the following parameter requests.
+wait_for_output "$work_dir/node2.log" "CSP ping 17: success" "$node2_pid" ||
 	fail "node 2 could not ping node 17 over $interface"
-wait_for_output "$work_dir/node17.log" "hostname: kfsw-can-2" "$node17_pid" || \
+wait_for_output "$work_dir/node17.log" "node 17 is not reached through CAN" "$node17_pid" ||
+	fail "comms can test did not report refusal of this node's own address"
+printf '%s\n' 'csp interfaces' 'csp counters' >&3
+printf '%s\n' 'csp interfaces' 'csp counters' >&4
+wait_for_output "$work_dir/node2.log" "last_can_error=" "$node2_pid" || \
+	fail "node 2 did not finish its counters"
+wait_for_output "$work_dir/node17.log" "last_can_error=" "$node17_pid" || \
+	fail "node 17 did not finish its counters"
+grep -Fq "CSP ping 2: success" "$work_dir/node17.log" || \
+	fail "node 17 could not ping node 2 over $interface"
+grep -Fq "hostname: kfsw-can-2" "$work_dir/node17.log" || \
 	fail "the remote identity did not arrive over $interface"
-wait_for_output "$work_dir/node17.log" '2:board_uid = ' "$node17_pid" || \
+grep -Fq '2:board_uid = ' "$work_dir/node17.log" || \
 	fail "a remote string parameter was not readable over $interface"
-wait_for_output "$work_dir/node17.log" "2:board_node_id = 2" "$node17_pid" || \
+grep -Fq "2:board_node_id = 2" "$work_dir/node17.log" || \
 	fail "a remote scalar parameter was not readable over $interface"
-wait_for_output "$work_dir/node17.log" "CAN CSP test: PASS" "$node17_pid" || \
+grep -Fq "CAN CSP test: PASS" "$work_dir/node17.log" || \
 	fail "comms can test did not pass over $interface"
 grep -Fq "bitrate: " "$work_dir/node17.log" || fail "comms can info did not report the bitrate"
-grep -Fq "node 17 is not reached through CAN" "$work_dir/node17.log" ||
-	fail "comms can test accepted this node's own address"
 
 # The CAN interface has to show traffic in both directions on both nodes.
 for log_file in node2.log node17.log; do

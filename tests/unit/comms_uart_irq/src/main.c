@@ -14,6 +14,7 @@ struct fake_uart {
 	uart_irq_callback_user_data_t callback;
 	void *callback_data;
 	bool tx_enabled;
+	bool disabled_after_release;
 	bool synchronous_tx;
 	bool fifo_full;
 	unsigned int enable_callbacks;
@@ -124,7 +125,14 @@ static void tx_enable(const struct device *device)
 }
 static void tx_disable(const struct device *device)
 {
-	fake(device)->tx_enabled = false;
+	struct fake_uart *state = fake(device);
+	struct kfsw_uart_irq *transport = state->callback_data;
+
+	if (transport != NULL && transport->tx_owner != NULL &&
+	    atomic_get(transport->tx_owner) == KFSW_UART_TX_FREE) {
+		state->disabled_after_release = true;
+	}
+	state->tx_enabled = false;
 }
 static void rx_enable(const struct device *device)
 {
@@ -777,7 +785,19 @@ ZTEST(comms_uart_irq, test_owner_arbitration_quarantine_and_link_dispatch)
 	zassert_equal(link_callbacks, 1U);
 	zassert_equal(send(0, 8), CSP_ERR_TX);
 	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_QUARANTINE);
+	zassert_true(hardware[0].tx_enabled);
 	hardware[0].wire_idle = true;
+	hardware[0].complete_error = -ENOTSUP;
+	interrupt(0);
+	zassert_false(hardware[0].tx_enabled);
+	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_QUARANTINE);
+	hardware[0].complete_error = 0;
+	/* An asynchronous driver can prove idle only on the next callback. */
+	zassert_equal(send(0, 8), CSP_ERR_TX);
+	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_QUARANTINE);
+	interrupt(0);
+	zassert_false(hardware[0].tx_enabled);
+	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_FREE);
 	zassert_ok(send(0, 8));
 	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_CSP);
 	if (CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH > 1) {
@@ -788,9 +808,35 @@ ZTEST(comms_uart_irq, test_owner_arbitration_quarantine_and_link_dispatch)
 	}
 	drain(0);
 	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_FREE);
+	zassert_false(hardware[0].disabled_after_release);
 	zassert_equal(atomic_get(&transports[0].completed),
 		      MIN(CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH, 2));
 	zassert_equal(csp_buffer_remaining(), free_before);
+}
+
+ZTEST(comms_uart_irq, test_quarantine_with_synchronous_callbacks)
+{
+	transports[0].tx_owner = &test_owner;
+	atomic_set(&test_owner, KFSW_UART_TX_QUARANTINE);
+	hardware[0].synchronous_tx = true;
+
+	zassert_equal(send(0, 8), CSP_ERR_TX);
+	zassert_equal(hardware[0].enable_callbacks, 1U);
+	zassert_false(hardware[0].tx_enabled);
+	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_QUARANTINE);
+	hardware[0].wire_idle = true;
+	zassert_ok(send(0, 8));
+	/* The three-byte FIFO needs several retries to send the escaped frame. */
+	int64_t deadline = k_uptime_get() + CONFIG_KFSW_CSP_UART_TX_DEADLINE_MS;
+
+	while (atomic_get(&transports[0].completed) == 0 && k_uptime_get() < deadline) {
+		k_msleep(1);
+	}
+	zassert_equal(atomic_get(&transports[0].completed), 1);
+	zassert_equal(atomic_get(&transports[0].failed), 0);
+	zassert_false(hardware[0].tx_enabled);
+	zassert_equal(atomic_get(&test_owner), KFSW_UART_TX_FREE);
+	zassert_false(hardware[0].disabled_after_release);
 }
 
 static size_t routed_rx;

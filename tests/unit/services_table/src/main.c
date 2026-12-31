@@ -87,6 +87,7 @@ static const struct kfsw_param_definition_set fixture_set = {
 };
 
 static uint32_t applied_value;
+static int8_t unsupported_value;
 static int apply_calls;
 static int apply_error;
 static int notifications;
@@ -122,12 +123,44 @@ static const struct kfsw_param_definition fallible_definitions[] = {
 	 .apply = apply_value,
 	 .changed = applied_changed},
 	{.offset = 4, .type = KFSW_PARAM_I32, .name = "applied_mode", .value = &fixture_mode},
+	{.offset = 8, .type = KFSW_PARAM_I8, .name = "unsupported", .value = &unsupported_value},
+	{.offset = 9, .type = KFSW_PARAM_U32, .name = "applied_limit", .value = &fixture_limit},
 };
 static const struct kfsw_param_definition_set fallible_set = {
 	.table = 22,
 	.name = "fallible",
 	.definitions = fallible_definitions,
 	.count = ARRAY_SIZE(fallible_definitions),
+};
+
+static const struct kfsw_param_definition callback_definitions[] = {
+	{.offset = 0,
+	 .type = KFSW_PARAM_U32,
+	 .name = "first",
+	 .value = &applied_value,
+	 .apply = apply_value},
+	{.offset = 4,
+	 .type = KFSW_PARAM_U32,
+	 .name = "second",
+	 .value = &fixture_limit,
+	 .apply = apply_value},
+};
+static const struct kfsw_param_definition_set callback_set = {
+	.table = 20,
+	.name = "callbacks",
+	.definitions = callback_definitions,
+	.count = ARRAY_SIZE(callback_definitions),
+};
+
+static int8_t signed_byte;
+static const struct kfsw_param_definition unsupported_definitions[] = {
+	{.offset = 0, .type = KFSW_PARAM_I8, .name = "signed_byte", .value = &signed_byte},
+};
+static const struct kfsw_param_definition_set unsupported_set = {
+	.table = 19,
+	.name = "unencodable",
+	.definitions = unsupported_definitions,
+	.count = ARRAY_SIZE(unsupported_definitions),
 };
 
 static char fixture_text[8];
@@ -585,17 +618,52 @@ ZTEST(services_table, test_first_dump_creates_a_directory_the_ground_can_reach)
 
 ZTEST(services_table, test_dump_of_a_fallible_table_loads_back)
 {
+	struct kfsw_table_dump_report dump;
 	struct kfsw_table_report report;
-	uint16_t entries = 0U;
 
 	apply_calls = 0;
 	fixture_mode = 5;
-	zassert_ok(kfsw_table_dump(22, TABLE_DIRECTORY "/dumped.tbl", &entries));
-	zassert_equal(entries, 1U);
+	fixture_limit = 7U;
+	zassert_ok(kfsw_table_dump_with_report(fallible_set.table, TABLE_PATH, &dump));
+	zassert_equal(dump.entries, 2U);
+	zassert_equal(dump.skipped_apply, 1U);
+	zassert_equal(dump.skipped_type, 1U);
+	zassert_ok(kfsw_table_validate(TABLE_PATH, &report));
+	zassert_equal(report.accepted, dump.entries);
 	fixture_mode = 6;
-	zassert_ok(kfsw_table_load(TABLE_DIRECTORY "/dumped.tbl", &report));
-	zassert_equal(report.entries, 1U);
+	fixture_limit = 8U;
+	unsupported_value = -2;
+	zassert_ok(kfsw_table_load(TABLE_PATH, &report));
+	zassert_equal(report.accepted, dump.entries);
 	zassert_equal(fixture_mode, 5);
+	zassert_equal(fixture_limit, 7U);
+	zassert_equal(unsupported_value, -2);
+	zassert_equal(apply_calls, 0);
+}
+
+ZTEST(services_table, test_no_eligible_values_preserve_the_previous_dump)
+{
+	struct kfsw_table_dump_report dump;
+	struct kfsw_table_report report;
+
+	apply_calls = 0;
+	zassert_ok(kfsw_table_dump(FIXTURE_TABLE, TABLE_PATH, NULL));
+	zassert_equal(kfsw_table_dump_with_report(callback_set.table, TABLE_PATH, &dump), -ENOTSUP);
+	zassert_equal(dump.entries, 0U);
+	zassert_equal(dump.skipped_apply, 2U);
+	zassert_equal(dump.skipped_type, 0U);
+	zassert_equal(kfsw_table_dump_with_report(unsupported_set.table, TABLE_PATH, &dump),
+		      -ENOTSUP);
+	zassert_equal(dump.entries, 0U);
+	zassert_equal(dump.skipped_apply, 0U);
+	zassert_equal(dump.skipped_type, 1U);
+	zassert_equal(kfsw_table_dump_with_report(KFSW_TABLE_PARAM_TABLE_ID, TABLE_PATH, &dump),
+		      -ENOENT);
+	zassert_equal(dump.entries, 0U);
+	zassert_equal(dump.skipped_apply, 0U);
+	zassert_equal(dump.skipped_type, 0U);
+	zassert_ok(kfsw_table_validate(TABLE_PATH, &report));
+	zassert_equal(report.table, FIXTURE_TABLE);
 	zassert_equal(apply_calls, 0);
 }
 
@@ -711,7 +779,9 @@ static void table_before(void *fixture)
 static void *table_setup(void)
 {
 	const struct kfsw_param_definition_set *const sets[] = {
-		&fixture_set, &fallible_set, &text_set, &kfsw_table_param_definitions};
+		&fixture_set,     &fallible_set, &callback_set,
+		&unsupported_set, &text_set,     &kfsw_table_param_definitions,
+	};
 
 	erase_storage_partition();
 	zassert_ok(kfsw_storage_mount());

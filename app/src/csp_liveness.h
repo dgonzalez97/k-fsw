@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-/** Watch the CSP router with health. Call after the router and health start. */
+/** Start the probe after router startup and health registration opens. */
 int kfsw_csp_liveness_start(void);
 
 /** Probes attempted and probes that failed since start. */

@@ -1,11 +1,15 @@
+common:
+  tags: [unit, comms, csp, can]
+  platform_allow: [native_sim/native/64]
+  integration_platforms: [native_sim/native/64]
 tests:
-  kfsw.comms.can_tx:
-    tags:
-      - unit
-      - comms
-      - csp
-      - can
-    platform_allow:
-      - native_sim/native/64
-    integration_platforms:
-      - native_sim/native/64
+  kfsw.comms.can_tx: {}
+  kfsw.comms.can_lifecycle:
+    extra_args: CAN_LIFECYCLE=ON
+    extra_configs:
+      - CONFIG_KFSW_CSP_ROUTE_TABLE="3 CAN"
+  kfsw.comms.can_lifecycle.csp1:
+    extra_args: CAN_LIFECYCLE=ON
+    extra_configs:
+      - CONFIG_KFSW_CSP_ROUTE_TABLE="3 CAN"
+      - CONFIG_KFSW_CSP_VERSION_1=y

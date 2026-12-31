@@ -40,6 +40,10 @@ static size_t record_during_release_size;
 /* Fail writes after this many more bytes; negative never fails. */
 static ssize_t write_budget = -1;
 static bool rename_fails;
+static int32_t step_utc_s;
+static int64_t advance_mono_ms;
+static bool lose_clock;
+static bool fail_next_save;
 
 uint64_t __real_kfsw_time_monotonic_ms(void);
 ssize_t __real_fs_write(struct fs_file_t *file, const void *data, size_t size);
@@ -78,6 +82,19 @@ int __wrap_fs_rename(const char *from, const char *to)
 {
 	if (rename_fails) {
 		return -EIO;
+	}
+	/* Move the clocks once, as the RUNNING record reaches storage. */
+	if (strcmp(to, RECORD_PATH) == 0) {
+		utc_now += step_utc_s;
+		mono_offset_ms += advance_mono_ms;
+		if (lose_clock) {
+			clock_set = false;
+		}
+		rename_fails = fail_next_save;
+		step_utc_s = 0;
+		advance_mono_ms = 0;
+		lose_clock = false;
+		fail_next_save = false;
 	}
 	return __real_fs_rename(from, to);
 }
@@ -165,6 +182,10 @@ static void before(void *fixture)
 
 	write_budget = -1;
 	rename_fails = false;
+	step_utc_s = 0;
+	advance_mono_ms = 0;
+	lose_clock = false;
+	fail_next_save = false;
 	(void)kfsw_fbo_schedule_clear();
 	atomic_clear(&handler_calls);
 	record_during_release_size = 0U;
@@ -290,6 +311,115 @@ ZTEST(fbo_schedule_store, test_an_absolute_entry_missed_beyond_the_buffer_report
 	zassert_equal(atomic_get(&handler_calls), 0, "a missed entry ran late");
 }
 
+ZTEST(fbo_schedule_store, test_absolute_release_expires_while_saving)
+{
+	uint16_t index = add_absolute(START_UTC + 10, "count");
+	uint32_t overdues = read_status().overdues;
+
+	step_utc_s = (int32_t)kfsw_fbo_schedule_get_latency_s() + 1;
+	utc_now += 10;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(atomic_get(&handler_calls), 0);
+	zassert_equal(read_status().overdues, overdues + 1U);
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_OVERDUE);
+	zassert_equal(read_entry(index).released_utc, 0);
+	zassert_equal(read_entry(index).result, -ETIME);
+	zassert_ok(kfsw_fbo_schedule_reload());
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_OVERDUE);
+}
+
+ZTEST(fbo_schedule_store, test_relative_release_expires_while_saving)
+{
+	uint16_t index;
+
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0U, "count", &index));
+	advance_mono_ms = (int64_t)kfsw_fbo_schedule_get_latency_s() * MSEC_PER_SEC + 1;
+	mono_offset_ms += 10 * MSEC_PER_SEC;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(atomic_get(&handler_calls), 0);
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_OVERDUE);
+	zassert_equal(read_entry(index).result, -ETIME);
+}
+
+ZTEST(fbo_schedule_store, test_release_at_latency_limit_uses_current_utc)
+{
+	uint16_t index = add_absolute(START_UTC + 10, "count");
+
+	step_utc_s = (int32_t)kfsw_fbo_schedule_get_latency_s();
+	utc_now += 10;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(atomic_get(&handler_calls), 1);
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_COMPLETED);
+	zassert_equal(read_entry(index).released_utc, utc_now);
+}
+
+ZTEST(fbo_schedule_store, test_absolute_release_waits_again_after_clock_step_back)
+{
+	uint16_t index = add_absolute(START_UTC + 10, "count");
+
+	step_utc_s = -5;
+	utc_now += 10;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(atomic_get(&handler_calls), 0);
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_SCHEDULED);
+	zassert_equal(read_entry(index).released_utc, 0);
+	zassert_ok(kfsw_fbo_schedule_reload());
+	zassert_equal(read_entry(index).remaining_s, 5U);
+	utc_now += 5;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(atomic_get(&handler_calls), 1);
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_COMPLETED);
+}
+
+ZTEST(fbo_schedule_store, test_failed_deferral_cannot_replay_a_running_entry)
+{
+	uint16_t index = add_absolute(START_UTC + 10, "count");
+
+	lose_clock = true;
+	fail_next_save = true;
+	utc_now += 10;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(atomic_get(&handler_calls), 0);
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_FAILED);
+	zassert_equal(read_entry(index).result, -EIO);
+	zassert_equal(read_entry(index).command_status, KFSW_COMMAND_UNAVAILABLE);
+	zassert_equal(read_entry(index).released_utc, 0);
+	zassert_equal(read_status().last_error, -EIO);
+
+	rename_fails = false;
+	zassert_ok(kfsw_fbo_schedule_reload());
+	clock_set = true;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_FAILED);
+	zassert_equal(read_entry(index).command_status, KFSW_COMMAND_OUTCOME_UNKNOWN);
+	zassert_equal(atomic_get(&handler_calls), 0);
+}
+
+ZTEST(fbo_schedule_store, test_clock_loss_defers_only_the_absolute_release)
+{
+	uint16_t absolute = add_absolute(START_UTC + 10, "count");
+	uint16_t relative;
+
+	zassert_ok(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0U, "accept", &relative));
+	lose_clock = true;
+	utc_now += 11;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_false(read_status().clock_set);
+	zassert_equal(read_entry(absolute).status, KFSW_FBO_ENTRY_SCHEDULED);
+	zassert_equal(atomic_get(&handler_calls), 0);
+
+	mono_offset_ms += 10 * MSEC_PER_SEC;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(read_entry(relative).status, KFSW_FBO_ENTRY_COMPLETED);
+	zassert_equal(read_entry(relative).released_utc, 0);
+	zassert_equal(atomic_get(&handler_calls), 1);
+	zassert_ok(kfsw_fbo_schedule_reload());
+	clock_set = true;
+	k_sleep(K_MSEC(SWEEP_MS));
+	zassert_equal(read_entry(absolute).status, KFSW_FBO_ENTRY_COMPLETED);
+	zassert_equal(atomic_get(&handler_calls), 2);
+}
+
 /*
  * The reset comes while the released command is running. Its effect may have
  * happened, so after the reset it must never be released again.
@@ -329,6 +459,8 @@ ZTEST(fbo_schedule_store, test_a_release_that_cannot_be_saved_does_not_run)
 	zassert_equal(atomic_get(&handler_calls), 0, "a release ran with nothing saved first");
 	zassert_equal(read_entry(index).status, KFSW_FBO_ENTRY_FAILED);
 	zassert_equal(read_entry(index).result, -EIO);
+	zassert_equal(read_entry(index).command_status, KFSW_COMMAND_UNAVAILABLE);
+	zassert_equal(read_entry(index).released_utc, 0);
 }
 
 /* A relative entry is never released from the record, so it does not need it. */
@@ -480,6 +612,32 @@ ZTEST(fbo_schedule_store, test_a_record_of_another_version_is_ignored)
 
 	zassert_equal(kfsw_fbo_schedule_reload(), -EBADMSG, "another version was guessed at");
 	zassert_equal(read_status().entries, 0U);
+}
+
+static int add_by_command(const char *when)
+{
+	struct kfsw_command_result result;
+	const struct kfsw_command_arg args[] = {
+		{.type = KFSW_COMMAND_TYPE_TEXT, .value.text = when},
+		{.type = KFSW_COMMAND_TYPE_U32, .value.u32 = 0U},
+		{.type = KFSW_COMMAND_TYPE_TEXT, .value.text = "count"},
+	};
+
+	(void)kfsw_command_invoke("fbo_sched_add", args, ARRAY_SIZE(args), &result);
+	return result.status;
+}
+
+/* One sign and then digits: ++5 is a typing error, not 5. */
+ZTEST(fbo_schedule_store, test_a_malformed_release_time_is_refused)
+{
+	const char *const malformed[] = {"++5", "@+5", "+ 5", "@-5", "+", "+5s"};
+
+	for (size_t index = 0U; index < ARRAY_SIZE(malformed); index++) {
+		zexpect_equal(add_by_command(malformed[index]), KFSW_COMMAND_INVALID_ARGUMENT,
+			      "'%s' was accepted", malformed[index]);
+	}
+	zassert_equal(read_status().entries, 0U);
+	zassert_equal(add_by_command("+5"), KFSW_COMMAND_OK);
 }
 
 ZTEST_SUITE(fbo_schedule_store, NULL, setup, before, after, NULL);

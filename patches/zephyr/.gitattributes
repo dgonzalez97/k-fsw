@@ -1,0 +1,2 @@
+# Preserve whitespace in patch context lines.
+*.patch -whitespace

@@ -13,5 +13,11 @@ list(APPEND ZEPHYR_EXTRA_MODULES
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(kfsw_services_command_tests LANGUAGES C)
 
-target_sources(app PRIVATE src/main.c)
+if(COMMAND_REGISTRY_TEST)
+    target_sources(app PRIVATE src/registry.c)
+    target_compile_options(kfsw_services PRIVATE -fno-builtin-memchr)
+    zephyr_link_libraries(-Wl,--wrap=memchr)
+else()
+    target_sources(app PRIVATE src/main.c)
+endif()
 target_link_libraries(app PRIVATE kfsw::services)

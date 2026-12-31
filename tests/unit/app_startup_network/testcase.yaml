@@ -1,0 +1,8 @@
+common:
+  tags: [unit, boot, csp]
+  platform_allow: [native_sim/native/64]
+  integration_platforms: [native_sim/native/64]
+tests:
+  kfsw.app.startup.network: {}
+  kfsw.app.startup.network.can:
+    extra_args: TEST_STARTUP_CAN=ON

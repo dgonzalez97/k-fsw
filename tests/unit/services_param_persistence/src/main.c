@@ -318,6 +318,19 @@ static void seed_migration(uint32_t number, const char *text)
 
 static void *persistence_setup(void)
 {
+	static uint64_t counter;
+	static struct kfsw_param_definition wide = {
+		.type = KFSW_PARAM_U64,
+		.flags = KFSW_PARAM_FLAG_PERSISTENT,
+		.name = "wide_counter",
+		.value = &counter,
+	};
+	static const struct kfsw_param_definition_set wide_set = {
+		.table = 22U,
+		.name = "wide",
+		.definitions = &wide,
+		.count = 1U,
+	};
 	const struct kfsw_param_definition_set *const parameter_sets[] = {
 		&kfsw_log_param_definitions,
 		&kfsw_test_param_definitions,
@@ -325,7 +338,13 @@ static void *persistence_setup(void)
 		&kfsw_param_param_definitions,
 		/* The current schema the v1.2.3 fixture is loaded into. */
 		&migration_current_set,
+		&wide_set,
 	};
+
+	/* KPAR v1 has no 64-bit type. The owner may still keep its own counter. */
+	zassert_equal(kfsw_param_init(parameter_sets, ARRAY_SIZE(parameter_sets)), -ENOTSUP);
+	zassert_false(kfsw_param_is_initialized());
+	wide.flags |= KFSW_PARAM_FLAG_OWNER_STORE;
 
 	erase_storage_partition();
 	zassert_ok(kfsw_storage_init(), "storage init failed");
@@ -466,6 +485,7 @@ ZTEST(param_persistence, test_read_only_parameter_is_excluded)
 		      "read-only test parameter was persisted");
 	zassert_not_equal(find_snapshot_entry("log_level", size), SIZE_MAX,
 			  "persistent log level is absent");
+	zassert_equal(find_snapshot_entry("wide_counter", size), SIZE_MAX);
 }
 
 ZTEST(param_persistence, test_crc_and_truncation_are_rejected_without_changes)
@@ -649,13 +669,25 @@ ZTEST(param_persistence, test_a_table_nobody_registered_is_refused)
 		      "a NULL destination was accepted");
 }
 
-/* A table with no saved values reports zero. */
-ZTEST(param_persistence, test_a_table_that_keeps_nothing_still_counts)
+ZTEST(param_persistence, test_snapshot_count_excludes_owner_storage)
 {
+	struct kfsw_param_stats stats;
+	struct kfsw_param_value sampled;
 	uint16_t kept = 1U;
 
-	zassert_ok(kfsw_param_persist_table_count(KFSW_LOG_PARAM_TABLE_ID, &kept),
-		   "a registered table could not be counted");
+	/* The wide counter in table 22 is saved by its owner. */
+	zassert_ok(kfsw_param_persist_table_count(22U, &kept));
+	zassert_equal(kept, 0U);
+	zassert_ok(kfsw_param_persist_table_count(KFSW_LOG_PARAM_TABLE_ID, &kept));
+	zassert_true(kept > 0U, "log_level belongs to the snapshot");
+
+	/* m_owner and wide_counter survive reset outside the shared file. */
+	zassert_ok(kfsw_param_persist_save());
+	zassert_true(read_snapshot() >= SNAPSHOT_HEADER_SIZE);
+	zassert_ok(kfsw_param_get_stats(&stats));
+	zassert_equal(stats.persistent, sys_get_be16(&snapshot[12]) + 2U);
+	zassert_ok(kfsw_param_get("param_persistent", &sampled));
+	zassert_equal(sampled.scalar.u16, stats.persistent);
 }
 
 ZTEST(param_persistence, test_the_budget_is_readable)
@@ -694,6 +726,76 @@ ZTEST(param_persistence, test_a_persistent_value_is_written_without_being_asked)
 	zassert_ok(kfsw_param_get("log_level", &value));
 	zassert_equal(value.scalar.u8, 4U,
 		      "a value marked persistent did not reach flash on its own");
+}
+
+static K_THREAD_STACK_DEFINE(worker_stack, 2048);
+static struct k_thread worker_thread;
+static K_SEM_DEFINE(autosave_reading, 0, 1);
+static K_SEM_DEFINE(autosave_read, 0, 1);
+
+static void read_autosave(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	k_sem_give(&autosave_reading);
+	(void)kfsw_param_autosave_enabled();
+	k_sem_give(&autosave_read);
+}
+
+ZTEST(param_persistence, test_autosave_read_waits_for_table_writer)
+{
+	kfsw_param_table_lock();
+	k_thread_create(&worker_thread, worker_stack, K_THREAD_STACK_SIZEOF(worker_stack),
+			read_autosave, NULL, NULL, NULL, 1, 0, K_NO_WAIT);
+	int started = k_sem_take(&autosave_reading, K_SECONDS(1));
+	int early = k_sem_take(&autosave_read, K_MSEC(10));
+
+	kfsw_param_table_unlock();
+	zassert_ok(k_thread_join(&worker_thread, K_SECONDS(1)));
+	zassert_ok(started);
+	zassert_equal(early, -EAGAIN, "read the setting during an unfinished table update");
+	zassert_ok(k_sem_take(&autosave_read, K_NO_WAIT));
+}
+
+static void save_snapshot(void *result, void *b, void *c)
+{
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	*(int *)result = kfsw_param_persist_save();
+}
+
+ZTEST(param_persistence, test_concurrent_writers_count_each_save_once)
+{
+	struct kfsw_param_stats before;
+	struct kfsw_param_stats after;
+	int other = -EINPROGRESS;
+
+	zassert_ok(kfsw_param_get_stats(&before));
+	k_thread_create(&worker_thread, worker_stack, K_THREAD_STACK_SIZEOF(worker_stack),
+			save_snapshot, &other, NULL, NULL, 1, 0, K_NO_WAIT);
+	int local = kfsw_param_persist_save();
+
+	zassert_ok(k_thread_join(&worker_thread, K_SECONDS(1)));
+	zassert_ok(local);
+	zassert_ok(other);
+	zassert_ok(kfsw_param_get_stats(&after));
+	zassert_equal(after.saves, before.saves + 2U);
+}
+
+ZTEST(param_persistence, test_owner_store_write_skips_snapshot)
+{
+	struct kfsw_param_stats before;
+	struct kfsw_param_stats after;
+
+	zassert_true(kfsw_param_autosave_enabled());
+	zassert_ok(kfsw_param_get_stats(&before));
+	set_u32("m_owner", 901U);
+	zassert_equal(get_u32("m_owner"), 901U);
+	zassert_ok(kfsw_param_get_stats(&after));
+	zassert_equal(after.saves, before.saves);
+	zassert_equal(after.save_failures, before.save_failures);
+	zassert_equal(kfsw_param_persist_load(), -ENOENT);
 }
 
 /*
@@ -809,13 +911,20 @@ static bool find_volatile_writable(const struct kfsw_param_info *info, void *con
 ZTEST(param_persistence, test_a_remote_persistent_write_is_reported_for_saving)
 {
 	struct kfsw_param_info info;
+	struct kfsw_param_info owner;
 	uint16_t volatile_id = 0U;
 
 	(void)kfsw_param_take_persistent_accepted();
 
+	zassert_ok(kfsw_param_get_info("m_owner", &owner));
+	kfsw_param_value_accepted(owner.id);
+	zassert_false(kfsw_param_take_persistent_accepted());
+
 	zassert_ok(kfsw_param_get_info("log_level", &info));
 	zassert_true((info.flags & KFSW_PARAM_FLAG_PERSISTENT) != 0U);
 	kfsw_param_value_accepted(info.id);
+	/* A later owner-managed write must leave the pending snapshot intact. */
+	kfsw_param_value_accepted(owner.id);
 	zassert_true(kfsw_param_take_persistent_accepted(),
 		     "a remote write of a persistent value was not reported for saving");
 	zassert_false(kfsw_param_take_persistent_accepted(), "the report was not cleared");

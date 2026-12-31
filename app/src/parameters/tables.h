@@ -1,8 +1,15 @@
 #ifndef KFSW_APP_PARAMETERS_TABLES_H
 #define KFSW_APP_PARAMETERS_TABLES_H
 
-#include <stdbool.h>
+#include <stdint.h>
 
+#if CONFIG_KFSW_HEALTH
+#define KFSW_APP_REPORT_MS_DEFAULT (CONFIG_KFSW_APP_HEALTH_DEADLINE_MS / 4U)
+#else
+#define KFSW_APP_REPORT_MS_DEFAULT 1000U
+#endif
+
+#if CONFIG_KFSW_PARAM
 #include <kfsw/services/parameter.h>
 
 /**
@@ -59,7 +66,13 @@ extern const struct kfsw_param_definition_set kfsw_watchdog_param_definitions;
 /** Boot delay in milliseconds read from table 2, applied before services start. */
 uint16_t kfsw_system_boot_delay_ms(void);
 
-/** Application health reporting period in milliseconds, read from table 2. */
+/** Current health reporting period, available without taking the parameter lock. */
 uint16_t kfsw_system_app_report_ms(void);
+#else
+static inline uint16_t kfsw_system_app_report_ms(void)
+{
+	return KFSW_APP_REPORT_MS_DEFAULT;
+}
+#endif
 
 #endif

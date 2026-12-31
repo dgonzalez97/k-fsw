@@ -106,7 +106,7 @@ static const struct kfsw_command_definition_set valid_set = {
 	.count = ARRAY_SIZE(valid_commands),
 };
 
-static void *command_setup(void)
+static void *setup(void)
 {
 	const struct kfsw_command_definition_set *const sets[] = {&valid_set};
 
@@ -114,49 +114,28 @@ static void *command_setup(void)
 	return NULL;
 }
 
-ZTEST(services_command, test_registry_rejects_duplicates_and_bad_definitions)
+ZTEST(services_command, test_second_init_cannot_hide_or_replace_commands)
 {
-	static const struct kfsw_command_definition duplicate_id[] = {
-		{.id = 1U, .name = "a", .handler = handler_ok},
-		{.id = 1U, .name = "b", .handler = handler_ok},
+	static const struct kfsw_command_definition replacement = {
+		.id = 1U,
+		.name = "noop",
+		.handler = handler_silent_failure,
 	};
-	static const struct kfsw_command_definition duplicate_name[] = {
-		{.id = 1U, .name = "a", .handler = handler_ok},
-		{.id = 2U, .name = "a", .handler = handler_ok},
-	};
-	static const struct kfsw_command_definition no_handler[] = {
-		{.id = 1U, .name = "a"},
-	};
-	static const struct kfsw_command_definition too_many_args[] = {
-		{.id = 1U,
-		 .name = "a",
-		 .arg_count = KFSW_COMMAND_MAX_ARGS + 1U,
-		 .arg_types = one_u32,
-		 .handler = handler_ok},
-	};
-	static const struct kfsw_command_definition missing_types[] = {
-		{.id = 1U, .name = "a", .arg_count = 1U, .handler = handler_ok},
-	};
-	const struct kfsw_command_definition_set sets[] = {
-		{.commands = duplicate_id, .count = ARRAY_SIZE(duplicate_id)},
-		{.commands = duplicate_name, .count = ARRAY_SIZE(duplicate_name)},
-		{.commands = no_handler, .count = ARRAY_SIZE(no_handler)},
-		{.commands = too_many_args, .count = ARRAY_SIZE(too_many_args)},
-		{.commands = missing_types, .count = ARRAY_SIZE(missing_types)},
-	};
-	const int expected[] = {-EEXIST, -EEXIST, -EINVAL, -E2BIG, -EINVAL};
+	const struct kfsw_command_definition_set set = {.commands = &replacement, .count = 1U};
+	const struct kfsw_command_definition_set *const sets[] = {&set};
+	struct kfsw_command_result result;
+	struct kfsw_command_info info;
+	struct kfsw_command_stats stats;
 
-	for (size_t index = 0U; index < ARRAY_SIZE(sets); index++) {
-		const struct kfsw_command_definition_set *const one[] = {&sets[index]};
-
-		zassert_equal(kfsw_command_init(one, 1U), expected[index],
-			      "set %zu was not rejected as expected", index);
-		zassert_false(kfsw_command_is_initialized(),
-			      "a rejected set must not leave the registry usable");
-	}
-
-	/* Restore a working registry for the remaining cases. */
-	(void)command_setup();
+	zassert_equal(kfsw_command_init(sets, ARRAY_SIZE(sets)), -EALREADY);
+	zassert_equal(kfsw_command_init(NULL, 1U), -EALREADY);
+	zassert_true(kfsw_command_is_initialized());
+	zassert_ok(kfsw_command_get_stats(&stats));
+	zassert_equal(stats.registered, ARRAY_SIZE(valid_commands));
+	zassert_ok(kfsw_command_find("takes_text", &info));
+	zassert_equal(info.id, 3U);
+	zassert_ok(kfsw_command_invoke_id(1U, NULL, 0U, NULL, &result));
+	zassert_equal(strcmp(result.detail, "done"), 0);
 }
 
 ZTEST(services_command, test_invoke_by_name_and_id_reach_the_same_handler)
@@ -226,8 +205,11 @@ ZTEST(services_command, test_unknown_command_and_silent_handler_failure)
 ZTEST(services_command, test_lookup_and_enumeration)
 {
 	struct kfsw_command_info info;
+	struct kfsw_command_stats stats;
 	size_t seen = 0U;
 
+	zassert_ok(kfsw_command_get_stats(&stats));
+	zassert_equal(stats.registered, ARRAY_SIZE(valid_commands));
 	zassert_ok(kfsw_command_find("takes_u32", &info));
 	zassert_equal(info.id, 2U);
 	zassert_equal(info.arg_count, 1U);
@@ -247,4 +229,4 @@ ZTEST(services_command, test_null_arguments_are_rejected)
 	zassert_equal(kfsw_command_find(NULL, NULL), -EINVAL);
 }
 
-ZTEST_SUITE(services_command, NULL, command_setup, NULL, NULL, NULL);
+ZTEST_SUITE(services_command, NULL, setup, NULL, NULL, NULL);

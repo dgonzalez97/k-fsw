@@ -145,7 +145,102 @@ ZTEST(services_param_strings, test_a_string_of_the_wrong_type_is_refused)
 	zassert_equal(kfsw_param_set("text", &value), -EMSGSIZE);
 }
 
+ZTEST(services_param_strings, test_string_length_is_checked_before_the_owner)
+{
+	struct kfsw_param_value value = {.type = KFSW_PARAM_STRING, .size = 2U, .text = "no"};
+	const int before = refusals;
+
+	zassert_equal(kfsw_param_set("guarded", &value), -EMSGSIZE);
+	value.size = 4U;
+	zassert_equal(kfsw_param_set("guarded", &value), -EMSGSIZE);
+	zassert_equal(refusals, before);
+	zassert_str_equal(refuse_storage, "");
+}
+
+ZTEST(services_param_strings, test_unsigned_text_rejects_a_minus_after_whitespace)
+{
+	struct kfsw_param_value value = {.type = KFSW_PARAM_U64};
+
+	zassert_ok(kfsw_param_parse_text(" +42", &value));
+	zassert_equal(kfsw_param_parse_text(" \t-1", &value), -ERANGE);
+	zassert_equal(kfsw_param_parse_text("-0", &value), -ERANGE);
+	zassert_equal(value.scalar.u64, 42U);
+
+	value.type = KFSW_PARAM_X8;
+	zassert_equal(kfsw_param_parse_text(" -0xffffffffffffffff", &value), -ERANGE);
+	value.type = KFSW_PARAM_I8;
+	zassert_ok(kfsw_param_parse_text(" -1", &value));
+	zassert_equal(value.scalar.i8, -1);
+}
+
+ZTEST(services_param_strings, test_integer_range_errors_leave_the_scalar_unchanged)
+{
+	struct kfsw_param_value value = {.type = KFSW_PARAM_U64};
+
+	zassert_ok(kfsw_param_parse_text("18446744073709551615", &value));
+	zassert_equal(value.scalar.u64, UINT64_MAX);
+	zassert_equal(kfsw_param_parse_text("18446744073709551616", &value), -ERANGE);
+	zassert_equal(kfsw_param_parse_text("18446744073709551616x", &value), -EINVAL);
+	zassert_equal(value.scalar.u64, UINT64_MAX);
+
+	value.type = KFSW_PARAM_I64;
+	zassert_ok(kfsw_param_parse_text("-9223372036854775808", &value));
+	zassert_equal(value.scalar.i64, INT64_MIN);
+	zassert_equal(kfsw_param_parse_text("-9223372036854775809", &value), -ERANGE);
+	zassert_equal(kfsw_param_parse_text("9223372036854775808", &value), -ERANGE);
+	zassert_equal(value.scalar.i64, INT64_MIN);
+}
+
+#if CONFIG_KFSW_PARAM_FLOAT
+ZTEST(services_param_strings, test_floating_range_errors_leave_the_scalar_unchanged)
+{
+	struct kfsw_param_value value = {.type = KFSW_PARAM_FLOAT};
+
+	zassert_ok(kfsw_param_parse_text("1.5", &value));
+	zassert_equal(kfsw_param_parse_text("1e500", &value), -ERANGE);
+	zassert_equal(kfsw_param_parse_text("1e500x", &value), -EINVAL);
+	zassert_equal(value.scalar.f32, 1.5f);
+
+	value.type = KFSW_PARAM_DOUBLE;
+	zassert_ok(kfsw_param_parse_text("-3.5", &value));
+	zassert_equal(kfsw_param_parse_text("-1e500", &value), -ERANGE);
+	zassert_equal(value.scalar.f64, -3.5);
+}
+#endif
+
 /* ----------------------------------------------------------------- arrays */
+
+ZTEST(services_param_strings, test_byte_text_rejects_negative_elements)
+{
+	struct kfsw_param_value value = {.type = KFSW_PARAM_DATA};
+
+	zassert_ok(kfsw_param_parse_text("0, +0xff", &value));
+	zassert_equal(value.size, 2U);
+	zassert_equal(value.bytes[1], UINT8_MAX);
+	zassert_equal(kfsw_param_parse_text("-0,1", &value), -EINVAL);
+	zassert_equal(kfsw_param_parse_text("1, \t-0", &value), -EINVAL);
+	/* Negating ULONG_MAX yields 1 on each native word size. */
+	zassert_equal(kfsw_param_parse_text("1,-4294967295", &value), -EINVAL);
+	zassert_equal(kfsw_param_parse_text("1,-18446744073709551615", &value), -EINVAL);
+}
+
+ZTEST(services_param_strings, test_array_text_must_fit_in_full)
+{
+	struct kfsw_param_value value = {.type = KFSW_PARAM_DATA};
+	char list[2U * (KFSW_PARAM_STRING_MAX + 1U)];
+
+	for (size_t i = 0U; i < sizeof(value.bytes); i++) {
+		list[2U * i] = '1';
+		list[2U * i + 1U] = ',';
+	}
+	list[sizeof(list) - 3U] = '\0';
+	zassert_ok(kfsw_param_parse_text(list, &value));
+	zassert_equal(value.size, sizeof(value.bytes));
+	strcpy(&list[sizeof(list) - 3U], ",2");
+	zassert_equal(kfsw_param_parse_text(list, &value), -EMSGSIZE);
+	zassert_equal(kfsw_param_parse_text("1,2,", &value), -EINVAL);
+	zassert_equal(kfsw_param_parse_text("1,,2", &value), -EINVAL);
+}
 
 ZTEST(services_param_strings, test_an_array_is_written_whole_or_not_at_all)
 {

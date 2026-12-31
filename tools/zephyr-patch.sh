@@ -68,13 +68,21 @@ apply_patch()
 	echo "Zephyr $patch_name patch applied."
 }
 
-for patch_name in 'shell Tab help' 'ZMS close error'; do
-	if [[ "$patch_name" == 'shell Tab help' ]]; then
+verify_storage()
+{
+	cmake -DZEPHYR_BASE="$zephyr_dir" -DKFSW_STORAGE_BACKEND="$backend" \
+		-DKFSW_ACCEPT_PRISTINE="$1" -P "$repo_dir/cmake/verify-storage.cmake"
+}
+
+for backend in shell zms nvs; do
+	if [[ "$backend" == shell ]]; then
+		patch_name='shell Tab help'
 		source_file=subsys/shell/shell.c
 		patch_file="$repo_dir/patches/zephyr/shell-tab-help.patch"
 	else
-		source_file=subsys/kvss/zms/zms.c
-		patch_file="$repo_dir/patches/zephyr/zms-close-error.patch"
+		patch_name="${backend^^} close error"
+		source_file="subsys/kvss/$backend/$backend.c"
+		patch_file="$repo_dir/patches/zephyr/$backend-close-error.patch"
 	fi
 	if [[ ! -f "$zephyr_dir/$source_file" || ! -r "$zephyr_dir/$source_file" ]]; then
 		echo "ERROR: Zephyr ${patch_name%% *} source not found or unreadable: $zephyr_dir/$source_file" >&2
@@ -84,21 +92,11 @@ for patch_name in 'shell Tab help' 'ZMS close error'; do
 		echo "ERROR: Cannot read $patch_file" >&2
 		exit 1
 	fi
-	if [[ "$patch_name" == 'ZMS close error' ]]; then
-		if [[ ! -r "$zephyr_dir/VERSION" ]] ||
-		   [[ "$(sha256sum "$zephyr_dir/VERSION" | cut -d ' ' -f 1)" != \
-		      fd6ba7636a003973a983412c2906173dc45ce3ba62386e407b212f9a5736ce01 ]]; then
-			echo 'ERROR: ZMS close error patch requires pinned Zephyr v4.4.0.' >&2
-			exit 1
-		fi
-		# Exact v4.4.0 preimage or the approved correction; no rebasing.
-		read -r digest _ < <(sha256sum "$zephyr_dir/$source_file")
-		case "$digest" in
-			c724ccbe51ee412d72f098cdf6a44f97f9224df0454c36a7d9c94919cadd9c0d|20a253c5eee0f7f48bc6edbb152d079e13caf2dc92416d6e7a7e49462e47da97) ;;
-			*)
-				echo "ERROR: $zephyr_dir/$source_file conflicts with the pinned Zephyr ZMS close error patch." >&2
-				exit 1 ;;
-		esac
+	if [[ "$backend" != shell ]]; then
+		verify_storage ON
 	fi
 	apply_patch
+	if [[ "$backend" != shell ]]; then
+		verify_storage OFF
+	fi
 done

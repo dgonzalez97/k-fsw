@@ -1,0 +1,29 @@
+--- a/subsys/kvss/nvs/nvs.c
++++ b/subsys/kvss/nvs/nvs.c
+@@ -697,7 +697,9 @@
+ static int nvs_sector_close(struct nvs_fs *fs)
+ {
+ 	struct nvs_ate close_ate;
++	uint32_t previous = fs->ate_wra;
+ 	size_t ate_size;
++	int rc;
+ 
+ 	ate_size = nvs_al_size(fs, sizeof(struct nvs_ate));
+ 
+@@ -711,7 +713,15 @@
+ 
+ 	nvs_ate_crc8_update(&close_ate);
+ 
+-	(void)nvs_flash_ate_wrt(fs, &close_ate);
++	rc = nvs_flash_ate_wrt(fs, &close_ate);
++	if (rc) {
++		/* GC must never erase a sector whose close marker was refused.
++		 * Rebuild the cursors on mount in case the marker was partially written.
++		 */
++		fs->ate_wra = previous;
++		fs->ready = false;
++		return rc;
++	}
+ 
+ 	nvs_sector_advance(fs, &fs->ate_wra);
+ 

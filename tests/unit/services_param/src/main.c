@@ -187,6 +187,25 @@ ZTEST(services_param, test_kfsw_parameter_lifecycle)
 		&applied_persistent_table,
 	};
 
+	static char oversized[KFSW_PARAM_STRING_MAX + 1U];
+	static char storage[KFSW_PARAM_STRING_MAX];
+	static const struct kfsw_param_definition bad_default = {
+		.type = KFSW_PARAM_STRING,
+		.capacity = sizeof(storage),
+		.name = "oversized",
+		.value = storage,
+		.default_text = oversized,
+	};
+	const struct kfsw_param_definition_set invalid = {
+		.table = KFSW_PARAM_TABLE_CORE_FIRST,
+		.name = "invalid",
+		.definitions = &bad_default,
+		.count = 1U,
+	};
+	const struct kfsw_param_definition_set *const oversized_sets[] = {&invalid};
+
+	memset(oversized, 'x', sizeof(oversized) - 1U);
+	zassert_equal(kfsw_param_init(oversized_sets, 1U), -ERANGE);
 	zassert_false(kfsw_param_is_initialized());
 	zassert_equal(kfsw_param_get("test_u32", &value), -EACCES);
 	zassert_equal(kfsw_param_set("test_u32", &value), -EACCES);

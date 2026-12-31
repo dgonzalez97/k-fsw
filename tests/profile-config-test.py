@@ -3,6 +3,7 @@
 
 import json
 from pathlib import Path
+import runpy
 import struct
 import subprocess
 import sys
@@ -286,6 +287,16 @@ class ProfileConfig(unittest.TestCase):
         self.assert_failure('PROFILE CONFIG: FAIL', raw_spec='{')
 
 
+class CommandTickets(unittest.TestCase):
+    def test_pico_w_keeps_commands_without_tickets(self):
+        # CSPRNG_NEEDED requests entropy, but this RP2040 target has no
+        # driver to enable CSPRNG_ENABLED. Ticket allocation returns ENOTSUP.
+        configuration = runpy.run_path(str(TOOL))['configuration']
+        board = configuration(REPO / 'app/boards/rpi_pico_rp2040_w.conf')
+        self.assertEqual(board.get('CONFIG_KFSW_COMMAND_CSP'), 'y')
+        self.assertEqual(board.get('CONFIG_KFSW_COMMAND_RETRY'), 'n')
+
+
 class AuthorityIsolation(unittest.TestCase):
     def test_node_17_is_only_trusted_by_can_bench(self):
         fragment = REPO / 'tests/hil/fwu/can-authority.conf'
@@ -295,8 +306,9 @@ class AuthorityIsolation(unittest.TestCase):
         self.assertIn('flight_conf="$flight_conf;$fixtures/can-authority.conf"', script)
         for path in (REPO / 'config/profiles').glob('*.conf'):
             self.assertNotIn('17@', path.read_text(), str(path))
-        kconfig = (REPO.parent / 'kfsw-services/Kconfig').read_text()
-        self.assertNotIn('17@', kconfig)
+        services = REPO.parent / 'kfsw-services'
+        for path in services.glob('Kconfig*'):
+            self.assertNotIn('17@', path.read_text(), str(path))
 
 
 if __name__ == '__main__':

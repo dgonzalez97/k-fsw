@@ -2,11 +2,13 @@
 """Test release evidence orchestration with synthetic build artifacts."""
 
 import importlib.util
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -18,6 +20,32 @@ spec.loader.exec_module(release)
 
 
 class SourceValidation(unittest.TestCase):
+    def test_freeze_and_check_west_pins_and_tags(self):
+        commit = 'a' * 40
+        project = SimpleNamespace(name='dep', path='dep', url='fixture', abspath='/fixture/dep')
+        for revision in (commit, commit.upper(), 'v4.4.0'):
+            project.revision = revision
+            with self.subTest(revision=revision), patch.object(release, 'projects', return_value=[project]), \
+                    patch.object(release, 'run', return_value=commit), patch.object(release, 'clean_source'), \
+                    patch.dict(release.os.environ, {'KFSW_RELEASE_SOURCE': commit}), \
+                    patch.object(sys, 'argv', ['release.py', 'freeze']), patch.object(sys, 'stdout', StringIO()) as out:
+                release.main()
+                frozen = release.yaml.safe_load(out.getvalue())
+                self.assertEqual(release.source_state(frozen), {'k-fsw': commit, 'dep': commit})
+
+    def test_wrong_checkout_cannot_be_frozen_or_approved_by_a_matching_snapshot(self):
+        head = 'b' * 40
+        project = SimpleNamespace(name='dep', path='dep', url='fixture', abspath='/fixture/dep', revision='a' * 40)
+        frozen = {'manifest': {'projects': [{'name': 'dep', 'path': 'dep', 'url': 'fixture', 'revision': head}]}}
+        with patch.object(release, 'projects', return_value=[project]), \
+                patch.object(release, 'run', return_value=head), patch.object(release, 'clean_source'), \
+                patch.dict(release.os.environ, {'KFSW_RELEASE_SOURCE': head}), \
+                patch.object(sys, 'argv', ['release.py', 'freeze']):
+            with self.assertRaisesRegex(ValueError, 'dep: .*west pin'):
+                release.main()
+            with self.assertRaisesRegex(ValueError, 'dep: .*west pin'):
+                release.source_state(frozen)
+
     def test_nul_filenames_and_explicit_untracked_outputs(self):
         output = 'release/manifest-v2.json'
         for staged, untracked, allowed, valid in (
@@ -65,7 +93,7 @@ class ReleaseEvidence(unittest.TestCase):
         self.missing_config = False
         for name, value in (
                 ('check_inputs', self.inputs), ('run', 'v1.0.0'),
-                ('verify_build', 'b' * 64), ('build_recovery', None)):
+                ('verify_build', 'b' * 64)):
             mocked = patch.object(release, name, return_value=value)
             setattr(self, name, mocked.start())
             self.addCleanup(mocked.stop)
@@ -79,7 +107,8 @@ class ReleaseEvidence(unittest.TestCase):
     def build(self, *args, **kwargs):
         if self.build_failure:
             raise subprocess.CalledProcessError(1, args[0])
-        self.make_build(Path(kwargs['env']['KFSW_BUILD_DIR']))
+        directory = 'KFSW_GOLDEN_BUILD_DIR' if Path(args[0][1]).name == 'golden.sh' else 'KFSW_BUILD_DIR'
+        self.make_build(Path(kwargs['env'][directory]))
 
     def make_build(self, build):
         for part in ('app', 'mcuboot'):
@@ -115,9 +144,9 @@ class ReleaseEvidence(unittest.TestCase):
         self.assertIn('app/.config', bundle['artifacts'])
         self.assertNotIn('current_check', bundle)
 
-    def assert_failed(self, stage, error=ValueError):
+    def assert_failed(self, stage, error=ValueError, target='fixture'):
         with self.assertRaises(error):
-            release.build_release(self.output, 'fixture')
+            release.build_release(self.output, target)
         bundle = self.bundle()
         self.assertEqual(bundle['status'], 'FAIL')
         self.assertEqual(bundle['results'][stage], 'FAIL')
@@ -152,16 +181,24 @@ class ReleaseEvidence(unittest.TestCase):
         self.assert_failed('final_inputs')
 
     def test_recovery_configuration(self):
-        def recovery(output, target, env):
-            build = output / 'build-golden'
-            self.make_build(build)
-            return build / 'app/zephyr/zephyr.signed.bin'
-        self.build_recovery.side_effect = recovery
-        release.build_release(self.output, 'fixture')
+        release.build_release(self.output, 'nucleo_l496zg')
+        self.verify_build.assert_called_with(self.output / 'build-golden', self.inputs)
         bundle = self.bundle()
         self.assertEqual(bundle['results']['recovery'], 'PASS')
         self.assertIn('build-golden', bundle['configuration_sha256'])
         self.assertIn(bundle['recovery_image'], bundle['artifacts'])
+
+    def test_missing_l496_profile_cannot_skip_recovery(self):
+        with patch.object(release, 'REPO', self.root):
+            bundle = self.assert_failed('recovery', target='nucleo_l496zg')
+        self.assertIn('nucleo-golden.conf', bundle['error'])
+
+    def test_recovery_verification_failure_stops_packaging(self):
+        self.verify_build.side_effect = ['b' * 64, 'b' * 64, ValueError('bad recovery signature')]
+        bundle = self.assert_failed('recovery', target='nucleo_l496zg')
+        self.assertIn('bad recovery signature', bundle['error'])
+        self.assertEqual(bundle['results']['final_inputs'], 'NOT RUN')
+        self.assertNotIn('kfsw-nucleo_l496zg-recovery.signed.bin', bundle['artifacts'])
 
     def test_invalid_requirements(self):
         with patch.object(release, 'load_requirements', side_effect=ValueError('bad requirements')):

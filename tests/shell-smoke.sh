@@ -159,7 +159,7 @@ expected_output=(
     'Revisions: app:'
     ' comms:'
     ' mod:'
-    'Zephyr: 4.4.0'
+    'Zephyr: 4.4.3'
     'Board: native_sim/native/64'
     'UART transport'
     'device: uart_1'
