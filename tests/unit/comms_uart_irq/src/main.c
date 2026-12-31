@@ -511,6 +511,20 @@ ZTEST(comms_uart_irq, test_invalid_size_is_rejected)
 	zassert_equal(hardware[0].wire_length, 0U);
 }
 
+ZTEST(comms_uart_irq, test_kiss_tx_rejects_missing_crc_space_before_first_byte)
+{
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+	int free_before = csp_buffer_remaining();
+	csp_packet_t *out = packet(CSP_BUFFER_SIZE - 3U);
+
+	zassert_equal(csp_kiss_tx(&reference_iface, 8, out, 1), CSP_ERR_TX);
+	zassert_equal(reference_length, 0);
+	zassert_equal(csp_buffer_remaining(), free_before - 1);
+	csp_buffer_free(out);
+	zassert_equal(csp_buffer_remaining(), free_before);
+}
+
 static void hold_encoder(void *unused1, void *unused2, void *unused3)
 {
 	ARG_UNUSED(unused1);
@@ -881,6 +895,43 @@ ZTEST(comms_uart_irq, test_frame_after_an_empty_or_cut_frame_is_kept)
 	__real_csp_kiss_rx(&interfaces[0], reference, reference_length, NULL);
 	zassert_equal(decoded_packets, 2, "lost the frame after a cut one");
 	zassert_equal(interfaces[0].frame, 1);
+}
+
+ZTEST(comms_uart_irq, test_shared_delimiter_after_partial_or_complete_frame)
+{
+	static const uint8_t empty[] = {0xc0, 0x00, 0xc0};
+	static const uint8_t short_id[] = {0xc0, 0x00, 0x11, 0xc0};
+	static const uint8_t cut[] = {0xc0, 0x00, 0x11, 0xdb, 0xc0};
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+	int free_before = csp_buffer_remaining();
+
+	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(32), 1));
+	const struct {
+		const uint8_t *bytes;
+		size_t length;
+		size_t packets;
+		uint32_t errors;
+	} cases[] = {{empty, sizeof(empty), 1, 0},
+		     {short_id, sizeof(short_id), 1, 1},
+		     {cut, sizeof(cut), 1, 1},
+		     {reference, reference_length, 2, 0}};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		uint32_t errors = interfaces[0].frame;
+
+		decoded_packets = 0;
+		__real_csp_kiss_rx(&interfaces[0], cases[i].bytes, cases[i].length, NULL);
+		/* Reuse the closing FEND and split every escape across calls. */
+		for (size_t j = 1; j < reference_length; j++) {
+			__real_csp_kiss_rx(&interfaces[0], &reference[j], 1, NULL);
+		}
+		zassert_equal(decoded_packets, cases[i].packets, "case %zu", i);
+		zassert_equal(interfaces[0].frame - errors, cases[i].errors);
+		zassert_equal(decoded_length, 32);
+		zassert_is_null(kiss[0].rx_packet);
+		zassert_equal(csp_buffer_remaining(), free_before);
+	}
 }
 
 static void parse_reference_from_interrupt(const void *argument)

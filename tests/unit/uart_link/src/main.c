@@ -131,6 +131,32 @@ ZTEST(uart_link, test_shared_delimiter_batch)
 	zassert_equal(parser.dropped, sizeof(expected) - 1U);
 }
 
+ZTEST(uart_link, test_cut_escape_keeps_the_next_shared_frame)
+{
+	const uint8_t next[] = {0xc0, 0, 'Y', 0xdb, 0xdc, 0xdb, 0xdd, 0xc0};
+	const uint8_t commands[] = {KFSW_KISS_TNC_DATA, KFSW_UART_LINK_CMD, 0x77};
+
+	for (size_t i = 0; i < ARRAY_SIZE(commands); i++) {
+		struct kfsw_uart_kiss_parser parser = {0};
+		uint8_t prefix[] = {0xc0, commands[i], 'X', 0xdb};
+		uint8_t output[sizeof(prefix) + 1U + sizeof(next)];
+		size_t copied = 0;
+		size_t offset = commands[i] == KFSW_KISS_TNC_DATA ? sizeof(prefix) + 1U : 0U;
+
+		kfsw_uart_kiss_feed(&parser, prefix, sizeof(prefix), output, sizeof(output),
+				    &copied, NULL, NULL);
+		for (size_t j = 0; j < sizeof(next); j++) {
+			kfsw_uart_kiss_feed(&parser, &next[j], 1, output, sizeof(output), &copied,
+					    NULL, NULL);
+		}
+		zassert_equal(copied, offset + sizeof(next), "command %u", commands[i]);
+		zassert_mem_equal(output + offset, next, sizeof(next));
+		zassert_equal(parser.malformed, offset == 0U ? 1U : 0U);
+		zassert_equal(parser.dropped, 0U);
+		zassert_equal(parser.state, KFSW_KISS_CMD);
+	}
+}
+
 ZTEST(uart_link, test_malformed_kiss_is_dropped)
 {
 	struct kfsw_uart_kiss_parser parser;
@@ -159,13 +185,13 @@ ZTEST(uart_link, test_malformed_kiss_is_dropped)
 	csp_len = 0U;
 	kfsw_uart_kiss_feed(&parser, bad_escape, sizeof(bad_escape), csp, sizeof(csp), &csp_len,
 			    NULL, NULL);
-	zassert_true(parser.malformed >= 1U);
+	zassert_equal(parser.malformed, 1U);
 
 	kfsw_uart_kiss_reset(&parser);
 	kfsw_uart_kiss_feed(&parser, unsupported, sizeof(unsupported), csp, sizeof(csp), &csp_len,
 			    NULL, NULL);
 	zassert_equal(csp_len, 0U);
-	zassert_true(parser.malformed >= 1U);
+	zassert_equal(parser.malformed, 1U);
 }
 
 ZTEST(uart_link, test_matching_exchange_passes)
