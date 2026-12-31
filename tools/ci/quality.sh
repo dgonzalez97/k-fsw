@@ -10,6 +10,7 @@ clang_format=""
 
 bash "$KFSW_REPO_DIR/tests/build-options-test.sh"
 python3 "$KFSW_REPO_DIR/tests/ci-suite-test.py"
+python3 "$KFSW_REPO_DIR/tests/unit-cases-test.py"
 python3 "$KFSW_REPO_DIR/tests/docs/test_icd_source.py"
 python3 "$KFSW_REPO_DIR/tests/golden-test.py"
 python3 "$KFSW_REPO_DIR/tests/metrics-test.py"
@@ -17,6 +18,8 @@ python3 "$KFSW_REPO_DIR/tests/ids-test.py"
 
 quality_python="$KFSW_WORKSPACE_ROOT/.venv/bin/python"
 [[ -x "$quality_python" ]] || quality_python=python3
+echo "QUALITY: Kconfig menus and profile choices"
+"$quality_python" -B -m unittest discover -s "$KFSW_WORKSPACE_ROOT/kfsw-services/tests" -p test_kconfig_menus.py
 "$quality_python" "$KFSW_REPO_DIR/tests/profile-config-test.py"
 echo "QUALITY: HIL descriptions"
 "$quality_python" "$KFSW_REPO_DIR/tests/hil-descriptions-test.py"

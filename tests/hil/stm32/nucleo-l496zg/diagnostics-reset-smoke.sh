@@ -106,7 +106,7 @@ if [[ "$build_image" == yes ]]; then
 	}
 fi
 
-config="$KFSW_ROOT/build/nucleo_l496zg/zephyr/.config"
+config="$KFSW_BUILD_DIR/zephyr/.config"
 for option in CONFIG_KFSW_LASTWORDS CONFIG_KFSW_LOG_HISTORY CONFIG_KFSW_LOG_HISTORY_RETAINED; do
 	grep -q "^$option=y\$" "$config" || {
 		echo "ERROR: this image has no $option; there is nothing to check" >&2
@@ -119,7 +119,7 @@ stty -F "$debug_serial" "$KFSW_SERIAL_BAUD" cs8 -cstopb -parenb -crtscts raw -ec
 timeout 300s cat "$debug_serial" >"$work_dir/node.log" &
 capture_pid=$!
 
-kfsw_west_flash -d "$KFSW_ROOT/build/nucleo_l496zg" --runner openocd >"$work_dir/flash.log" 2>&1 ||
+kfsw_west_flash -d "$KFSW_BUILD_DIR" --runner openocd >"$work_dir/flash.log" 2>&1 ||
 	{
 		cat "$work_dir/flash.log" >&2
 		exit 1

@@ -10,6 +10,8 @@ static bool mock;
 static bool timeout;
 static unsigned int calls;
 static struct csp_cmp_if_stats_msg reply;
+static struct csp_cmp_clock_msg clock_reply;
+static struct csp_cmp_ident_msg ident_reply;
 
 int __real_csp_transaction_w_opts(uint8_t priority, uint16_t node, uint8_t port,
 				  uint32_t timeout_ms, const void *out, int outlen, void *in,
@@ -23,16 +25,28 @@ int __wrap_csp_transaction_w_opts(uint8_t priority, uint16_t node, uint8_t port,
 		return __real_csp_transaction_w_opts(priority, node, port, timeout_ms, out, outlen,
 						     in, inlen, opts);
 	}
-	const struct csp_cmp_if_stats_msg *request = out;
+	const struct csp_cmp_header *request = out;
 	calls++;
 	zassert_equal(node, 2U);
 	zassert_equal(port, CSP_CMP);
 	zassert_equal(opts, CSP_O_CRC32);
-	zassert_equal(outlen, sizeof(reply));
-	zassert_equal(inlen, sizeof(reply));
+	zassert_equal(outlen, inlen);
 	zassert_equal(request->type, CSP_CMP_REQUEST);
+	if (request->code == CSP_CMP_CLOCK) {
+		zassert_equal(inlen, sizeof(clock_reply));
+		memcpy(in, &clock_reply, sizeof(clock_reply));
+		return sizeof(clock_reply);
+	}
+	if (request->code == CSP_CMP_IDENT) {
+		zassert_equal(inlen, sizeof(ident_reply));
+		memcpy(in, &ident_reply, sizeof(ident_reply));
+		return sizeof(ident_reply);
+	}
+	const struct csp_cmp_if_stats_msg *stats = out;
+
+	zassert_equal(inlen, sizeof(reply));
 	zassert_equal(request->code, CSP_CMP_IF_STATS);
-	zassert_mem_equal(request->interface, "KISS\0", 5U);
+	zassert_mem_equal(stats->interface, "KISS\0", 5U);
 	if (timeout) {
 		return 0;
 	}
@@ -42,7 +56,10 @@ int __wrap_csp_transaction_w_opts(uint8_t priority, uint16_t node, uint8_t port,
 
 static void *setup(void)
 {
+	struct kfsw_csp_clock clock;
+
 	zassert_ok(kfsw_csp_init());
+	zassert_equal(kfsw_csp_clock_read(2U, 50U, &clock), -ENETDOWN);
 	zassert_ok(kfsw_csp_start());
 	return NULL;
 }
@@ -139,6 +156,53 @@ ZTEST(comms_ifstats, test_real_loopback_and_unknown_interface)
 	zassert_equal(kfsw_csp_interface_stats_read(7, "missing", 50, &stats), -ETIMEDOUT);
 	kfsw_csp_get_info(&after_info);
 	zassert_equal(before_info.free_buffers, after_info.free_buffers);
+}
+
+ZTEST(comms_ifstats, test_clock_rejects_mismatched_and_invalid_replies)
+{
+	struct kfsw_csp_clock clock = {.seconds = 1800000000, .nanoseconds = 5U};
+
+	clock_reply = (struct csp_cmp_clock_msg){
+		.type = CSP_CMP_REQUEST,
+		.code = CSP_CMP_CLOCK,
+		.clock = {.tv_sec = htobe32(1900000000U), .tv_nsec = htobe32(10U)},
+	};
+	clock.nanoseconds = NSEC_PER_SEC;
+	zassert_equal(kfsw_csp_clock_write(2U, 50U, &clock), -EINVAL);
+	zassert_equal(calls, 0U);
+	clock.nanoseconds = 5U;
+	zassert_equal(kfsw_csp_clock_write(2U, 50U, &clock), -EBADMSG);
+	clock_reply.type = CSP_CMP_REPLY;
+	clock_reply.code = CSP_CMP_IDENT;
+	zassert_equal(kfsw_csp_clock_read(2U, 50U, &clock), -EBADMSG);
+	clock_reply.code = CSP_CMP_CLOCK;
+	clock_reply.clock.tv_nsec = htobe32(NSEC_PER_SEC);
+	zassert_equal(kfsw_csp_clock_read(2U, 50U, &clock), -EBADMSG);
+	clock_reply.clock.tv_nsec = htobe32(10U);
+	clock_reply.clock.tv_sec = htobe32(UINT32_MAX);
+	zassert_equal(kfsw_csp_clock_read(2U, 50U, &clock), -EBADMSG);
+	zassert_equal(clock.seconds, 1800000000);
+	zassert_equal(clock.nanoseconds, 5U);
+
+	clock_reply.clock.tv_sec = htobe32(1900000000U);
+	zassert_ok(kfsw_csp_clock_read(2U, 50U, &clock));
+	zassert_equal(clock.seconds, 1900000000);
+	zassert_equal(clock.nanoseconds, 10U);
+}
+
+ZTEST(comms_ifstats, test_identity_requires_a_matching_reply)
+{
+	struct kfsw_csp_identity identity;
+
+	ident_reply = (struct csp_cmp_ident_msg){.type = CSP_CMP_REQUEST, .code = CSP_CMP_IDENT};
+	zassert_equal(kfsw_csp_identify(2U, 50U, &identity), CSP_ERR_INVAL);
+	ident_reply.type = CSP_CMP_REPLY;
+	ident_reply.code = CSP_CMP_CLOCK;
+	zassert_equal(kfsw_csp_identify(2U, 50U, &identity), CSP_ERR_INVAL);
+	ident_reply.code = CSP_CMP_IDENT;
+	memset(ident_reply.hostname, 'x', sizeof(ident_reply.hostname));
+	zassert_ok(kfsw_csp_identify(2U, 50U, &identity));
+	zassert_equal(strlen(identity.hostname), sizeof(ident_reply.hostname));
 }
 
 ZTEST_SUITE(comms_ifstats, NULL, setup, before, NULL, NULL);

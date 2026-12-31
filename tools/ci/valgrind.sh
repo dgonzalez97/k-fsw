@@ -18,7 +18,7 @@ valgrind_log="$output_dir/valgrind.log"
 corrupt_program_log="$output_dir/kfsw-linux-corrupt-snapshot.log"
 corrupt_valgrind_log="$output_dir/valgrind-corrupt-snapshot.log"
 corrupt_flash="$output_dir/kfsw-corrupt-storage.bin"
-executable="${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/linux/zephyr/zephyr.exe"
+executable="$KFSW_BUILD_DIR/zephyr/zephyr.exe"
 
 mkdir -p "$output_dir"
 

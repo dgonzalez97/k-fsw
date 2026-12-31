@@ -11,8 +11,9 @@ root="$(cd "$here/../../../../.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# shellcheck source=/dev/null
-set -a; . "$here/can-bench.env"; set +a
+# shellcheck source=tests/hil/resources/board.sh
+source "$here/../../resources/board.sh"
+hil_load_can_bench "$here/can-bench.env"
 interface="${KFSW_CAN_INTERFACE:-can0}"
 bitrate="${KFSW_CAN_BITRATE:-500000}"
 flight="${KFSW_CAN_FLIGHT_NODE:-2}"

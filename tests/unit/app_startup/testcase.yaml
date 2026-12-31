@@ -7,6 +7,8 @@ tests:
     extra_args: SCENARIO=1
   kfsw.app.startup.enabled:
     extra_args: SCENARIO=2
+    extra_configs:
+      - CONFIG_KFSW_APP_STARTUP_SUPERVISION=n
   kfsw.app.startup.init_failure:
     extra_args: SCENARIO=3
   kfsw.app.startup.health_failure:
@@ -25,3 +27,7 @@ tests:
     extra_args: SCENARIO=8
   kfsw.app.startup.stability_retry:
     extra_args: SCENARIO=9
+  kfsw.app.startup.parameter_failure:
+    extra_args: SCENARIO=10
+  kfsw.app.startup.slot_mount_failure:
+    extra_args: SCENARIO=11

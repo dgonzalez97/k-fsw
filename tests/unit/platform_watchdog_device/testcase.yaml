@@ -1,5 +1,8 @@
+common:
+  tags: [unit, platform, watchdog]
+  platform_allow: [native_sim/native/64]
+  integration_platforms: [native_sim/native/64]
 tests:
-  kfsw.platform.watchdog_device:
-    tags: [unit, platform, watchdog]
-    platform_allow: [native_sim/native/64]
-    integration_platforms: [native_sim/native/64]
+  kfsw.platform.watchdog_device: {}
+  kfsw.platform.watchdog_device.direct_starvation:
+    extra_args: EXTRA_CFLAGS=-DKFSW_TEST_DIRECT_STARVATION=1

@@ -1,0 +1,99 @@
+menuconfig KFSW_APP_STARTUP_SUPERVISION
+	bool "Startup supervision and stage budgets (ms, provisional)"
+	depends on KFSW_HEALTH
+	default y
+	help
+	  Health takes the watchdog over right after it is armed and times
+	  each startup stage. A stage past its budget, or a failed takeover,
+	  starves the watchdog for good; nothing later in startup can undo
+	  it. The budgets below are PROVISIONAL implementation defaults, not
+	  measured limits: final values come from timing characterisation
+	  (CONFIG_KFSW_HEALTH_TIMING, tools/startup-supervision-timing.py)
+	  and owner approval.
+
+if KFSW_APP_STARTUP_SUPERVISION
+
+config KFSW_APP_STAGE_IDENTITY_MS
+	int "Identity and composition inspection"
+	default 2000
+	help
+	  Starts when startup supervision begins, so it includes the takeover
+	  wait (CONFIG_KFSW_HEALTH_TAKEOVER_TIMEOUT_MS); keep it above that.
+	range 10 600000
+
+config KFSW_APP_STAGE_STORAGE_MS
+	int "Persistent storage initialization and mount"
+	default 30000
+	range 10 600000
+
+config KFSW_APP_STAGE_BOOT_MS
+	int "Boot diagnostics and firmware slot mount"
+	default 5000
+	range 10 600000
+
+config KFSW_APP_STAGE_TMP_MS
+	int "Temporary filesystem mount"
+	default 5000
+	range 10 600000
+
+if KFSW_PARAM
+
+config KFSW_APP_STAGE_PARAM_INIT_MS
+	int "Parameter table initialization"
+	default 10000
+	range 10 600000
+
+config KFSW_APP_STAGE_PARAM_RESTORE_MS
+	int "Parameter restore and restart count save"
+	default 10000
+	range 10 600000
+
+config KFSW_APP_STAGE_BOOT_DELAY_ALLOWANCE_MS
+	int "Allowance on top of the restored boot delay"
+	default 1000
+	range 10 60000
+	help
+	  The intentional boot delay stage gets the restored delay (at most
+	  65535 ms) plus this allowance.
+
+endif # KFSW_PARAM
+
+config KFSW_APP_STAGE_SETUP_MS
+	int "Module and command setup"
+	default 5000
+	range 10 600000
+
+if KFSW_CSP
+
+config KFSW_APP_STAGE_CSP_MS
+	int "CSP startup"
+	default 5000
+	range 10 600000
+
+config KFSW_APP_STAGE_REMOTE_MS
+	int "Remote services"
+	default 5000
+	range 10 600000
+
+endif # KFSW_CSP
+
+config KFSW_APP_STAGE_MONITORS_MS
+	int "Housekeeping and monitors"
+	default 5000
+	range 10 600000
+
+config KFSW_APP_STAGE_READY_MS
+	int "Final readiness work"
+	default 5000
+	range 10 600000
+
+endif # KFSW_APP_STARTUP_SUPERVISION
+
+config KFSW_APP_HEALTH_DEADLINE_MS
+	int "Application health deadline (ms)"
+	depends on KFSW_HEALTH
+	default 4000
+	range 200 60000
+	help
+	  The application reports four times per deadline, so a normal
+	  scheduling delay doesn't look like a stopped thread.

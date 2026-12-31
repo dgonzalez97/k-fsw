@@ -16,6 +16,7 @@ static int fixture_schedule(struct k_work_delayable *work, k_timeout_t delay)
 }
 static int ready;
 static int drained;
+static int fill_override;
 static void (*enable_hook)(void);
 /* STM32 raises one TX interrupt per enable; PL011 calls back until TX is disabled. */
 static bool single_tx_callback;
@@ -34,7 +35,7 @@ static int fake_fill(const struct device *dev, const uint8_t *data, int size)
 {
 	ARG_UNUSED(dev);
 	ARG_UNUSED(data);
-	return size;
+	return fill_override != 0 ? fill_override : size;
 }
 static void fake_enable(const struct device *dev)
 {
@@ -70,6 +71,7 @@ static void capture_csp(csp_iface_t *iface, const uint8_t *data, size_t length, 
 
 #define kfsw_time_monotonic_ms fixture_clock
 #define k_work_reschedule fixture_schedule
+#define uart_irq_update(device) 1
 #define uart_irq_tx_ready fake_ready
 #define uart_irq_tx_complete fake_complete
 #define uart_fifo_fill fake_fill
@@ -99,6 +101,8 @@ static struct kfsw_uart_context *reset_context(void)
 	single_tx_callback = false;
 	ready = 0;
 	drained = 0;
+	fill_override = 0;
+	tx_enabled = false;
 	return context;
 }
 
@@ -212,6 +216,30 @@ ZTEST(uart_glue, test_start_while_responding_and_csp_rejection)
 
 #endif
 
+static void check_quarantine(struct kfsw_uart_context *context)
+{
+	const struct device *device = context->config->device;
+
+	drained = 1;
+	try_clear_quarantine(context);
+	zassert_true(tx_enabled);
+	zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_QUARANTINE);
+#if !CONFIG_KFSW_CSP_UART_INTERRUPT_DRIVEN
+	drained = -ENOTSUP;
+	polling_uart_irq(device, context);
+	zassert_false(tx_enabled);
+	zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_QUARANTINE);
+	drained = 1;
+	try_clear_quarantine(context);
+	polling_uart_irq(device, context);
+	zassert_false(tx_enabled);
+	zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_FREE);
+#else
+	/* comms_uart_irq exercises the interrupt transport's callback. */
+	fake_disable(device);
+#endif
+}
+
 ZTEST(uart_glue, test_responder_waits_for_csp_and_expires)
 {
 	struct kfsw_uart_context *context = reset_context();
@@ -230,11 +258,7 @@ ZTEST(uart_glue, test_responder_waits_for_csp_and_expires)
 	link_retry(&context->link_retry);
 	zassert_equal(context->engine.phase, KFSW_UART_LINK_PHASE_IDLE);
 	zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_QUARANTINE);
-	try_clear_quarantine(context);
-	zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_QUARANTINE);
-	drained = 1;
-	try_clear_quarantine(context);
-	zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_FREE);
+	check_quarantine(context);
 }
 
 /* A real timer expiry runs this service in interrupt context. No further
@@ -243,6 +267,27 @@ ZTEST(uart_glue, test_responder_waits_for_csp_and_expires)
 static void service_on_enable(void)
 {
 	(void)kfsw_uart_link_service(&uart_contexts[0]);
+}
+
+ZTEST(uart_glue, test_invalid_fifo_results_stop_link_tx_immediately)
+{
+	const int invalid[] = {-ENOSYS, -ETIMEDOUT, KFSW_UART_LINK_TX_CHUNK + 1};
+
+	for (size_t i = 0; i < ARRAY_SIZE(invalid); i++) {
+		struct kfsw_uart_context *context = reset_context();
+
+		ready = 1;
+		fill_override = invalid[i];
+		enable_hook = service_on_enable;
+		start_local(context, 42);
+		zassert_true(context->engine.finished);
+		zassert_equal(context->engine.result.error, -EIO);
+		zassert_equal(context->wire_off, 0U);
+		zassert_equal(context->engine.tx_sent, 0U);
+		zassert_false(tx_enabled);
+		zassert_false(context->timer_live);
+		zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_QUARANTINE);
+	}
 }
 
 ZTEST(uart_glue, test_responder_deadline_without_tx_interrupts)
@@ -276,9 +321,7 @@ ZTEST(uart_glue, test_responder_deadline_without_tx_interrupts)
 		zassert_equal(context->engine.phase, KFSW_UART_LINK_PHASE_IDLE);
 		zassert_false(context->timer_live);
 		zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_QUARANTINE);
-		drained = 1;
-		try_clear_quarantine(context);
-		zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_FREE);
+		check_quarantine(context);
 	}
 }
 
@@ -510,6 +553,27 @@ size_t fixture_feed(struct kfsw_uart_link_engine *engine, const uint8_t *data, s
 	return copied;
 }
 
+ZTEST(uart_glue, test_framing_error_at_deadline_belongs_to_next_interval)
+{
+	struct kfsw_uart_context *context = reset_context();
+	const uint8_t input[] = {0xC0};
+
+	start_local(context, 42);
+	k_timer_stop(&context->link_retry);
+	context->wire_off = context->wire_len;
+	drained = 1;
+	zassert_true(kfsw_uart_link_service(context));
+	zassert_equal(context->engine.phase, KFSW_UART_LINK_PHASE_INIT_WAIT);
+	fixture_now = context->engine.deadline_ms;
+	kfsw_uart_ingest(context, input, sizeof(input), UART_ERROR_FRAMING, NULL);
+	fixture_now = -1;
+	zassert_equal(context->engine.result.verdict, KFSW_UART_TEST_NO_RESPONSE);
+	zassert_equal(context->engine.result.delta_framing, 0U);
+	zassert_equal(context->engine.hw_framing, 1U);
+	zassert_equal(atomic_get(&context->tx_owner), KFSW_UART_TX_FREE);
+	zassert_ok(k_sem_take(&context->link_done, K_NO_WAIT));
+}
+
 ZTEST(uart_glue, test_malformed_then_matching_response_cannot_pass)
 {
 	for (int fragmented = 0; fragmented < 2; fragmented++) {
@@ -569,6 +633,10 @@ ZTEST(uart_glue, test_synchronous_transmit_progresses_from_timer_and_completes)
 	zassert_false(context->wire_active);
 	zassert_equal(context->engine.phase, KFSW_UART_LINK_PHASE_INIT_WAIT);
 	zassert_false(context->engine.quarantine);
+	/* A delayed enable can arrive after the link has entered its reply wait. */
+	fake_enable(context->config->device);
+	zassert_false(tx_enabled);
+	zassert_equal(context->engine.phase, KFSW_UART_LINK_PHASE_INIT_WAIT);
 	enable_hook = NULL;
 }
 

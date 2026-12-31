@@ -14,6 +14,7 @@
 #define SAMPLE_WAIT_MS (3U * CONFIG_KFSW_CSP_LIVENESS_PERIOD_MS)
 #define OVERDUE_WAIT_MS (CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS + SAMPLE_WAIT_MS)
 
+static atomic_t pings;
 static bool freeze_kiss[2];
 static bool missing_kiss;
 static bool freeze_can;
@@ -76,6 +77,7 @@ int kfsw_csp_ping(uint16_t node, uint32_t timeout, size_t size, uint32_t *rtt)
 	ARG_UNUSED(node);
 	ARG_UNUSED(timeout);
 	ARG_UNUSED(size);
+	atomic_inc(&pings);
 	*rtt = 1U;
 	return 0;
 }
@@ -115,15 +117,19 @@ ZTEST(app_csp_receivers, test_progress_obligations_and_startup_rollback)
 	}
 
 	/* Fail the last registration, then the middle one. Neither may leave
-	 * the earlier registrations behind or schedule the work item.
+	 * the earlier registrations behind or start the probe thread.
 	 */
 	zassert_ok(kfsw_health_register("can", 100U, &blocker));
 	zassert_equal(kfsw_csp_liveness_start(), -EEXIST);
+	k_sleep(K_MSEC(SAMPLE_WAIT_MS));
+	zassert_equal(atomic_get(&pings), 0);
 	zassert_ok(kfsw_health_get_status(&status));
 	zassert_equal(status.count, 1U);
 	zassert_ok(kfsw_health_unregister(blocker));
 	zassert_ok(kfsw_health_register("kiss", 100U, &blocker));
 	zassert_equal(kfsw_csp_liveness_start(), -EEXIST);
+	k_sleep(K_MSEC(SAMPLE_WAIT_MS));
+	zassert_equal(atomic_get(&pings), 0);
 	zassert_ok(kfsw_health_get_status(&status));
 	zassert_equal(status.count, 1U);
 	zassert_ok(kfsw_health_unregister(blocker));

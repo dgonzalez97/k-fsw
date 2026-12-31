@@ -248,6 +248,9 @@ ZTEST(limits, test_fields_are_checked_against_the_parameter)
 	expect_refused("t_label > 1 1 0 count\n", 1U, "parameter is not a number");
 	expect_refused("t_ratio == 1.0 1 0 count\n", 1U,
 		       "equality is refused for a float parameter");
+	/* Nothing compares with a NaN, so such a rule could never fire. */
+	expect_refused("t_ratio > nan 1 0 count\n", 1U,
+		       "bound does not fit the type of the parameter");
 	expect_refused("t_counter > 1.5 1 0 count\n", 1U,
 		       "bound does not fit the type of the parameter");
 	expect_refused("t_counter > -1 1 0 count\n", 1U,

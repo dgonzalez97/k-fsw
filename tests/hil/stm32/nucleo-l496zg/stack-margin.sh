@@ -19,16 +19,9 @@ floor="${KFSW_STACK_FLOOR_BYTES:-128}"
 fail() { echo "STACK MARGIN RESULT: FAIL - $*"; exit 1; }
 skip() { echo "STACK MARGIN RESULT: NOT RUN - $*"; exit 0; }
 
-# The runner exports the target profile, so prefer what it says. Two boards
-# answer on this bench and they are not the same composition, so the identity
-# is checked below rather than trusted from a path.
-console="${KFSW_NUCLEO_CONSOLE:-${KFSW_DEBUG_SERIAL:-${KFSW_SERIAL:-}}}"
-if [[ -z "$console" ]]; then
-	# Run on its own, with no profile in the environment.
-	# shellcheck source=/dev/null
-	console="$(. "$repo/config/targets/nucleo_l496zg.env" >/dev/null 2>&1 \
-		&& printf '%s' "${KFSW_SERIAL:-}")"
-fi
+# shellcheck source=tests/hil/resources/board.sh
+source "$here/../../resources/board.sh"
+console="$(hil_l496_console "$repo")"
 [[ -n "$console" && -e "$console" ]] || skip "no NUCLEO console; set KFSW_NUCLEO_CONSOLE"
 
 cd "$root"

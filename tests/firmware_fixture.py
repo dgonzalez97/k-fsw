@@ -3,6 +3,7 @@
 import importlib.util
 from pathlib import Path
 import re
+import struct
 import subprocess
 import time
 
@@ -38,12 +39,17 @@ class NativeNode:
             raise
         return self
 
-    def wait(self, pattern, offset=0, timeout=15):
+    def wait(self, pattern, offset=0, timeout=15, *, abort=None):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            # Inspect the peer first. A marker already written before the
+            # peer stopped must win even if both logs changed between polls.
+            reason = abort() if abort else None
             text = self.log.read_text()[offset:]
             if match := re.search(pattern, text):
                 return match
+            if reason:
+                raise AssertionError(reason)
             if self.process.poll() is not None:
                 break
             time.sleep(.02)
@@ -92,6 +98,26 @@ def packets(port, seconds=2):
             if frame[-4:] != wire.crc32(frame[header_bytes:-4]) or frame[-8:-4] != wire.crc32(data):
                 continue
             yield header, data
+
+
+def command_v1(device, target, baud, command, request_id, payload=b'', *, source=30):
+    """Send a single command with zero or one encoded argument and match its reply."""
+    import serial
+
+    header = struct.Struct('>BBBBHHHH')
+    body = header.pack(1, 1, 0, int(bool(payload)), command, request_id, len(payload), 0)
+    with serial.Serial(device, baud, timeout=.02, write_timeout=1) as port:
+        send_packet(port, source, target, 48, 11, body + payload)
+        for h, data in packets(port):
+            if (h['source'], h['destination'], h['sport'], h['dport']) != (target, source, 11, 48):
+                continue
+            if len(data) < header.size:
+                raise AssertionError(f'truncated command reply: {data.hex()}')
+            if header.unpack_from(data) != (1, 2, data[2], 0, command, request_id,
+                                            len(data) - header.size, 0):
+                raise AssertionError(f'invalid command reply: {data.hex()}')
+            return data[2], data[header.size:]
+    raise AssertionError(f'missing reply to command {command}, request {request_id}')
 
 
 class BenchNode(NativeNode):

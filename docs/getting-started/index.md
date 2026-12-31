@@ -33,7 +33,7 @@ themselves. Plain `west` commands need the environment activated, or
 ## Host requirements
 
 CI uses Ubuntu 24.04 and Python 3.12. Other Linux distributions work if they
-meet the Zephyr 4.4.0 requirements.
+meet the Zephyr 4.4.3 requirements.
 
 | Tool | Needed for |
 | --- | --- |
@@ -59,7 +59,7 @@ sudo apt install --no-install-recommends \
 ```
 
 On an AArch64 host, leave out `gcc-multilib` and `g++-multilib`. Install a
-Zephyr SDK that works with Zephyr 4.4.0, either where Zephyr finds it or with
+Zephyr SDK that works with Zephyr 4.4.3, either where Zephyr finds it or with
 `ZEPHYR_SDK_INSTALL_DIR` set.
 
 ## Create a workspace
@@ -69,7 +69,7 @@ In an empty directory, clone the manifest repository:
 ```bash
 mkdir k-fsw-workspace
 cd k-fsw-workspace
-git clone https://github.com/dgonzalez97/k-fsw.git
+git clone --branch develop https://github.com/dgonzalez97/k-fsw.git
 ```
 
 Create the Python environment and install west:
@@ -89,13 +89,14 @@ west update
 ./k-fsw/tools/zephyr-patch.sh
 ```
 
-`zephyr-patch.sh` applies two patches from `k-fsw/patches/zephyr/` to the
-pinned Zephyr: the shell Tab help, which lists one option per line with its
-help, and the ZMS close error, which is mandatory. It reports a patch that is
-already applied. Builds never apply them, so run the helper after every
-`west update`. With `--check` it only reports; `tools/ci/all.sh` and
-`tools/release.py` run it that way and stop if a patch is missing or
-conflicts.
+`zephyr-patch.sh` applies three changes from `k-fsw/patches/zephyr/`.
+The shell lists each Tab completion with its help. NVS and ZMS return
+sector-close errors before garbage collection can discard live records.
+Run the helper after every `west update`. Reapplying it is safe.
+
+The build checks the selected storage source but never changes it.
+`tools/ci/all.sh` and `tools/release.py` run the helper with `--check`
+and stop if a patch is missing or conflicts.
 
 Install Zephyr's Python requirements and export its CMake package:
 
@@ -114,29 +115,45 @@ git -C k-fsw submodule update --init --recursive
 The submodules are the Robot terminal runner and the Yamcs configuration. The
 application build doesn't need them.
 
-## Update a workspace
+## Update a workspace {#update_workspace}
 
-When `k-fsw/west.yml` changes:
+Check the local patches before moving to a new Zephyr revision. The upgrade
+from 4.4.0 to 4.4.3 changes the ZMS source that KFSW patches.
 
 ```bash
 cd k-fsw-workspace
 . .venv/bin/activate
+git -C zephyr status --short
+git -C zephyr diff HEAD -- subsys/shell/shell.c subsys/kvss/zms/zms.c subsys/kvss/nvs/nvs.c
+```
+
+Save your own work separately. If the differences are only KFSW
+patches, set them aside before updating. This also works if you pulled
+the new manifest and `west update` stopped at a local edit. Skip this
+step for a clean Zephyr tree.
+
+```bash
+git -C zephyr stash push -m 'Previous KFSW patches' -- \
+    subsys/shell/shell.c subsys/kvss/zms/zms.c subsys/kvss/nvs/nvs.c
+git -C zephyr status --short
+```
+
+Leave the old patches in the stash. Once Zephyr is clean, update the
+manifest, refresh the dependencies and apply the new patches. If a previous `west update` stopped at a local edit, rerun it here.
+
+```bash
 git -C k-fsw switch main
 git -C k-fsw pull --ff-only
 west manifest --validate
 west update
 ./k-fsw/tools/zephyr-patch.sh
+./k-fsw/tools/zephyr-patch.sh --check
 git -C k-fsw submodule update --init --recursive
 ```
 
-Save local dependency changes before updating; `west update` refuses to
-overwrite a modified file. The patch helper accepts a pristine or an already
-patched Zephyr and refuses anything else, including an earlier revision of a
-patch. It names the conflicting file (`subsys/shell/shell.c` or
-`subsys/kvss/zms/zms.c`). Restore that file with
-`git -C zephyr checkout -- <file>`, which discards any other local edits to
-it, and run the helper again. Dependencies end up on a detached `HEAD` at the
-manifest commit.
+West checks out dependencies at the manifest revisions on a detached
+`HEAD`. The patch helper accepts a pristine or already patched tree and
+names any conflicting source file.
 
 ## First KFSW-Linux build
 
@@ -187,7 +204,8 @@ kfsw:~$
 ```
 
 The native UART driver also prints a PTY for CSP. Keep using the current
-terminal for the shell.
+terminal for the shell. A `reboot` restarts the program, which can open another
+PTY, so look at the new line before you connect to it again.
 
 After `@READY`, try:
 
@@ -224,7 +242,7 @@ build directory that has already been built:
 west build -t menuconfig -d build/linux
 ```
 
-![The chooser on a configured build directory](media/menuconfig-root.png)
+![The chooser on a configured build directory](../media/menuconfig-root.png)
 
 It covers every option the build knows, K-FSW's and Zephyr's: this
 application is the first entry, and the four other K-FSW repositories are under
@@ -365,29 +383,68 @@ example in `kfsw-modules/temperature-sensor-example/`: it runs on KFSW-Linux
 without hardware and has a parameter table, a command, a shell group and
 events. Its `README.md` lists the files.
 
-### Run the example first
+### Trace a temperature setting into housekeeping
 
-The example is off in the default Linux build. Its profile turns it on:
+Use one Linux node to check that the module and ground teams agree on
+the field order, units and representation of an absent sensor. From the
+workspace root, build the example in its own directory. Run with simulated
+flash in RAM so this exercise leaves saved settings and reports untouched.
 
 ```bash
-KFSW_PRISTINE=always \
-  KFSW_EXTRA_CONF_FILE="$PWD/k-fsw/config/profiles/linux-temperature.conf" \
-  ./k-fsw/tools/build.sh linux
-./k-fsw/tools/kfsw-linux run
+./k-fsw/tools/kfsw-linux run --profile linux-temperature -flash_in_ram
 ```
 
-After `@READY`:
+The launcher builds a missing image once. Run
+`./k-fsw/tools/kfsw-linux build --profile linux-temperature` to rebuild it
+after a source change. Wait for `@SERVICES ok failures=0` and `@READY`
+before entering these commands at the node prompt.
 
 ```text
-kfsw:~$ temp status
-kfsw:~$ param table 51
-kfsw:~$ cmd list
+temp status
+param table 51
+cmd show temp_clear
+hk define 0 51:0 51:16 51:24
+hk collect 0
+hk get 0
 ```
 
-native_sim has no temperature sensor, so the reading is the reserved invalid
-value and `temp_valid` is 0. The table, the counters, the alarm setting, the
-command and the events behave as on a board. To turn the example off, build
-again with `KFSW_PRISTINE=always` and without the profile.
+Expect `die: absent`. This profile has no physical sensor. `cmd show`
+checks that `temp_clear` is registered as command 64 without running it.
+Report 0 takes three values from table 51. The offsets in `hk define`
+are decimal. Read the nine payload bytes in order, most significant byte first.
+
+| Offset | Parameter | Hex bytes | Meaning |
+| --- | --- | --- | --- |
+| 0 | `temp_mcu_mc` | `80000000` | Reserved invalid reading |
+| 16 | `temp_valid` | `00` | Discard this reading |
+| 24 | `temp_alarm_mc` | `00014c08` | 85000 m°C, or 85 °C |
+
+Change the alarm threshold to 80 °C, collect another sample, then try
+one unit above the allowed maximum of 125000 m°C.
+
+```text
+param set temp_alarm_mc 80000
+hk collect 0
+hk get 0
+param set temp_alarm_mc 125001
+param get temp_alarm_mc
+```
+
+The payload should change from `800000000000014c08` to
+`800000000000013880`. Only the last four bytes change. The second write
+should fail with `-34` and the final read should show `temp_alarm_mc = 80000`.
+Press `Ctrl-C` to discard the simulated flash. Checking real samples and
+alarm crossings still requires a sensor or a test fixture.
+
+To test the payload interface from a second node, stop the simulator.
+The following check starts a fresh process with its own flash, sends
+`temp_clear` over CSP with and without an extra argument, and verifies the
+alarm threshold and report after each reply.
+
+```bash
+.venv/bin/python k-fsw/tests/temperature-smoke.py \
+  --executable build/linux+linux-temperature/zephyr/zephyr.exe
+```
 
 ### Copy it
 
@@ -469,6 +526,7 @@ From the workspace root:
 ```bash
 west manifest --validate
 west update
+./k-fsw/tools/zephyr-patch.sh
 ```
 
 Do not clone a branch into that directory by hand.

@@ -16,6 +16,8 @@ set -euo pipefail
 
 KFSW_TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../tools" && pwd)"
 source "$KFSW_TOOLS_DIR/_common.sh" nucleo_l496zg
+# shellcheck source=tests/hil/resources/board.sh
+source "$KFSW_REPO_DIR/tests/hil/resources/board.sh"
 
 debug_serial="${KFSW_DEBUG_SERIAL:-${KFSW_SERIAL:-}}"
 signing_key="${KFSW_MCUBOOT_KEY:-$HOME/.config/kfsw/mcuboot-signing-key.pem}"
@@ -153,10 +155,8 @@ write_slot()
 {
 	local address="$1" image="$2"
 
-	openocd -f "$KFSW_ROOT/zephyr/boards/st/nucleo_l496zg/support/openocd.cfg" \
-		-c "init" -c "reset halt" \
-		-c "flash write_image erase $image $address" \
-		-c "reset run" -c "shutdown" >>"$work_dir/openocd.log" 2>&1 || \
+	hil_l496_openocd -c "flash write_image erase $image $address" \
+		-c "reset run" >>"$work_dir/openocd.log" 2>&1 || \
 		abort "could not write $image to $address"
 }
 
@@ -169,9 +169,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$debug_serial" ]] || abort "KFSW_DEBUG_SERIAL is not set"
-[[ "$debug_serial" == /dev/serial/by-id/* ]] || \
-	abort "the serial device must be a stable /dev/serial/by-id path"
-[[ -e "$debug_serial" ]] || abort "$debug_serial is not present"
+hil_probe_console "$debug_serial" "${KFSW_STLINK_SERIAL:-}" || \
+	abort "the debug console must match the selected ST-LINK probe"
 [[ -r "$signing_key" ]] || abort "signing key not readable: $signing_key"
 [[ -r "$default_key" ]] || abort "MCUboot's default key not found: $default_key"
 command -v openocd >/dev/null || abort "openocd is not on PATH"
@@ -197,11 +196,11 @@ if python3 "$imgtool" verify -k "$signing_key" \
 	"$build_dir/app/zephyr/zephyr.signed.bin" 2>&1 | grep -q "correctly validated"; then
 	pass "the built image verifies against the project key"
 else
-	fail "the built image does NOT verify against the project key"
+	abort "the built image does NOT verify against the project key"
 fi
 if python3 "$imgtool" verify -k "$default_key" \
 	"$build_dir/app/zephyr/zephyr.signed.bin" 2>&1 | grep -q "correctly validated"; then
-	fail "the built image ALSO verifies against MCUboot's public default key"
+	abort "the built image ALSO verifies against MCUboot's public default key"
 else
 	pass "MCUboot's public default key does not verify it"
 fi
@@ -219,9 +218,8 @@ timeout 900s cat "$debug_serial" >"$work_dir/nucleo.log" &
 capture_pid=$!
 
 banner "Install bootloader and image A"
-openocd -f "$KFSW_ROOT/zephyr/boards/st/nucleo_l496zg/support/openocd.cfg" \
-	-c "init" -c "reset halt" -c "flash erase_sector 0 0 last" \
-	-c "shutdown" >>"$work_dir/openocd.log" 2>&1 || abort "could not erase flash"
+hil_l496_openocd -c "flash erase_sector 0 0 last" \
+	>>"$work_dir/openocd.log" 2>&1 || abort "could not erase flash"
 write_slot "$FLASH_BASE" "$build_dir/mcuboot/zephyr/zephyr.bin"
 mark
 write_slot "$SLOT0_ADDR" "$work_dir/image-a.bin"

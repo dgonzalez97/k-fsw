@@ -1,23 +1,32 @@
 # Shared with tests/unit/app_csp_liveness, which builds the probe without the
 # rest of the composition and needs the same defaults and ranges.
 
-config KFSW_CSP_LIVENESS
+menuconfig KFSW_CSP_LIVENESS
 	bool "Watch the CSP router and receivers with health"
 	depends on KFSW_HEALTH
 	default y
 	help
-	  The application loop reporting to health only proves the scheduler
-	  runs. This carries a packet to this node's own address on a period and
-	  reports only when it arrives, so a router or connection pool that has
-	  stopped serving stops the watchdog being fed.
+	  Send a periodic loopback ping. Health receives a report only
+	  after a reply. The probe sleeps on its own thread so that UART
+	  receive work can run while the probe waits.
 	  Open polling KISS and CAN receivers report only while their loop-pass
 	  counters advance, even on a quiet link. Interrupt-driven KISS and UART
 	  codec workers are not supervised. Crypto is optional.
 
 if KFSW_CSP_LIVENESS
 
+config KFSW_CSP_LIVENESS_STACK_SIZE
+	int "Probe thread stack size in bytes"
+	default 2048
+	range 1024 8192
+
+config KFSW_CSP_LIVENESS_PRIORITY
+	int "Probe thread priority"
+	default 3
+	range 0 14
+
 config KFSW_CSP_LIVENESS_PERIOD_MS
-	int "How often the probe runs, in milliseconds"
+	int "Delay after each probe in milliseconds"
 	default 2000
 	range 20 60000
 
@@ -34,6 +43,6 @@ config KFSW_CSP_LIVENESS_DEADLINE_MS
 	  Several periods, so one lost probe on a busy node does not reset it.
 	  Measured from the last progress report, with up to one health check
 	  interval before feed suppression. Receiver sampling also includes the
-	  probe wait and system workqueue scheduling delays.
+	  probe wait and thread scheduling delays.
 
 endif # KFSW_CSP_LIVENESS

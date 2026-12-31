@@ -1,12 +1,8 @@
+common:
+  tags: [unit, services, command]
+  platform_allow: [native_sim/native, native_sim/native/64]
+  integration_platforms: [native_sim/native, native_sim/native/64]
 tests:
-  kfsw.services.command:
-    tags:
-      - unit
-      - services
-      - command
-    platform_allow:
-      - native_sim/native
-      - native_sim/native/64
-    integration_platforms:
-      - native_sim/native
-      - native_sim/native/64
+  kfsw.services.command: {}
+  kfsw.services.command.registry:
+    extra_args: COMMAND_REGISTRY_TEST=ON

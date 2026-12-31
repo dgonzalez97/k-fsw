@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 repo_dir="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
 # CI fetches the pinned commit without necessarily fetching its tag.
-zephyr_revision=684c9e8f32e4373a21098559f748f06915f950c9
+zephyr_revision=ccb1311ba005f33b66cba15da2a20c74a33feb07
 if [[ $# -gt 1 ]]; then
 	echo "Usage: $0 [pristine-shell.c]" >&2
 	exit 2
@@ -15,8 +15,10 @@ fi
 work_dir="$(mktemp -d /tmp/kfsw-zephyr-patch.XXXXXX)"
 trap 'rm -rf -- "$work_dir"' EXIT
 
-mkdir -p "$work_dir/zephyr/subsys/kvss/zms" "$work_dir/zephyr/subsys/shell" "$work_dir/.west" \
+storage_backends=(zms nvs)
+mkdir -p "$work_dir/zephyr/subsys/shell" "$work_dir/.west" "$work_dir/k-fsw/cmake" \
 	"$work_dir/k-fsw/tools/ci" "$work_dir/k-fsw/patches/zephyr"
+cp "$repo_dir/cmake/verify-storage.cmake" "$work_dir/k-fsw/cmake/"
 cp "$repo_dir/tools/zephyr-patch.sh" "$work_dir/k-fsw/tools/"
 cp "$repo_dir/tools/ci/all.sh" "$work_dir/k-fsw/tools/ci/"
 cp "$repo_dir/patches/zephyr/"*.patch "$work_dir/k-fsw/patches/zephyr/"
@@ -28,12 +30,42 @@ elif ! git -C "$repo_dir/../zephyr" show "$zephyr_revision:subsys/shell/shell.c"
 	exit 1
 fi
 cp "$work_dir/zephyr/subsys/shell/shell.c" "$work_dir/pristine.c"
-git -C "$repo_dir/../zephyr" show "$zephyr_revision:subsys/kvss/zms/zms.c" > "$work_dir/zephyr/subsys/kvss/zms/zms.c"
 git -C "$repo_dir/../zephyr" show "$zephyr_revision:VERSION" > "$work_dir/zephyr/VERSION"
-cp "$work_dir/zephyr/subsys/kvss/zms/zms.c" "$work_dir/pristine-zms.c"
-mkdir -p "$work_dir/expected/subsys/kvss/zms"
-cp "$work_dir/pristine-zms.c" "$work_dir/expected/subsys/kvss/zms/zms.c"
-patch --batch --fuzz=0 -p1 -d "$work_dir/expected" < "$repo_dir/patches/zephyr/zms-close-error.patch"
+check_storage()
+{
+	cmake -DZEPHYR_BASE="$work_dir/zephyr" -DKFSW_STORAGE_BACKEND="$1" \
+		-P "$repo_dir/cmake/verify-storage.cmake"
+}
+
+expect_diagnostic()
+{
+	# CMake can wrap a diagnostic in the middle of the expected phrase.
+	if ! tr -s '[:space:]' ' ' < "$2" | grep -Fq "$1"; then
+		cat "$2" >&2
+		echo "PATCH RESULT: FAIL (missing diagnostic: $1)" >&2
+		exit 1
+	fi
+}
+
+reject_storage()
+{
+	local expected="${3:-${1^^} storage requires Zephyr v4.4.3}"
+	if check_storage "$1" >"$work_dir/check-storage.log" 2>&1; then
+		echo "PATCH RESULT: FAIL (CMake accepted $2 for ${1^^})"
+		exit 1
+	fi
+	expect_diagnostic "$expected" "$work_dir/check-storage.log"
+}
+
+for backend in "${storage_backends[@]}"; do
+	source_file="subsys/kvss/$backend/$backend.c"
+	mkdir -p "$work_dir/zephyr/subsys/kvss/$backend" "$work_dir/expected/subsys/kvss/$backend"
+	git -C "$repo_dir/../zephyr" show "$zephyr_revision:$source_file" > "$work_dir/zephyr/$source_file"
+	cp "$work_dir/zephyr/$source_file" "$work_dir/pristine-$backend.c"
+	cp "$work_dir/zephyr/$source_file" "$work_dir/expected/$source_file"
+	patch --batch --fuzz=0 -p1 -d "$work_dir/expected" < "$repo_dir/patches/zephyr/$backend-close-error.patch"
+	reject_storage "$backend" "pristine source"
+done
 
 mkdir -p "$work_dir/expected/subsys/shell"
 cp "$work_dir/pristine.c" "$work_dir/expected/subsys/shell/shell.c"
@@ -47,7 +79,7 @@ grep -F 'tab_item_print(sh, match->syntax, match->help, longest);' \
 
 release_python="${KFSW_TEST_PYTHON:-$repo_dir/../.venv/bin/python3}"
 [[ -x "$release_python" ]] || release_python=python3
-"$release_python" - "$repo_dir" "$work_dir" <<'PYTHON'
+"$release_python" -B - "$repo_dir" "$work_dir" "${storage_backends[@]}" <<'PYTHON'
 import importlib.util
 import os
 from pathlib import Path
@@ -56,7 +88,9 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
-repo, work = map(Path, sys.argv[1:])
+repo, work = map(Path, sys.argv[1:3])
+storage_files = [f"subsys/kvss/{name}/{name}.c" for name in sys.argv[3:]]
+files = ["subsys/shell/shell.c", *storage_files]
 sys.path.insert(0, str(repo / "tools"))
 spec = importlib.util.spec_from_file_location("release", repo / "tools/release.py")
 release = importlib.util.module_from_spec(spec)
@@ -86,8 +120,8 @@ def fixture_run(*args, cwd=work):
 
 release.run = fixture_run
 original_check_output = subprocess.check_output
-head_files = {"HEAD:subsys/shell/shell.c": (work / "pristine.c").read_bytes(),
-              "HEAD:subsys/kvss/zms/zms.c": (work / "pristine-zms.c").read_bytes()}
+pristine = {name: (work / "zephyr" / name).read_bytes() for name in files}
+head_files = {f"HEAD:{name}": contents for name, contents in pristine.items()}
 
 def fixture_check_output(args, **kwargs):
     if args[:2] == ["git", "show"]:
@@ -101,12 +135,23 @@ except subprocess.CalledProcessError:
     pass
 else:
     raise AssertionError("release accepted clean unpatched Zephyr")
-shutil.copy(work / "expected/subsys/shell/shell.c", work / "zephyr/subsys/shell/shell.c")
-shutil.copy(work / "expected/subsys/kvss/zms/zms.c", work / "zephyr/subsys/kvss/zms/zms.c")
-changed = "subsys/shell/shell.c\0subsys/kvss/zms/zms.c\0"
+for name in files:
+    shutil.copy(work / "expected" / name, work / "zephyr" / name)
+changed = "".join(name + "\0" for name in files)
 assert release.source_state(frozen) == {"k-fsw": revision, "zephyr": revision}
+for missing in storage_files:
+    (work / "zephyr" / missing).write_bytes(pristine[missing])
+    changed = "".join(name + "\0" for name in files if name != missing)
+    try:
+        release.source_state(frozen)
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError(f"release accepted unpatched {missing}")
+    shutil.copy(work / "expected" / missing, work / "zephyr" / missing)
 # This workspace already carries the shell patch in its private baseline.
 head_files["HEAD:subsys/shell/shell.c"] = (work / "expected/subsys/shell/shell.c").read_bytes()
+changed = "".join(name + "\0" for name in storage_files)
 assert release.source_state(frozen) == {"k-fsw": revision, "zephyr": revision}
 
 changed += "unrelated.txt\0"
@@ -118,15 +163,15 @@ else:
     raise AssertionError("release accepted unrelated dirt")
 shell = work / "zephyr/subsys/shell/shell.c"
 shell.write_text(shell.read_text() + "\n/* unrelated edit */\n")
-changed = "subsys/shell/shell.c\0subsys/kvss/zms/zms.c\0"
+changed = "".join(name + "\0" for name in files)
 try:
     release.source_state(frozen)
 except ValueError as error:
     assert "source differs from approved patches" in str(error), error
 else:
     raise AssertionError("release accepted unrelated same-file dirt")
-shutil.copy(work / "pristine.c", shell)
-shutil.copy(work / "pristine-zms.c", work / "zephyr/subsys/kvss/zms/zms.c")
+for name, contents in pristine.items():
+    (work / "zephyr" / name).write_bytes(contents)
 print("RELEASE PATCH RESULT: PASS")
 PYTHON
 
@@ -141,8 +186,11 @@ cmp "$work_dir/pristine.c" "$work_dir/zephyr/subsys/shell/shell.c"
 "$work_dir/k-fsw/tools/zephyr-patch.sh"
 cmp "$work_dir/expected/subsys/shell/shell.c" "$work_dir/zephyr/subsys/shell/shell.c"
 cp "$work_dir/zephyr/subsys/shell/shell.c" "$work_dir/after-first.c"
-cmp "$work_dir/expected/subsys/kvss/zms/zms.c" "$work_dir/zephyr/subsys/kvss/zms/zms.c"
-cp "$work_dir/zephyr/subsys/kvss/zms/zms.c" "$work_dir/after-first-zms.c"
+for backend in "${storage_backends[@]}"; do
+	source_file="subsys/kvss/$backend/$backend.c"
+	cmp "$work_dir/expected/$source_file" "$work_dir/zephyr/$source_file"
+	check_storage "$backend"
+done
 
 "$work_dir/k-fsw/tools/zephyr-patch.sh" > "$work_dir/repeat.log"
 grep -F 'already applied' "$work_dir/repeat.log"
@@ -150,36 +198,59 @@ cmp "$work_dir/after-first.c" "$work_dir/zephyr/subsys/shell/shell.c"
 "$work_dir/k-fsw/tools/zephyr-patch.sh" --check
 cmp "$work_dir/after-first.c" "$work_dir/zephyr/subsys/shell/shell.c"
 
-cmp "$work_dir/after-first-zms.c" "$work_dir/zephyr/subsys/kvss/zms/zms.c"
-cp "$work_dir/pristine-zms.c" "$work_dir/zephyr/subsys/kvss/zms/zms.c"
-if "$work_dir/k-fsw/tools/zephyr-patch.sh" --check > "$work_dir/zms-missing.log" 2>&1; then
-	echo 'PATCH RESULT: FAIL (missing ZMS correction accepted)'
-	exit 1
-fi
-grep -F 'ZMS close error patch is not applied' "$work_dir/zms-missing.log"
-cmp "$work_dir/pristine-zms.c" "$work_dir/zephyr/subsys/kvss/zms/zms.c"
-"$work_dir/k-fsw/tools/zephyr-patch.sh"
-printf '\n/* unexpected source */\n' >> "$work_dir/zephyr/subsys/kvss/zms/zms.c"
-cp "$work_dir/zephyr/subsys/kvss/zms/zms.c" "$work_dir/conflict-zms.c"
-if "$work_dir/k-fsw/tools/zephyr-patch.sh" > "$work_dir/zms-conflict.log" 2>&1; then
-	echo 'PATCH RESULT: FAIL (unexpected ZMS source accepted)'
-	exit 1
-fi
-grep -F 'conflicts with the pinned Zephyr ZMS close error patch' "$work_dir/zms-conflict.log"
-cmp "$work_dir/conflict-zms.c" "$work_dir/zephyr/subsys/kvss/zms/zms.c"
-cp "$work_dir/after-first-zms.c" "$work_dir/zephyr/subsys/kvss/zms/zms.c"
+for backend in "${storage_backends[@]}"; do
+	source_file="subsys/kvss/$backend/$backend.c"
+	source_path="$work_dir/zephyr/$source_file"
+	cmp "$work_dir/expected/$source_file" "$source_path"
+	cp "$work_dir/pristine-$backend.c" "$source_path"
+	if "$work_dir/k-fsw/tools/zephyr-patch.sh" --check > "$work_dir/$backend-missing.log" 2>&1; then
+		echo "PATCH RESULT: FAIL (missing ${backend^^} correction accepted)"
+		exit 1
+	fi
+	grep -F "${backend^^} close error patch is not applied" "$work_dir/$backend-missing.log"
+	cmp "$work_dir/pristine-$backend.c" "$source_path"
+	"$work_dir/k-fsw/tools/zephyr-patch.sh"
+	cmp "$work_dir/expected/$source_file" "$source_path"
+
+	printf '\n/* unexpected source */\n' >> "$source_path"
+	reject_storage "$backend" "modified source"
+	# CMake checks only the backend selected by this image.
+	for other in "${storage_backends[@]}"; do
+		if [[ "$other" != "$backend" ]]; then
+			check_storage "$other"
+		fi
+	done
+	cp "$source_path" "$work_dir/conflict-$backend.c"
+	if "$work_dir/k-fsw/tools/zephyr-patch.sh" > "$work_dir/$backend-conflict.log" 2>&1; then
+		echo "PATCH RESULT: FAIL (unexpected ${backend^^} source accepted)"
+		exit 1
+	fi
+	expect_diagnostic "conflicts with the pinned Zephyr ${backend^^} close error patch" \
+		"$work_dir/$backend-conflict.log"
+	cmp "$work_dir/conflict-$backend.c" "$source_path"
+	cp "$work_dir/expected/$source_file" "$source_path"
+done
 
 cp "$work_dir/zephyr/VERSION" "$work_dir/pinned-version"
 printf '%s\n' 'VERSION_MAJOR = 5' > "$work_dir/zephyr/VERSION"
+for backend in "${storage_backends[@]}"; do
+	reject_storage "$backend" "wrong Zephyr version" "requires pinned Zephyr v4.4.3"
+done
 if "$work_dir/k-fsw/tools/zephyr-patch.sh" --check > "$work_dir/version.log" 2>&1; then
 	echo 'PATCH RESULT: FAIL (unexpected Zephyr version accepted)'
 	exit 1
 fi
-grep -F 'requires pinned Zephyr v4.4.0' "$work_dir/version.log"
-cmp "$work_dir/after-first-zms.c" "$work_dir/zephyr/subsys/kvss/zms/zms.c"
+expect_diagnostic 'requires pinned Zephyr v4.4.3' "$work_dir/version.log"
+for backend in "${storage_backends[@]}"; do
+	source_file="subsys/kvss/$backend/$backend.c"
+	cmp "$work_dir/expected/$source_file" "$work_dir/zephyr/$source_file"
+done
 cp "$work_dir/pinned-version" "$work_dir/zephyr/VERSION"
 
 printf '%s\n' 'conflicting shell source' > "$work_dir/zephyr/subsys/shell/shell.c"
+for backend in "${storage_backends[@]}"; do
+	check_storage "$backend"
+done
 cp "$work_dir/zephyr/subsys/shell/shell.c" "$work_dir/conflict.c"
 if "$work_dir/k-fsw/tools/zephyr-patch.sh" > "$work_dir/conflict.log" 2>&1; then
 	echo 'PATCH RESULT: FAIL (conflicting source accepted)'

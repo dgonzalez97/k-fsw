@@ -114,7 +114,12 @@ def main() -> int:
 
     database = ElfStrings(args.elf)
     parser = LogParserV3(database)
-    source = open(args.capture, encoding="utf-8") if args.capture else sys.stdin
+    # A serial capture can hold bytes that are not text. They pass through.
+    for stream in (sys.stdin, sys.stdout):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="surrogateescape")
+    source = (open(args.capture, encoding="utf-8", errors="surrogateescape")
+              if args.capture else sys.stdin)
     failures = 0
 
     with source:

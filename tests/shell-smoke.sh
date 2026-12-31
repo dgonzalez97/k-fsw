@@ -51,6 +51,12 @@ fi
 		'time' \
 		'version' \
 		'resmon show' \
+		'resmon threads' \
+		'resmon threads 4' \
+		'resmon threads 65535' \
+		'resmon threads 65536' \
+		'resmon threads -1' \
+		'resmon threads 2x' \
 		'comms uart info' \
 		'param -h' \
 		'param save -h' \
@@ -155,11 +161,13 @@ expected_output=(
     'state: sweeping'
     'worst_used: '
     'alert_at: 90%'
+    'next: resmon threads 4'
+    'No thread at offset 65535'
     # Every repository compiled into the image, not just the k-fsw version.
     'Revisions: app:'
     ' comms:'
     ' mod:'
-    'Zephyr: 4.4.0'
+    'Zephyr: 4.4.3'
     'Board: native_sim/native/64'
     'UART transport'
     'device: uart_1'
@@ -234,6 +242,23 @@ expected_output=(
     '[WARNING] K-FSW shell log test: warning'
     '[INFO] K-FSW shell log test: info'
 )
+
+# A hosted thread has no MCU stack margin. Only report cycles with accounting.
+cycles='n/a'
+if grep -qx 'CONFIG_SCHED_THREAD_USAGE=y' "$KFSW_BUILD_DIR/zephyr/.config"; then
+    cycles='[0-9]+'
+fi
+if [[ $(grep -Fc 'Invalid thread offset' "$capture_file") -ne 3 ||
+      $(grep -Ec 'thread\[[0-9]+\] ' "$capture_file") -ne 8 ]]; then
+    echo "SHELL RESULT: FAIL (thread page size or offset validation)"
+    exit 1
+fi
+for index in {0..7}; do
+    if ! grep -Eq "thread\[$index\] .+ prio=-?[0-9]+ state=[^ ]+ free_B=host cycles=$cycles" "$capture_file"; then
+        echo "SHELL RESULT: FAIL (missing or invalid thread row $index)"
+        exit 1
+    fi
+done
 
 if [[ $(grep -Fc 'CSP RDP trace: 2' "$capture_file") -ne 9 ||
       $(grep -Fc 'level is 0 off, 1 errors, 2 with the protocol' "$capture_file") -ne 8 ]]; then

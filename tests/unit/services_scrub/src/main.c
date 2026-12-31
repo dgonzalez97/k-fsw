@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <string.h>
 
 #include <zephyr/devicetree.h>
@@ -161,6 +162,22 @@ ZTEST(scrub, test_a_damaged_header_is_a_change_counted_once)
 	zassert_equal(result.state, KFSW_SCRUB_EMPTY, "state %u", result.state);
 	zassert_ok(kfsw_scrub_get_status(&after));
 	zassert_equal(after.mismatches, before.mismatches + 1U);
+}
+
+/* 32 + 0xfffffff0 wraps to 16 bytes, which would pass as a small image. */
+ZTEST(scrub, test_a_size_that_wraps_is_not_an_image)
+{
+	const struct flash_area *area;
+	uint8_t header[IMAGE_HEADER_BYTES] = {0};
+
+	sys_put_le32(IMAGE_HEADER_MAGIC, header);
+	sys_put_le16(IMAGE_HEADER_BYTES, &header[8]);
+	sys_put_le32(0xfffffff0U, &header[12]);
+	zassert_ok(flash_area_open(SLOT0_ID, &area));
+	zassert_ok(flash_area_write(area, 0U, header, sizeof(header)));
+	flash_area_close(area);
+	zassert_equal(kfsw_scrub_learn(KFSW_SCRUB_SLOT0), -ENOENT);
+	zassert_equal(sweep(KFSW_SCRUB_SLOT0).state, KFSW_SCRUB_EMPTY);
 }
 
 /* An update is written one sector in; the swap leaves the old image at the start. */

@@ -1,17 +1,26 @@
+common:
+  tags: [unit, services, fbo]
+  platform_allow: [native_sim/native/64]
+  integration_platforms: [native_sim/native/64]
 tests:
-  kfsw.services.fbo.schedule:
-    tags: [unit, services, fbo]
-    platform_allow: [native_sim/native/64]
-    integration_platforms: [native_sim/native/64]
+  kfsw.services.fbo.schedule: {}
   kfsw.services.fbo.schedule.ram:
-    tags: [unit, services, fbo]
-    platform_allow: [native_sim/native/64]
-    integration_platforms: [native_sim/native/64]
     extra_configs:
       - CONFIG_KFSW_FBO_SCHEDULE_PERSIST=n
   kfsw.services.fbo.schedule.burst:
-    tags: [unit, services, fbo]
-    platform_allow: [native_sim/native/64]
-    integration_platforms: [native_sim/native/64]
     extra_configs:
       - CONFIG_KFSW_FBO_SCHEDULE_BURST=2
+  kfsw.services.fbo.schedule.csp1:
+    extra_configs:
+      - CONFIG_KFSW_CSP=y
+      - CONFIG_KFSW_CSP_VERSION_1=y
+      - CONFIG_KFSW_CSP_KISS_UART=n
+      - CONFIG_KFSW_COMMAND_CSP=y
+      - CONFIG_KFSW_COMMAND_TIMEOUT_MS=1000
+  kfsw.services.fbo.schedule.csp2:
+    extra_configs:
+      - CONFIG_KFSW_CSP=y
+      - CONFIG_KFSW_CSP_VERSION_2=y
+      - CONFIG_KFSW_CSP_KISS_UART=n
+      - CONFIG_KFSW_COMMAND_CSP=y
+      - CONFIG_KFSW_COMMAND_TIMEOUT_MS=1000

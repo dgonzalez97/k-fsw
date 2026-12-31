@@ -193,7 +193,7 @@ static bool print_table_info(const struct kfsw_param_table_info *info, void *con
 #if CONFIG_KFSW_PARAM_PERSISTENCE
 	uint16_t kept = 0U;
 
-	/* How many of the table's values are saved. */
+	/* Values saved in the shared snapshot. */
 	(void)kfsw_param_persist_table_count(info->id, &kept);
 	shell_print(list_context->shell, "%3" PRIu8 "  %-7s  %-*s  %6" PRIu16 "  %4" PRIu16 "  %s",
 		    info->id, kfsw_param_band_name(info->id), TABLE_NAME_COLUMN, info->name,
@@ -870,7 +870,7 @@ static int cmd_param_persist(const struct shell *sh, size_t argc, char **argv)
 		return result;
 	}
 	if (kept == 0U) {
-		shell_warn(sh, "Table %u keeps nothing across a reset", table);
+		shell_warn(sh, "Table %u contributes no snapshot values", table);
 	}
 
 	result = kfsw_param_persist_save();
@@ -879,9 +879,10 @@ static int cmd_param_persist(const struct shell *sh, size_t argc, char **argv)
 		return result;
 	}
 
-	shell_print(sh, "Snapshot written, %u byte%s; table %u contributes %u value%s",
-		    kfsw_param_persist_bytes(), (kfsw_param_persist_bytes() == 1U) ? "" : "s",
-		    table, kept, (kept == 1U) ? "" : "s");
+	uint32_t bytes = kfsw_param_persist_bytes();
+
+	shell_print(sh, "Snapshot written, %u byte%s; table %u contributes %u value%s", bytes,
+		    (bytes == 1U) ? "" : "s", table, kept, (kept == 1U) ? "" : "s");
 	return 0;
 }
 

@@ -5,10 +5,9 @@ import argparse
 import json
 from pathlib import Path
 import re
-import struct
 import time
-import serial
-from firmware_fixture import NativeNode, BenchNode, packets, send_packet
+
+from firmware_fixture import NativeNode, BenchNode, command_v1
 
 
 def fields(node, command, last):
@@ -33,30 +32,16 @@ def read_record(node, age=0):
     return fields(node, f'journal tail {age}', 'data')
 
 
-def request(device, target, baud, command, request_id, payload=b''):
-    count = 1 if payload else 0
-    body = struct.pack('>BBBBHHHH', 1, 1, 0, count, command, request_id, len(payload), 0) + payload
-    with serial.Serial(device, baud, timeout=.02, write_timeout=1) as port:
-        send_packet(port, 30, target, 48, 11, body)
-        for header, reply in packets(port):
-            if header['source'] == target and header['destination'] == 30 and header['sport'] == 11:
-                assert reply[:2] == bytes([1, 2]), reply.hex()
-                assert int.from_bytes(reply[4:6], 'big') == command
-                assert int.from_bytes(reply[6:8], 'big') == request_id
-                return reply
-    raise AssertionError('missing command reply')
-
-
 def remote_record(device, target, age, baud):
-    reply = request(device, target, baud, 10, 7, bytes([1, 0, 4]) + age.to_bytes(4, 'big'))
-    assert reply[2] == 0, reply.hex()
-    return dict(re.findall(r'(\w+)=(\S+)', reply[12:].decode()))
+    status, detail = command_v1(device, target, baud, 10, 7, bytes([1, 0, 4]) + age.to_bytes(4, 'big'))
+    assert status == 0, (status, detail)
+    return dict(re.findall(r'(\w+)=(\S+)', detail.decode()))
 
 
 def unknown_command(device, target, baud):
     """A request for a command ID nobody registered; the node journals it."""
-    reply = request(device, target, baud, 999, 8)
-    assert reply[2] != 0, reply.hex()
+    status, detail = command_v1(device, target, baud, 999, 8)
+    assert status != 0, (status, detail)
 
 
 def main():

@@ -133,10 +133,10 @@ def main():
         if definition_rows != 1:
             fail(f"stored {definition_rows} definitions instead of 1")
         unlinked = connection.execute(
-            "SELECT count(*) FROM sample WHERE definition IS NULL"
+            "SELECT count(*) FROM sample WHERE (definition IS NULL) = (report = 0)"
         ).fetchone()[0]
         if unlinked:
-            fail(f"{unlinked} samples were stored with no definition")
+            fail(f"{unlinked} samples do not point at the definition of their report")
         first_definition = connection.execute(
             "SELECT definition FROM sample ORDER BY id LIMIT 1"
         ).fetchone()[0]

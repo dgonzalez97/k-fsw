@@ -23,6 +23,127 @@ ftp_link = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ftp_link)
 
 
+class LiteControlTrace(unittest.TestCase):
+    def setUp(self):
+        self.stats = dict(activation_requests=0, control_trace=[], control_trace_omitted=0)
+        self.sender = dict(source=19, destination=16, sport=44, dport=13)
+        self.receiver = dict(source=16, destination=19, sport=13, dport=44)
+
+    def test_control_trace_preserves_identity_status_and_loss_without_body(self):
+        request = bytes.fromhex('01000500 00000123 00000006 00000001') + bytes(8)
+        request += bytes.fromhex('00040000') + b'6789'
+        reply = bytes.fromhex('01010501') + request[4:16] + bytes(8)
+        reply += bytes.fromhex('00380000') + bytes(56)
+        link.observe_control(self.stats, self.sender, request, 210, 49, 0)
+        link.observe_control(self.stats, self.receiver, reply, 215, 101, 6)
+        event = dict(elapsed_ms=210, direction='request', client_port=44, opcode='START_FLASHING',
+                     status=0, request_id=0x123, transfer_id=6, generation=1,
+                     encoded_bytes=49, dropped_bytes=0)
+        self.assertEqual(self.stats['control_trace'], [
+            event, dict(event, elapsed_ms=215, direction='reply', status=1,
+                        encoded_bytes=101, dropped_bytes=6)])
+        self.assertEqual(self.stats['activation_requests'], 1)
+
+    def test_dropped_activation_count_survives_trace_eviction(self):
+        activation = bytes.fromhex('01000500 00000001') + bytes(20)
+        status = bytes.fromhex('01000300 00000002') + bytes(20)
+        link.observe_control(self.stats, self.sender, activation, 0, 49, 49)
+        for n in range(link.CONTROL_TRACE_LIMIT):
+            link.observe_control(self.stats, self.sender, status, n, 45, 0)
+        self.assertEqual(self.stats['control_trace_omitted'], 1)
+        self.assertEqual(self.stats['activation_requests'], 1)
+
+    def test_identical_status_retry_keeps_both_observations(self):
+        status = bytes.fromhex('01000300 00000001') + bytes(20)
+        link.observe_control(self.stats, self.sender, status, 10, 45, 45)
+        link.observe_control(self.stats, self.sender, status, 210, 45, 0)
+        self.assertEqual([(event['opcode'], event['request_id'], event['dropped_bytes'])
+                          for event in self.stats['control_trace']],
+                         [('STATUS', 1, 45), ('STATUS', 1, 0)])
+
+    def test_trace_excludes_blocks_short_frames_and_unrelated_traffic(self):
+        status = bytes.fromhex('01000300 00000001') + bytes(20)
+        for header, payload in ((self.sender, status[:27]), (self.sender, b'\x02' + status[1:]),
+                                (self.sender, b'\x01\x00\x02' + status[3:]), (self.receiver, status),
+                                (dict(self.sender, destination=1), status),
+                                (dict(self.sender, dport=10), status)):
+            link.observe_control(self.stats, header, payload, 0, 45, 0)
+        self.assertEqual(self.stats['control_trace'], [])
+
+    def test_trace_retains_the_latest_controls_and_counts_omissions(self):
+        for number in range(1, link.CONTROL_TRACE_LIMIT + 4):
+            payload = bytes.fromhex('01000300') + number.to_bytes(4, 'big') + bytes(20)
+            link.observe_control(self.stats, self.sender, payload, number, 45, 0)
+        self.assertEqual(self.stats['control_trace_omitted'], 3)
+        self.assertEqual([event['request_id'] for event in self.stats['control_trace']],
+                         list(range(4, link.CONTROL_TRACE_LIMIT + 4)))
+
+
+class LiteActivationEvidence(unittest.TestCase):
+    def setUp(self):
+        # CSP 1 capture with unrelated STATUS lookups omitted.
+        self.status = dict(transfer_id='2', generation='1')
+        early = dict(direction='request', opcode='START_FLASHING', client_port=37, request_id=130,
+                     transfer_id=2, generation=1, status=0, dropped_bytes=0)
+        verify = dict(early, opcode='VERIFY', client_port=39, request_id=132)
+        final = dict(early, client_port=33, request_id=134)
+        self.trace = [early, dict(early, direction='reply', status=1),
+                      verify, dict(verify, direction='reply'), final, dict(final, direction='reply')]
+        self.stats = dict(activation_requests=2, control_trace=self.trace)
+
+    def check(self, unknown=False):
+        smoke.check_lite_controls(self.stats, self.status, self.status, unknown)
+
+    def test_delivered_refusal_then_verify_retry_then_one_activation(self):
+        self.trace.insert(2, dict(self.trace[2], dropped_bytes=6))
+        self.trace.insert(4, dict(self.trace[3], opcode='STATUS'))
+        self.check()
+
+    def test_unknown_allows_lost_or_late_reply_but_acceptance_requires_delivery(self):
+        self.check(unknown=True)
+        for change in ({'dropped_bytes': 6}, {'status': 11}):
+            with self.subTest(change=change):
+                original = self.trace[-1]
+                self.trace[-1] = dict(original, **change)
+                self.check(unknown=True)
+                with self.assertRaises(AssertionError):
+                    self.check()
+                self.trace[-1] = original
+        self.trace.pop()
+        self.check(unknown=True)
+        with self.assertRaises(AssertionError):
+            self.check()
+
+    def test_missing_dropped_wrong_session_or_uncorrelated_events_fail(self):
+        for index, event in enumerate(self.trace):
+            for change in (None, {'client_port': 40}, {'request_id': 1}, {'transfer_id': 9},
+                           {'generation': 2}, {'status': 7}, {'dropped_bytes': 1}):
+                with self.subTest(index=index, change=change), self.assertRaises(AssertionError):
+                    trace = self.trace.copy()
+                    if change is None:
+                        trace.pop(index)
+                    else:
+                        trace[index] = dict(event, **change)
+                    smoke.check_lite_controls(dict(self.stats, control_trace=trace),
+                                              self.status, self.status, False)
+        with self.assertRaises(AssertionError):
+            smoke.check_lite_controls(self.stats, dict(self.status, generation='2'), self.status, False)
+
+    def test_activation_retry_fails_even_if_dropped_or_evicted(self):
+        self.stats['activation_requests'] = 3
+        self.trace.append(dict(self.trace[4], dropped_bytes=6))
+        with self.assertRaises(AssertionError):
+            self.check(unknown=True)
+        self.trace.pop()
+        with self.assertRaises(AssertionError):
+            self.check()
+
+    def test_early_verification_cannot_substitute_for_verification_after_refusal(self):
+        self.trace[:4] = self.trace[2:4] + self.trace[:2]
+        with self.assertRaises(AssertionError):
+            self.check()
+
+
 class RecoverySession(unittest.TestCase):
     def setUp(self):
         self.image = bytes((index * 17 + 3) & 255 for index in range(131089))
@@ -153,6 +274,115 @@ class RecoverySession(unittest.TestCase):
             status[field] = '0'
             with self.subTest(field=field), self.assertRaises(AssertionError):
                 smoke.check_lite_blocks({'sessions': {}}, status, len(self.image))
+
+
+class FtpReplayBarrier(unittest.TestCase):
+    def setUp(self):
+        from firmware_fixture import wire
+
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.ready = Path(work.name) / 'bridge.ready'
+        self.stats = Path(work.name) / 'stats.json'
+        self.output = {10: bytearray(), 11: bytearray()}
+        self.addCleanup(setattr, wire, 'csp_version', wire.csp_version)
+        wire.csp_version = 2
+
+        def encode(header, payload):
+            payload += wire.crc32(payload)
+            return wire.kiss_encode(header + payload + wire.crc32(payload))
+
+        # A two-byte DATA block containing both KISS escape values, plus an RDP trailer.
+        data = bytes.fromhex('010a0000 00000009 00000000 00000002 00000000 00000002 c0db')
+        self.block = encode(wire.csp_header(16, 19, 9, 35, 3), data + bytes(5))
+        self.reply = encode(wire.csp_header(19, 16, 35, 9, 3), bytes(5))
+
+    def replay(self, *chunks, stalled=False, interrupted=False):
+        import sys
+        from io import StringIO
+
+        selector = Mock()
+        endpoints = Mock()
+        routes = {}
+        queue = iter(chunks)
+        empty = False
+
+        def register(fd, events, data):
+            routes[fd] = (Mock(fileobj=fd, data=data), events)
+
+        def poll(timeout=None):
+            nonlocal empty
+            if empty:
+                self.assertTrue(self.ready.is_file())
+                raise KeyboardInterrupt
+            self.assertFalse(self.ready.exists())
+            self.assertEqual(timeout, 0)
+            item = next(queue, None)
+            if item is None:
+                if interrupted:
+                    raise KeyboardInterrupt
+                empty = True
+                return []
+            source, data = item
+            endpoints.read.side_effect = [data]
+            return [routes[source]]
+
+        def write(destination, data):
+            self.assertFalse(self.ready.exists())
+            if stalled:
+                return 0
+            self.output[destination].extend(data[:3])
+            return min(3, len(data))
+
+        selector.register.side_effect = register
+        selector.select.side_effect = poll
+        endpoints.write.side_effect = write
+        argv = ['lossy-link.py', '--left', 'target', '--right', 'source', '--replay-pending',
+                '--ready-file', str(self.ready), '--ftp-stats', str(self.stats)]
+        with (patch.object(sys, 'argv', argv), patch.object(sys, 'path', sys.path.copy()),
+              patch.object(sys, 'stderr', StringIO()), patch.object(ftp_link, 'random'),
+              patch.object(ftp_link, 'os', endpoints),
+              patch.object(ftp_link, 'open_endpoint', side_effect=[10, 11]),
+              patch.object(ftp_link.selectors, 'DefaultSelector', return_value=selector)):
+            ftp_link.main()
+
+    def test_replay_forwards_split_frames_and_retries_before_ready(self):
+        import json
+
+        split = self.block.index(b'\xdb') + 1
+        self.replay((11, self.block[:split]), (10, self.reply[:5]),
+                    (11, self.block[split:] + self.block), (10, self.reply[5:]))
+        self.assertTrue(self.ready.is_file())
+        self.assertEqual(self.output, {10: self.block * 2, 11: self.reply})
+        observed = json.loads(self.stats.read_text())
+        self.assertEqual(observed['requests']['9']['blocks'], [[0, 2]])
+        self.assertEqual((observed['resent'], observed['dropped']), (1, 0))
+
+    def test_empty_first_poll_needs_no_traffic(self):
+        self.replay()
+        self.assertTrue(self.ready.is_file())
+
+    def test_interruption_before_empty_poll_never_signals_ready(self):
+        self.replay((11, self.block), interrupted=True)
+        self.assertEqual(self.output[10], self.block)
+        self.assertFalse(self.ready.exists())
+
+    def test_read_failure_or_eof_never_signals_ready(self):
+        for data, error in ((OSError('disconnected'), OSError), (b'', EOFError)):
+            with self.subTest(error=error), self.assertRaises(error):
+                self.replay((11, data))
+            self.assertFalse(self.ready.exists())
+
+    def test_stalled_write_never_signals_ready(self):
+        with self.assertRaises(OSError):
+            self.replay((11, self.block), stalled=True)
+        self.assertFalse(self.ready.exists())
+
+    def test_failed_stats_publication_never_signals_ready(self):
+        self.stats.mkdir()
+        with self.assertRaises(OSError):
+            self.replay((11, self.block))
+        self.assertFalse(self.ready.exists())
 
 
 class FtpRequestEvidence(unittest.TestCase):
@@ -368,6 +598,27 @@ class InterruptedEvidence(unittest.TestCase):
             log.write('@READY new\n')
         self.assertEqual(node.wait('@READY new', offset)[0], '@READY new')
 
+    def test_sender_stopped_before_lite_reset(self):
+        target = self.node()
+        target.process.poll.return_value = 1  # Bound the test if early termination regresses.
+        target.command = Mock()
+        source = Mock(log=self.work / 'sender.log')
+        source.log.write_text('Upload stopped (-116)\n')
+        source.send.return_value = 0
+        with self.assertRaisesRegex(AssertionError, r'before reset.*Upload stopped .*116'):
+            smoke.interrupt_upload(source, target, 'lite', self.work / 'candidate.bin',
+                                   'write-16', self.geometry, self.baseline, self.work, Mock())
+        source.command.assert_called_once_with('param set fwu_lite_timeout_ms 2000',
+                                               r'fwu_lite_timeout_ms = 2000\b')
+        source.wait.assert_not_called()
+
+    def test_checkpoint_already_logged_wins_over_sender_stop(self):
+        node = self.node()
+        offset = len(node.log.read_text())
+        with node.log.open('a') as log:
+            log.write('@HIL_CUT write offset=65536\n')
+        self.assertEqual(node.wait(r'offset=(\d+)', offset, abort=lambda: 'stopped')[1], '65536')
+
     def ftp_interruption(self):
         node = self.node()
         path = self.work / 'candidate.bin'
@@ -400,25 +651,49 @@ class InterruptedEvidence(unittest.TestCase):
             self.ftp_interruption()
         self.assertFalse((self.work / 'interruption.json').exists())
 
+    def test_only_a_refused_activation_counts_before_verify(self):
+        receiving = 'state: receiving\ntransfer_id: 7\ngeneration: 2\nswap_scheduled: no\n'
+        for response in ('Could not resolve this node\'s owned transfer (-116)\nImage activation failed (-116)',
+                         'Image activation failed (-116)', 'Image activation outcome-unknown',
+                         'Image activation refused: wrong pin', 'Node 16 activation accepted'):
+            with self.subTest(response=response):
+                source = Mock()
+                source.command.side_effect = lambda _, pattern, response=response, **kw: re.search(pattern, response + '\n')
+                target = Mock()
+                target.command.return_value = [receiving]
+                with self.assertRaisesRegex(AssertionError, 'premature activation'):
+                    smoke.check_lite_refusal(source, target)
+                source.command.assert_called_once()
+        source = Mock()
+        source.command.return_value = ['Image activation failed (-22)\n']
+        target = Mock()
+        target.command.side_effect = [[receiving], [receiving.replace('transfer_id: 7', 'transfer_id: 8')]]
+        with self.assertRaisesRegex(AssertionError, 'changed the lite session'):
+            smoke.check_lite_refusal(source, target)
+
     def test_lite_activation_is_sent_once_after_verify_even_with_unknown_outcome(self):
         path = self.work / 'candidate.bin'
         path.write_bytes(bytes(32))
         idle = ('state: idle\ntransfer_id: 0\ngeneration: 0\ntotal_size: 0\nreceived: 0\n'
                 'committed: 0\nexpected_crc32: 00000000\nactual_crc32: 00000000\nswap_scheduled: no')
+        receiving = 'state: receiving\ntransfer_id: 7\ngeneration: 2\nswap_scheduled: no\n'
         for outcome in ('Node 16 activation accepted; swap scheduled: no',
                         'Image activation outcome-unknown; reconcile'):
             with self.subTest(outcome=outcome):
                 source = Mock()
-                source.command.side_effect = [None, ['Upload complete'], None, None, [outcome]]
+                source.command.side_effect = [None, ['Upload complete'], None,
+                                              ['Image activation failed (-22)\n'], None, [outcome]]
                 target = Mock()
                 target.command.side_effect = [[idle], [idle], ['', 'receiving', '32', '32'],
-                                              None, None, None]
-                smoke.lite_transfer(source, target, path, 32, False)
+                                              [receiving], [receiving], None, None]
+                _, before, unknown = smoke.lite_transfer(source, target, path, 32, False, lossy=True)
+                self.assertEqual(before['transfer_id'], '7')
+                self.assertEqual(unknown, 'outcome-unknown' in outcome)
                 commands = [call.args[0] for call in source.command.call_args_list]
-                self.assertEqual(commands[-3:], ['fwu_lite flash 16 1234', 'fwu_lite validate 16',
+                self.assertEqual(commands[-4:], ['param set fwu_lite_timeout_ms 2000',
+                                                 'fwu_lite flash 16 1234', 'fwu_lite validate 16',
                                                  'fwu_lite flash 16 1234'])
                 self.assertEqual(target.command.call_args_list[-1].args[0], 'fwu_lite status')
-
 
     def test_wrong_or_missing_checkpoint_cannot_reach_recovery(self):
         for observation in ('@HIL_CUT erase offset=32\n', '@HIL_CUT write offset=16\n', None):

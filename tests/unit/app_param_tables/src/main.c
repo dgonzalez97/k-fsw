@@ -96,7 +96,10 @@ static void *tables_setup(void)
 	/* Start CSP so the identity rows have values. */
 	(void)kfsw_csp_init();
 
+	zassert_equal(kfsw_system_app_report_ms(), CONFIG_KFSW_APP_HEALTH_DEADLINE_MS / 4U,
+		      "the application can report even before the registry is available");
 	zassert_ok(kfsw_param_init(core_sets, ARRAY_SIZE(core_sets)));
+	zassert_equal(kfsw_system_app_report_ms(), CONFIG_KFSW_APP_HEALTH_DEADLINE_MS / 4U);
 	return NULL;
 }
 
@@ -366,6 +369,60 @@ ZTEST(app_param_tables, test_a_stored_parameter_says_it_is_stored)
 	zassert_equal(kfsw_system_boot_delay_ms(), 250U);
 }
 
+static K_THREAD_STACK_DEFINE(report_stack, 2048);
+static struct k_thread report_thread;
+
+static void read_report_period(void *period, void *b, void *c)
+{
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	*(uint16_t *)period = kfsw_system_app_report_ms();
+}
+
+static bool read_during_visit(const struct kfsw_param_info *info, void *context)
+{
+	const struct kfsw_param_definition_set *system = &kfsw_system_param_definitions;
+	uint16_t *stored = NULL;
+
+	ARG_UNUSED(info);
+	for (size_t i = 0U; i < system->count; i++) {
+		const struct kfsw_param_definition *definition = &system->definitions[i];
+
+		if ((definition->type == KFSW_PARAM_U16) &&
+		    (strcmp(definition->name, "app_report_ms") == 0)) {
+			stored = definition->value;
+			break;
+		}
+	}
+	if (stored == NULL) {
+		return false;
+	}
+
+	/* Model the gap between a CSP store and its change callback under the registry lock.
+	 * Hold the staged value stable for the whole lifetime of the reader.
+	 */
+	const uint16_t original = *stored;
+
+	*stored = original == 1U ? 2U : 1U;
+	k_thread_create(&report_thread, report_stack, K_THREAD_STACK_SIZEOF(report_stack),
+			read_report_period, context, NULL, NULL, 1, 0, K_NO_WAIT);
+	if (k_thread_join(&report_thread, K_MSEC(100)) != 0) {
+		k_thread_abort(&report_thread);
+	}
+	*stored = original;
+	return false;
+}
+
+ZTEST(app_param_tables, test_report_period_read_does_not_wait_for_the_registry)
+{
+	const uint16_t original = kfsw_system_app_report_ms();
+	uint16_t observed = 0U;
+
+	zassert_true(original > 0U);
+	zassert_ok(kfsw_param_visit(read_during_visit, &observed));
+	zassert_equal(observed, original, "the loop must use the last published period");
+}
+
 ZTEST(app_param_tables, test_a_report_period_that_would_reset_the_board_is_refused)
 {
 	struct kfsw_param_info info;
@@ -377,9 +434,9 @@ ZTEST(app_param_tables, test_a_report_period_that_would_reset_the_board_is_refus
 	zassert_str_equal(kfsw_param_mode_name(info.flags), "wp",
 			  "the loop reads it every cycle and the value survives a reboot");
 
-	/* A period at or above half the health deadline is refused. */
+	/* Half the deadline is the largest accepted period. */
 	zassert_ok(kfsw_param_get("app_report_ms", &value));
-	value.scalar.u16 = UINT16_MAX;
+	value.scalar.u16 = CONFIG_KFSW_APP_HEALTH_DEADLINE_MS / 2U + 1U;
 	zassert_equal(kfsw_param_set("app_report_ms", &value), -ERANGE);
 	zassert_equal(kfsw_system_app_report_ms(), original, "a refused write must change nothing");
 
@@ -388,9 +445,17 @@ ZTEST(app_param_tables, test_a_report_period_that_would_reset_the_board_is_refus
 		      "a period of zero would spin the application thread");
 	zassert_equal(kfsw_system_app_report_ms(), original);
 
-	value.scalar.u16 = 200U;
+	value.scalar.u16 = CONFIG_KFSW_APP_HEALTH_DEADLINE_MS / 2U;
 	zassert_ok(kfsw_param_set("app_report_ms", &value));
-	zassert_equal(kfsw_system_app_report_ms(), 200U);
+	zassert_equal(kfsw_system_app_report_ms(), value.scalar.u16);
+
+	zassert_ok(kfsw_param_persist_save());
+	zassert_ok(kfsw_param_restore_defaults());
+	zassert_equal(kfsw_system_app_report_ms(), CONFIG_KFSW_APP_HEALTH_DEADLINE_MS / 4U);
+	zassert_ok(kfsw_param_persist_load());
+	zassert_equal(kfsw_system_app_report_ms(), value.scalar.u16);
+	value.scalar.u16 = original;
+	zassert_ok(kfsw_param_set("app_report_ms", &value));
 }
 
 /* ---------------------------------------------------------------- strings */

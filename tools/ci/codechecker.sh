@@ -58,60 +58,12 @@ if ! $tests_only; then
 		>>"$out_dir/build.log" 2>&1
 	cmake --build "$services_dir" --target syscall_list_h_target driver_validation_h_target \
 		kobj_types_h_target offsets_h version_h >>"$out_dir/build.log" 2>&1
+	merge_args=(--databases "$KFSW_BUILD_DIR/compile_commands.json" "$services_dir/compile_commands.json")
+else
+	merge_args=(--tests-only "$KFSW_REPO_DIR" "$twister_dir")
 fi
 
-# The working directory and command distinguish compilation variants.
-units="$(python3 - "$KFSW_REPO_DIR" "$out_dir/compile_commands.json" \
-	"$tests_only" "${twister_dir:-}" "$KFSW_BUILD_DIR/compile_commands.json" \
-	"$services_dir/compile_commands.json" <<'MERGE'
-import json
-from pathlib import Path
-import shlex
-import sys
-
-repo, output, tests_only, twister, *app_databases = sys.argv[1:]
-test_root = Path(repo).resolve() / "tests"
-if tests_only == "true":
-    databases = sorted(Path(twister).rglob("compile_commands.json"))
-else:
-    databases = [Path(path) for path in app_databases]
-seen = {}
-for path in databases:
-    entries = json.loads(path.read_text())
-    if not isinstance(entries, list):
-        raise ValueError(f"{path}: expected a compilation database array")
-    for entry in entries:
-        if not isinstance(entry, dict):
-            raise ValueError(f"{path}: invalid compilation entry")
-        for field in ("file", "directory"):
-            if not isinstance(entry.get(field), str) or not entry[field]:
-                raise ValueError(f"{path}: missing {field}")
-        directory = Path(entry["directory"])
-        if not directory.is_absolute():
-            raise ValueError(f"{path}: compilation directory must be absolute")
-        source = (directory / entry["file"]).resolve()
-        if "arguments" in entry:
-            arguments = entry["arguments"]
-            if (not isinstance(arguments, list) or not arguments or
-                    not all(isinstance(arg, str) for arg in arguments)):
-                raise ValueError(f"{path}: invalid compilation arguments")
-            command = tuple(arguments)
-        elif isinstance(entry.get("command"), str) and entry["command"]:
-            command = tuple(shlex.split(entry["command"]))
-        else:
-            raise ValueError(f"{path}: missing compilation command")
-        if not command or not command[0]:
-            raise ValueError(f"{path}: empty compiler command")
-        if tests_only == "true" and (
-                not source.is_relative_to(test_root) or source.suffix != ".c" or
-                "third_party" in source.relative_to(test_root).parts):
-            continue
-        seen.setdefault((str(source), str(directory.resolve()), command), entry)
-with open(output, "w") as handle:
-    json.dump(list(seen.values()), handle)
-print(len(seen))
-MERGE
-)"
+units="$(python3 "$KFSW_CI_DIR/codechecker-merge.py" "$out_dir/compile_commands.json" "${merge_args[@]}")"
 if [[ ! -s "$out_dir/compile_commands.json" || "${units:-0}" -lt 1 ]]; then
 	echo "CODECHECKER RESULT: FAIL (no translation units to analyse)"
 	exit 1
@@ -206,7 +158,7 @@ import sys
 
 repo, workspace, report, tests_only = sys.argv[1:]
 repo = Path(repo).resolve()
-roots = [repo] + [Path(workspace).resolve() / name for name in (
+roots = [repo] + [(Path(workspace) / name).resolve() for name in (
     "kfsw-platform", "kfsw-services", "kfsw-comms", "kfsw-modules")]
 failures = 0
 for line in sorted(set(Path(report).read_text().splitlines())):

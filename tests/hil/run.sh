@@ -8,32 +8,18 @@ KFSW_REPO_DIR="$(dirname "$KFSW_TESTS_DIR")"
 KFSW_WORKSPACE_ROOT="$(dirname "$KFSW_REPO_DIR")"
 KFSW_TERMINAL_RUNNER="$KFSW_TESTS_DIR/platform/robot-terminal-runner"
 
-if [[ ! -f "$KFSW_TERMINAL_RUNNER/src/tmux_interaction_lib.py" ]]; then
-	echo "ERROR: robot-terminal-runner submodule is not initialized"
-	echo "Run: git -C $KFSW_REPO_DIR submodule update --init --recursive"
-	exit 1
-fi
-
-export KFSW_REPO_DIR
-export PYTHONPATH="$KFSW_TERMINAL_RUNNER/src${PYTHONPATH:+:$PYTHONPATH}"
-
-output_dir="${KFSW_ROBOT_OUT_DIR:-${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/robot}"
-
-# A scenario that writes a directory of results refuses an existing one, so
-# that two runs cannot be read as one. That turns the second run on a desk
-# into a failure whose message is about a directory and not about the bench,
-# which is a slow thing to recognise. The runner owns the output tree, so it
-# clears those directories here rather than asking each case to tolerate
-# leftovers. tools/ci/robot.sh does the same for the suites it drives.
-rm -rf -- "${output_dir:?}/iperf-bench"
-
 # shellcheck source=tests/hil/shapes.sh
 source "$KFSW_HIL_DIR/shapes.sh"
 
 selection=()
+shape=""
+plan=false
+if [[ "${1:-}" == --plan ]]; then
+	plan=true
+	shift
+fi
 
-# A bare name is a bench shape. Anything starting with a dash is passed to
-# Robot as before, which is what CI and the documented one-off runs do.
+# A bare name is a bench shape. CI can still pass Robot options directly.
 if [[ $# -gt 0 && "$1" != -* ]]; then
 	shape="$1"
 	shift
@@ -43,31 +29,14 @@ if [[ $# -gt 0 && "$1" != -* ]]; then
 		exit 2
 	fi
 	read -r -a selection <<<"$(kfsw_shape_selection "$shape")"
-	echo "ROBOT: shape: $shape"
-	echo "ROBOT: needs: $(kfsw_shape_needs "$shape")"
-	if [[ -x "$KFSW_HIL_DIR/preflight.sh" ]]; then
-		"$KFSW_HIL_DIR/preflight.sh" "$shape" || exit 1
-		# Point the fixtures at the devices that were found. A bench with two
-		# boards on it has more than one /dev/ttyACM, and the lower number is
-		# not the one under test.
-		while IFS='=' read -r variable value; do
-			[[ -z "$variable" ]] && continue
-			if [[ -z "${!variable:-}" ]]; then
-				export "$variable=$value"
-				echo "ROBOT: $variable=$value"
-			fi
-		done < <("$KFSW_HIL_DIR/preflight.sh" --export)
-	fi
-	if [[ "$shape" == board || "$shape" == board-can ]]; then
-		# A board that is not running a flight image has no snapshot to delete
-		# through its console, and the first case flashes it.
-		"$KFSW_HIL_DIR/resources/clear-parameters.sh" ||
-			echo "ROBOT: the saved parameters were not cleared"
-	fi
+elif $plan; then
+	echo "Usage: tests/hil/run.sh --plan SHAPE [--id ID] [--exclude TAG]" >&2
+	exit 2
 elif [[ $# -eq 0 ]]; then
 	# Running every suite on a desk that cannot serve them wastes bench time,
 	# so say what this one can do instead of trying everything.
 	echo "Give a bench shape, or Robot options to pass through."
+	echo "Use --plan SHAPE to list the selected tests offline."
 	echo
 	for shape in "${KFSW_SHAPES[@]}"; do
 		printf '  %-12s %s\n' "$shape" "$(kfsw_shape_needs "$shape")"
@@ -78,6 +47,28 @@ elif [[ $# -eq 0 ]]; then
 	exec "$KFSW_HIL_DIR/preflight.sh"
 fi
 
+ids=()
+options=()
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+	--plan)
+		echo "ERROR: put --plan before the bench shape" >&2
+		exit 2
+		;;
+	--id|--id=*)
+		if [[ -z "$shape" || ( "$1" == --id && $# -lt 2 ) ]]; then
+			echo "ERROR: --id requires a bench shape and a catalog ID" >&2
+			exit 2
+		fi
+		[[ "$1" != --id ]] || shift
+		ids+=("--id=${1#--id=}")
+		;;
+	*) options+=("$1") ;;
+	esac
+	shift
+done
+set -- "${options[@]}"
+
 description_python="$KFSW_WORKSPACE_ROOT/.venv/bin/python"
 [[ -x "$description_python" ]] || description_python=python3
 if ! "$description_python" -c 'import robot, yaml' >/dev/null 2>&1; then
@@ -87,13 +78,58 @@ if ! "$description_python" -c 'import robot, yaml' >/dev/null 2>&1; then
 fi
 description_modifier="$KFSW_REPO_DIR/tools/hil/test_descriptions.py"
 description_catalog="$KFSW_HIL_DIR/catalog.yaml"
-"$description_python" "$description_modifier" check "$description_catalog" \
-    "$KFSW_HIL_DIR" --repo-root "$KFSW_REPO_DIR"
+planner="$KFSW_REPO_DIR/tools/hil/plan.py"
+unset KFSW_HIL_CASE_IDS
+if $plan; then
+	exec "$description_python" "$planner" "$shape" "${ids[@]}" "${selection[@]}" "$@"
+fi
+
+if [[ ! -f "$KFSW_TERMINAL_RUNNER/src/tmux_interaction_lib.py" ]]; then
+	echo "ERROR: robot-terminal-runner submodule is not initialized"
+	echo "Run: git -C $KFSW_REPO_DIR submodule update --init --recursive"
+	exit 1
+fi
+
+export KFSW_REPO_DIR KFSW_HIL_SHAPE="$shape"
+export PYTHONPATH="$KFSW_TERMINAL_RUNNER/src${PYTHONPATH:+:$PYTHONPATH}"
+output_dir="${KFSW_ROBOT_OUT_DIR:-${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/robot}"
+mapfile -d '' -t checked < <("$description_python" "$planner" "$shape" --check-run \
+	"${ids[@]}" --outputdir "$output_dir" --prerunmodifier "$description_modifier:$description_catalog" \
+	"${selection[@]}" "$@")
+wait "$!"
+case "${checked[0]:-}" in
+bench) kfsw_lock_fixture ROBOT ;;
+offline) ;;
+*) echo "ERROR: cannot determine Robot fixture requirements" >&2; exit 1 ;;
+esac
+# The planner has already expanded ROBOT_OPTIONS and any argument files.
+unset ROBOT_OPTIONS
+set -- "${checked[@]:2}"
+if [[ ${#ids[@]} -gt 0 ]]; then
+	export KFSW_HIL_CASE_IDS="${checked[1]}"
+	set -- "$@" --exclude NOTkfsw:selected
+fi
+
+if [[ -n "$shape" ]]; then
+	echo "ROBOT: shape: $shape"
+	echo "ROBOT: needs: $(kfsw_shape_needs "$shape")"
+	# Validate and export one inventory. A failed discovery must stop Robot.
+	devices="$("$KFSW_HIL_DIR/preflight.sh" --export "$shape")" || exit 1
+	# Discard optional ports that preflight rejected, including aliases of the console.
+	if [[ "$shape" == board-can || "$shape" == board-uart ]]; then
+		unset KFSW_F746_DEBUG_SERIAL KFSW_FTDI_DEVICE
+	fi
+	while IFS='=' read -r variable value; do
+		[[ -z "$variable" ]] && continue
+		if [[ "$variable" == KFSW_STLINK_SERIAL || -z "${!variable:-}" ]]; then
+			export "$variable=$value"
+			echo "ROBOT: $variable=$value"
+		fi
+	done <<<"$devices"
+fi
 
 echo "ROBOT: output: $output_dir"
 echo "ROBOT: debug UART: ${KFSW_DEBUG_SERIAL:-not set}"
 echo "ROBOT: FTDI UART: ${KFSW_FTDI_DEVICE:-auto-discover}"
 
-exec "$description_python" -m robot --outputdir "$output_dir" \
-	--prerunmodifier "$description_modifier:$description_catalog" \
-	${selection[@]+"${selection[@]}"} "$@" "$KFSW_HIL_DIR"
+exec "$description_python" -m robot "$@" "$KFSW_HIL_DIR"

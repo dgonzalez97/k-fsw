@@ -21,13 +21,16 @@ def run(case, marker, *extra):
         [executable, "--no-color", f"-flash={flash}", "-boot_budget_hosted",
          f"-test=boot_budget::test_hosted_{case}", *extra],
         text=True, capture_output=True, timeout=30, check=False)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert marker in result.stdout, result.stdout + result.stderr
+    if result.returncode or marker not in result.stdout.splitlines():
+        raise SystemExit(f"{case}: exit {result.returncode}, expected {marker!r}\n"
+                         f"{result.stdout}\n{result.stderr}")
     print(marker)
 
 
 run("prepare", "MODEL: prepared")
 initial = flash.read_bytes()
+if len(initial) != 0x200000:
+    raise SystemExit(f"expected 2 MiB native flash, got {len(initial)} bytes")
 for left in (2, 1, 0):
     run("boot", f"MODEL: image=0 left={left} reason=0 entries=0")
 for _ in range(3):
@@ -35,8 +38,10 @@ for _ in range(3):
 run("refill", "MODEL: refilled")
 run("boot", "MODEL: image=0 left=2 reason=0 entries=1")
 data = flash.read_bytes()
-assert data[:0x181000] == initial[:0x181000], "image partitions changed"
-assert data[0x183000:] == initial[0x183000:], "flash outside store changed"
+if data[:0x181000] != initial[:0x181000]:
+    raise SystemExit("image partitions changed")
+if data[0x183000:] != initial[0x183000:]:
+    raise SystemExit("flash outside store changed")
 # Actual byte cuts before NVS commits the new evidence (16 data + 8 ATE bytes).
 run("prepare", "MODEL: prepared")
 baseline = flash.read_bytes()
@@ -47,3 +52,8 @@ for cut in range(1, 25):
     run("boot", "MODEL: image=0 left=2 reason=0 entries=0")
 print("BOOT BUDGET RESULT: PASS (persistent hosted decision model; no MCUboot execution)")
 PYTEST
+
+if [[ -n "${KFSW_BOOT_BUDGET_RECEIPT:-}" ]]; then
+	mkdir -p "$(dirname "$KFSW_BOOT_BUDGET_RECEIPT")"
+	(set -C; git -C "$KFSW_REPO_DIR" rev-parse HEAD >"$KFSW_BOOT_BUDGET_RECEIPT")
+fi

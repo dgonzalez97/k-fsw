@@ -44,6 +44,7 @@ TNC_DATA = 0x00
 # 6 source port, 8 flags; source comes before destination.
 CSP_HEADER_BYTES = 6
 CSP_PRIO_NORM = 2
+CSP_FCRC32 = 0x01
 # Set from --csp-version; every node on the link uses the same one.
 csp_version = 2
 
@@ -53,9 +54,9 @@ def csp_header_bytes():
 
 
 def csp_max_node():
-    """Highest CSP address, which is broadcast."""
-    return 31 if csp_version == 1 else 16383
-CSP_FCRC32 = 0x01
+    """Last assignable address before broadcast."""
+    return 30 if csp_version == 1 else 16382
+
 
 # The node's CONFIG_KFSW_HK_CSP_PORT. Changed by --port, like --csp-version,
 # because a node built with another port cannot be read on this one.
@@ -327,7 +328,7 @@ def read_capture(stream):
                 raise ValueError("invalid capture fields")
             if type(record["version"]) is not int or record["version"] != 1:
                 raise ValueError("unsupported capture version")
-            if type(record["node"]) is not int or not 0 <= record["node"] <= csp_max_node():
+            if type(record["node"]) is not int or not 1 <= record["node"] <= csp_max_node():
                 raise ValueError("invalid source node")
             if (type(record["received_ms"]) is not int
                     or not 0 <= record["received_ms"] < 2**64):
@@ -374,17 +375,25 @@ def main():
     global csp_version, HK_PORT
     csp_version = args.csp_version
     HK_PORT = args.port
+    for source_name in ("device", "replay"):
+        path = getattr(args, source_name)
+        if path is not None and not path.strip():
+            parser.error(f"--{source_name} requires a nonempty path")
     if args.definitions and not args.store:
         parser.error("--definitions needs --store: it is kept beside the samples")
     if args.replay and (args.capture or args.listen or args.node is not None):
         parser.error("--replay cannot be combined with --capture, --listen or --node")
-    if args.device and (args.node is None or not 0 <= args.node <= csp_max_node()):
-        parser.error(f"--device requires --node in 0..{csp_max_node()}")
-    if not (0 <= args.source <= csp_max_node() and 16 <= args.sport <= 63
-            and 0 <= args.report < 16 and 1 <= args.count <= 255 and args.baud > 0):
-        parser.error("invalid address, port, report, count or baud rate")
-    if not 0 <= args.port <= 63:
-        parser.error("housekeeping port must be 0..63")
+    if args.device is not None and (args.node is None or not 1 <= args.node <= csp_max_node()):
+        parser.error(f"--device requires --node in 1..{csp_max_node()}")
+    if not 1 <= args.source <= csp_max_node():
+        parser.error(f"--source must be in 1..{csp_max_node()}")
+    if not args.listen and args.node == args.source:
+        parser.error("polling requires distinct --node and --source addresses")
+    if not 1 <= args.port <= 63:
+        parser.error("housekeeping port must be 1..63")
+    if not (16 <= args.sport <= 63 and 0 <= args.report < 16
+            and 1 <= args.count <= 255 and args.baud > 0):
+        parser.error("invalid source port, report, count or baud rate")
     if args.class_mask is not None and not 0 <= args.class_mask <= 255:
         parser.error("class mask must be 0..255")
     if (not math.isfinite(args.timeout) or not 0 < args.timeout <= 3600
@@ -409,14 +418,26 @@ def main():
             store = stack.enter_context(
                 Store(args.store, document, int(time.time() * 1000)))
 
+        def send(datagram):
+            try:
+                sink[0].sendto(datagram, sink[1])
+            except OSError as error:
+                # Yamcs out of reach must not end a pass that is being kept.
+                # A replay can be run again, so there it is an error.
+                if args.replay:
+                    raise
+                print(f"not sent to Yamcs: {error}", file=sys.stderr)
+                return False
+            return True
+
         def forward(sample, received_ms, node):
             print(describe(sample), flush=True)
             if store:
                 store.record(node, sample, received_ms)
             if sink:
-                sink[0].sendto(envelope(sample, received_ms), sink[1])
-            else:
-                print(f"  {sample.hex()}", flush=True)
+                return send(envelope(sample, received_ms))
+            print(f"  {sample.hex()}", flush=True)
+            return True
 
         if args.replay:
             stream = stack.enter_context(open(args.replay, encoding="utf-8"))
@@ -440,7 +461,7 @@ def main():
                     if capture:
                         capture.write(json.dumps(capture_record(args.node, sample, received_ms)) + "\n")
                         capture.flush()
-                    forward(sample, received_ms, args.node)
+                    failed |= not forward(sample, received_ms, args.node)
             except TimeoutError as error:
                 print(f"no reply: {error}", file=sys.stderr)
                 failed = True

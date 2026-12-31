@@ -24,6 +24,8 @@ enum response_mode {
 	PUSH_DENIED,
 	PUSH_REFUSED,
 	PUSH_BAD,
+	PUSH_TRAILING,
+	PUSH_CONFLICT,
 	PUSH_TIMEOUT,
 	LIST_NO_END,
 	LIST_BAD_CRC,
@@ -146,12 +148,17 @@ csp_packet_t *__wrap_csp_read(csp_conn_t *connection, uint32_t timeout)
 	param_queue_t queue = {0};
 
 	zassert_not_null(packet);
-	if (mode >= PUSH_OK && mode <= PUSH_BAD) {
+	if (mode >= PUSH_OK && mode < PUSH_TIMEOUT) {
 		packet->data[0] = PARAM_PUSH_RESPONSE;
-		packet->data[1] = mode == PUSH_OK        ? PARAM_FLAG_END
-				  : mode == PUSH_REFUSED ? KFSW_PARAM_PUSH_REFUSED
-							 : KFSW_PARAM_PUSH_DENIED;
-		packet->length = mode == PUSH_BAD ? 3 : 2;
+		packet->data[1] = PARAM_FLAG_END;
+		if (mode == PUSH_DENIED || mode == PUSH_BAD) {
+			packet->data[1] = KFSW_PARAM_PUSH_DENIED;
+		} else if (mode == PUSH_REFUSED) {
+			packet->data[1] = KFSW_PARAM_PUSH_REFUSED;
+		} else if (mode == PUSH_CONFLICT) {
+			packet->data[1] |= KFSW_PARAM_PUSH_DENIED;
+		}
+		packet->length = mode == PUSH_BAD || mode == PUSH_TRAILING ? 3 : 2;
 		return packet;
 	}
 	packet->data[0] = PARAM_PULL_RESPONSE_V2;
@@ -203,6 +210,17 @@ static void before(void *unused)
 	zassert_ok(kfsw_param_remote_refresh(PEER));
 }
 
+ZTEST(param_replies, test_invalid_peers_do_not_replace_the_cache)
+{
+	unsigned int sent = transactions;
+
+	zassert_equal(kfsw_param_remote_refresh(0U), -EINVAL);
+	zassert_equal(kfsw_param_remote_refresh(KFSW_CSP_BROADCAST_ADDRESS), -EINVAL);
+	zassert_equal(kfsw_param_remote_refresh(KFSW_CSP_BROADCAST_ADDRESS + 1U), -EINVAL);
+	zassert_equal(transactions, sent);
+	zassert_not_null(param_list_find_id(PEER, ID_A));
+}
+
 ZTEST(param_replies, test_push_denial_preserves_cache)
 {
 	const char *names[] = {"a", "b"};
@@ -211,9 +229,9 @@ ZTEST(param_replies, test_push_denial_preserves_cache)
 	struct kfsw_param_value value = values[0];
 	value.scalar.u32 = 999;
 	int buffers = csp_buffer_remaining();
-	const enum response_mode modes[] = {PUSH_DENIED, PUSH_REFUSED, PUSH_BAD, PUSH_TIMEOUT,
-					    PUSH_OK};
-	const int results[] = {-EPERM, -ERANGE, -EBADMSG, -ETIMEDOUT, 0};
+	const enum response_mode modes[] = {PUSH_DENIED,   PUSH_REFUSED, PUSH_BAD, PUSH_TRAILING,
+					    PUSH_CONFLICT, PUSH_TIMEOUT, PUSH_OK};
+	const int results[] = {-EPERM, -ERANGE, -EBADMSG, -EBADMSG, -EBADMSG, -ETIMEDOUT, 0};
 	for (size_t i = 0; i < ARRAY_SIZE(modes); i++) {
 		mode = modes[i];
 		zassert_equal(kfsw_param_remote_set(PEER, "a", &value), results[i]);
@@ -221,6 +239,32 @@ ZTEST(param_replies, test_push_denial_preserves_cache)
 			      mode == PUSH_OK ? 999 : 42);
 		zassert_equal(csp_buffer_remaining(), buffers);
 	}
+}
+
+ZTEST(param_replies, test_remote_string_cache_includes_one_terminator)
+{
+	param_t *param = (param_t *)param_list_find_id(PEER, ID_A);
+	struct kfsw_param_value value = {.type = KFSW_PARAM_STRING, .size = 4U, .text = "abc"};
+	char storage[] = "----!";
+	param_t saved = *param;
+
+	/* Keep a sentinel immediately after the descriptor's four bytes. */
+	param->type = PARAM_TYPE_STRING;
+	param->array_size = 4U;
+	param->array_step = 1U;
+	param->addr = storage;
+	mode = PUSH_OK;
+	int result = kfsw_param_remote_set(PEER, "a", &value);
+	unsigned int sent = transactions;
+
+	value.size = 3U;
+	int invalid = kfsw_param_remote_set(PEER, "a", &value);
+
+	*param = saved;
+	zassert_ok(result);
+	zassert_mem_equal(storage, "abc\0!", sizeof(storage));
+	zassert_equal(invalid, -EMSGSIZE);
+	zassert_equal(transactions, sent);
 }
 
 ZTEST(param_replies, test_read_only_write_keeps_its_error)

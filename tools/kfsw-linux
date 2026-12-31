@@ -5,7 +5,6 @@ KFSW_LINUX_TOOL="$(readlink -f "${BASH_SOURCE[0]}")"
 KFSW_LINUX_TOOLS_DIR="$(dirname "$KFSW_LINUX_TOOL")"
 KFSW_LINUX_REPO_DIR="$(dirname "$KFSW_LINUX_TOOLS_DIR")"
 KFSW_LINUX_WORKSPACE="$(dirname "$KFSW_LINUX_REPO_DIR")"
-KFSW_LINUX_EXECUTABLE="$KFSW_LINUX_WORKSPACE/build/linux/zephyr/zephyr.exe"
 
 usage()
 {
@@ -13,13 +12,16 @@ usage()
 		'Usage: tools/kfsw-linux <command> [arguments]' \
 		'' \
 		'Commands:' \
-		'  build    Build the supported KFSW-Linux target' \
-		'  run      Run KFSW-Linux with its shell on this terminal' \
+		'  build [--profile NAME]...    Build KFSW-Linux' \
+		'  run [--profile NAME]...      Run a Linux node, building it if missing' \
 		'  hk       Capture or replay housekeeping (hk --help)' \
 		'  csp      Build or run CSP 2 KISS diagnostics (csp --help)' \
 		'  csp perf Benchmark CSP echo throughput (csp perf --help)' \
 		'  diagnostics <new-output-dir> Run native HK and CSP tool checks' \
-		'  help     Show this help'
+		'  help     Show this help' \
+		'' \
+		'Use KFSW_CSP_VERSION=1 for a separate CSP 1 build and run.' \
+		'Pass profiles in the same order to build and run. Put simulator options last.'
 }
 
 command="${1:-}"
@@ -39,25 +41,57 @@ case "$command" in
 			echo 'Usage: tools/kfsw-linux diagnostics <new-output-dir>' >&2
 			exit 2
 		fi
+		linux_build="${KFSW_BUILD_DIR:-${KFSW_OUTPUT_ROOT:-$KFSW_LINUX_WORKSPACE/build}/linux}"
 		exec "$KFSW_LINUX_WORKSPACE/.venv/bin/python" \
 			"$KFSW_LINUX_REPO_DIR/tests/diagnostics-smoke.py" \
-			--executable "$KFSW_LINUX_EXECUTABLE" \
+			--executable "$linux_build/zephyr/zephyr.exe" \
 			--csp-tool "$KFSW_LINUX_TOOLS_DIR/kfsw-csp-tools" --output "$1"
 		;;
-	build)
+	build|run)
 		shift
-		if [[ $# -ne 0 ]]; then
-			echo "ERROR: build does not accept arguments"
-			exit 1
+		explicit_build_dir="${KFSW_BUILD_DIR:-}"
+		source "$KFSW_LINUX_TOOLS_DIR/_common.sh" linux
+		# shellcheck source=tests/csp-version.sh
+		source "$KFSW_LINUX_REPO_DIR/tests/csp-version.sh"
+		[[ -n "$explicit_build_dir" ]] || KFSW_BUILD_DIR+="$csp_suffix"
+		build_command=("$KFSW_LINUX_TOOLS_DIR/build.sh" linux)
+		if [[ "$csp_version" == 1 ]]; then
+			build_command+=(--profile csp-v1)
 		fi
-
-		exec "$KFSW_LINUX_TOOLS_DIR/build.sh" linux
-		;;
-	run)
-		shift
-		if [[ ! -x "$KFSW_LINUX_EXECUTABLE" ]]; then
+		source "$KFSW_LINUX_TOOLS_DIR/_profiles.sh"
+		profiles=()
+		while [[ "${1:-}" == --profile ]]; do
+			if [[ -n "$explicit_build_dir" ]]; then
+				echo "ERROR: choose either --profile or KFSW_BUILD_DIR" >&2
+				exit 2
+			fi
+			kfsw_check_profile "$KFSW_LINUX_REPO_DIR/config/profiles" "${2:-}" "${profiles[@]}" || exit 2
+			case "$2" in
+				csp-v1) echo "ERROR: use KFSW_CSP_VERSION=1 for CSP 1" >&2; exit 2 ;;
+				log-semihost) echo "ERROR: semihosting requires a Cortex-M target" >&2; exit 2 ;;
+			esac
+			profiles+=("$2")
+			KFSW_BUILD_DIR+="+$2"
+			build_command+=(--profile "$2")
+			shift 2
+		done
+		if [[ "$command" == build ]]; then
+			if (( $# )); then
+				echo "ERROR: expected --profile NAME" >&2
+				exit 2
+			fi
+			exec "${build_command[@]}"
+		fi
+		for argument in "$@"; do
+			if [[ "$argument" == --profile || "$argument" == --profile=* ]]; then
+				echo "ERROR: put --profile NAME before simulator options" >&2
+				exit 2
+			fi
+		done
+		# An explicit directory can hold a profile we cannot reconstruct.
+		if [[ -z "$explicit_build_dir" && ! -x "$KFSW_BUILD_DIR/zephyr/zephyr.exe" ]]; then
 			echo "KFSW-Linux is not built; building it now."
-			"$KFSW_LINUX_TOOLS_DIR/build.sh" linux
+			"${build_command[@]}"
 		fi
 
 		exec "$KFSW_LINUX_TOOLS_DIR/run-linux.sh" --uart_stdinout "$@"

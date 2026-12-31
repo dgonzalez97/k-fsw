@@ -12,4 +12,8 @@ endif()
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_sources(app PRIVATE src/main.c)
 target_link_libraries(app PRIVATE kfsw::services)
-zephyr_link_libraries(-Wl,--wrap=flash_area_flatten -Wl,--wrap=flash_area_write)
+# Use MCUboot trailer reads on native flash, with controlled active-slot flags.
+target_compile_definitions(kfsw_services PRIVATE CONFIG_KFSW_FWU_MCUBOOT=1)
+target_link_libraries(kfsw_services PRIVATE MCUBOOT_BOOTUTIL)
+zephyr_link_libraries(-Wl,--wrap=flash_area_flatten -Wl,--wrap=flash_area_write
+    -Wl,--wrap=flash_area_read -Wl,--wrap=boot_is_img_confirmed -Wl,--wrap=mcuboot_swap_type)

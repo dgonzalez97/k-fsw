@@ -22,24 +22,16 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../.." && pwd)"
 root="$(cd "$repo/.." && pwd)"
 
-# shellcheck source=/dev/null
-set -a; . "$here/can-bench.env"; set +a
+# shellcheck source=tests/hil/resources/board.sh
+source "$here/../../resources/board.sh"
+hil_load_can_bench "$here/can-bench.env"
 interface="${KFSW_CAN_INTERFACE:-can0}"
 ground="${KFSW_CAN_GROUND_NODE:-17}"
 
 fail() { echo "CAN TX ACCOUNTING RESULT: FAIL - $*"; exit 1; }
 skip() { echo "CAN TX ACCOUNTING RESULT: NOT RUN - $*"; exit 0; }
 
-# The runner exports the target profile, so prefer what it says. Two boards
-# answer on this bench and they are not the same composition, so the identity
-# is checked below rather than trusted from a path.
-console="${KFSW_NUCLEO_CONSOLE:-${KFSW_DEBUG_SERIAL:-${KFSW_SERIAL:-}}}"
-if [[ -z "$console" ]]; then
-	# Run on its own, with no profile in the environment.
-	# shellcheck source=/dev/null
-	console="$(. "$repo/config/targets/nucleo_l496zg.env" >/dev/null 2>&1 \
-		&& printf '%s' "${KFSW_SERIAL:-}")"
-fi
+console="$(hil_l496_console "$repo")"
 [[ -n "$console" && -e "$console" ]] || skip "no NUCLEO console; set KFSW_NUCLEO_CONSOLE"
 
 # The bus has to be away for this case to mean anything. Put it back the way it

@@ -108,13 +108,14 @@ tests:
     purpose: >
       Pings a NUCLEO-L496ZG over CAN, reads its identity and a remote
       parameter, and checks that the adapter added no bus errors.
-    tags: [physical, can, nucleo, csp, needs-can]
+    tags: [physical, can, nucleo, csp, needs-can, needs-can-bench]
     requirements: []  # no selection in k-fsw tests/requirements
     hardware: [nucleo, can-adapter]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: true
     preconditions:
       - "A CAN transceiver and adapter share the bus with the NUCLEO-L496ZG."
+      - "The private stm32/nucleo-l496zg/can-bench.env matches the selected CAN bus."
     evidence:
       - "Pass marker CAN SMOKE RESULT: PASS."
       - "Lines ident=yes, params=yes, and berr_unchanged=yes."
@@ -129,7 +130,7 @@ tests:
     tags: [software, csp, can-virtual]
     requirements: []  # no selection in k-fsw tests/requirements
     hardware: ["none"]
-    duration_s: 98  # measured on the hosted software run, 2026-12-05
+    duration_s: 343  # 2026-12-30, includes 342 s cold build with KFSW_JOBS=3
     destructive: false
     preconditions:
       - "iproute2 is installed and vcan0 exists."
@@ -137,7 +138,7 @@ tests:
       - "Pass marker CAN RESULT: PASS."
       - "CSP ping 2 and CSP ping 17 succeed."
       - "Remote board_node_id is 2 and last_can_error=0."
-      - "Process log virtual-can.out."
+      - "Build log virtual-can-build.out and process log virtual-can.out."
 
   - id: can.hosted-mixed-routes
     suite: Can
@@ -148,7 +149,7 @@ tests:
     tags: [software, csp, can-virtual]
     requirements: []
     hardware: ["none"]
-    duration_s: null
+    duration_s: 443  # 2026-12-30, includes 441 s cold build with KFSW_JOBS=3
     destructive: false
     preconditions:
       - "iproute2, socat and vcan0 are available."
@@ -156,7 +157,7 @@ tests:
       - "Pass marker CAN ROUTES RESULT: PASS."
       - "Routes 17/14 CAN and 16/14 KISS, direct and forwarded pings succeed."
       - "Node 16 identity is ground-kiss; node 2 has traffic on both links."
-      - "Process log virtual-can-routes.out."
+      - "Build log virtual-can-routes-build.out and process log virtual-can-routes.out."
 
   - id: can.unacked-frame-not-sent
     suite: Can
@@ -164,13 +165,14 @@ tests:
     purpose: >
       With no node able to acknowledge, checks that the board counts the
       transmission as failed rather than sent.
-    tags: [physical, can, nucleo, needs-can]
+    tags: [physical, can, nucleo, needs-can, needs-can-bench]
     requirements: []  # no selection in k-fsw tests/requirements
     hardware: [nucleo, can-adapter]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: false
     preconditions:
-      - "The CAN bus is down so no node can acknowledge a frame."
+      - "The test takes the host adapter down. Disconnect other nodes that could acknowledge a frame."
+      - "The private stm32/nucleo-l496zg/can-bench.env matches the selected CAN bus."
     evidence:
       - "Pass marker CAN TX ACCOUNTING RESULT: PASS."
       - "Process log can-tx-accounting.out."
@@ -182,7 +184,7 @@ tests:
       Checks board-to-board and ground-to-board CSP reachability for every
       node on one CAN bus using CSP version 2. Reflashes both boards and
       rebuilds the ground node.
-    tags: [physical, can, nucleo, csp, needs-can]
+    tags: [physical, can, nucleo, csp, needs-can, needs-f746, needs-can-bench]
     requirements: []  # no selection in k-fsw tests/requirements
     hardware: ["nucleo-l496zg", "nucleo-f746zg", "can-adapter"]
     duration_s: null  # not measured: needs the bench or did not run on the host
@@ -192,6 +194,7 @@ tests:
       - "The run is allowed to reflash both boards."
       - "A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities; restore recorded firmware after destructive modes."
       - "Both CAN transceivers share a terminated 500 kbit/s bus; explicit probe/console identities for each board and effective routes for the selected CSP version."
+      - "The private stm32/nucleo-l496zg/can-bench.env matches the selected CAN bus."
     evidence:
       - "Pass marker CAN MESH RESULT: PASS csp=2."
       - "Process log can-mesh-2.out."
@@ -202,7 +205,7 @@ tests:
     purpose: >
       Repeats the three-node CAN reachability checks with a CSP version 1
       header. The suite reflashes both boards and rebuilds the ground node.
-    tags: [physical, can, nucleo, csp, csp1, needs-can]
+    tags: [physical, can, nucleo, csp, csp1, needs-can, needs-f746, needs-can-bench]
     requirements: []  # no selection in k-fsw tests/requirements
     hardware: ["nucleo-l496zg", "nucleo-f746zg", "can-adapter"]
     duration_s: null  # not measured: needs the bench or did not run on the host
@@ -212,6 +215,7 @@ tests:
       - "The run is allowed to reflash both boards."
       - "A dedicated board, selected flash probe where needed and stable /dev/serial/by-id console identities; restore recorded firmware after destructive modes."
       - "Both CAN transceivers share a terminated 500 kbit/s bus; explicit probe/console identities for each board and effective routes for the selected CSP version."
+      - "The private stm32/nucleo-l496zg/can-bench.env matches the selected CAN bus."
     evidence:
       - "Pass marker CAN MESH RESULT: PASS csp=1."
       - "Process log can-mesh-1.out."
@@ -259,10 +263,11 @@ tests:
       device and checks that the replies validate.
     tags: [physical, diagnostics, csp, iperf, needs-nucleo]
     requirements: []  # no selection in k-fsw tests/requirements
-    hardware: [nucleo]
+    hardware: [nucleo-l496zg, ftdi]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: false
     preconditions:
+      - &l496_ftdi "Set KFSW_FTDI_BOARD=nucleo_l496zg (the default)."
       - "KFSW_CSP_IPERF_TEST_BINARY and KFSW_DIAGNOSTICS_KISS are set."
     evidence:
       - "Pass marker CSP IPERF SMOKE RESULT: PASS."
@@ -330,10 +335,11 @@ tests:
       KISS link, then checks that the bytes can be replayed.
     tags: [physical, diagnostics, hk, csp, discover, needs-nucleo]
     requirements: []  # no selection in k-fsw tests/requirements
-    hardware: [nucleo]
+    hardware: [nucleo-l496zg, ftdi]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: false
     preconditions:
+      - *l496_ftdi
       - "KFSW_DIAGNOSTICS_SHELL, KFSW_DIAGNOSTICS_KISS, and KFSW_CSP_TOOLS_TEST_BINARY are set."
     evidence:
       - "Pass marker DIAGNOSTICS SMOKE RESULT: PASS."
@@ -382,10 +388,11 @@ tests:
       execute the duplicate.
     tags: [physical, firmware-batches, command-retry, needs-nucleo]
     requirements: []  # no selection in k-fsw tests/requirements
-    hardware: [nucleo]
+    hardware: [nucleo-l496zg, ftdi]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: false
     preconditions:
+      - *l496_ftdi
       - "KFSW_DIAGNOSTICS_SHELL and KFSW_DIAGNOSTICS_KISS are set."
     evidence:
       - "Pass marker COMMAND RETRY SMOKE RESULT: PASS."
@@ -415,11 +422,13 @@ tests:
       board console.
     tags: [physical, firmware-batches, fbo-utc, needs-nucleo]
     requirements: []  # no selection in k-fsw tests/requirements
-    hardware: [nucleo]
+    hardware: [nucleo-l496zg, ftdi]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: false
     preconditions:
+      - *l496_ftdi
       - "KFSW_DIAGNOSTICS_SHELL is set to the dedicated bench console."
+      - "The board-uart preflight requires an FTDI adapter even though this case uses only the console."
       - "Board mode requires tests/procedures/utc-wait.txt uploaded to /ftp/procedures/utc-wait.txt first."
     evidence:
       - "Pass marker FBO UTC SMOKE RESULT: PASS."
@@ -451,10 +460,11 @@ tests:
       overwriting old stored records.
     tags: [physical, firmware-batches, journal, needs-nucleo]
     requirements: []  # no selection in k-fsw tests/requirements
-    hardware: [nucleo]
+    hardware: [nucleo-l496zg, ftdi]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: true
     preconditions:
+      - *l496_ftdi
       - "KFSW_DIAGNOSTICS_SHELL and KFSW_DIAGNOSTICS_KISS are set."
     evidence:
       - "Pass marker JOURNAL SMOKE RESULT: PASS."
@@ -486,7 +496,7 @@ tests:
       Installs a baseline image, uploads over FTP and FWU lite on CAN,
       checks both slots, reverts a trial, then confirms and reboots the
       candidate.
-    tags: [physical, nucleo, can, fwu, ftp, needs-can]
+    tags: [physical, nucleo, can, fwu, ftp, needs-can, needs-signing-key]
     requirements: [BOOT-060, KFSW-BOOT-003, KFSW-BOOT-004, KFSW-BOOT-005, KFSW-FWU-001, KFSW-FWU-006, KFSW-FWU-008, KFSW-FWU-015]
     hardware: [nucleo, can-adapter]
     duration_s: null  # not measured: needs the bench or did not run on the host
@@ -494,6 +504,7 @@ tests:
     preconditions:
       - "The NUCLEO debug serial and CAN bus are available."
       - "The run is allowed to install and reboot images on the board."
+      - "A readable MCUboot signing key is available. The readback output directory must be new."
     evidence:
       - "Pass marker CAN FWU RESULT: PASS."
       - "Process log named for the test under the output directory."
@@ -505,7 +516,7 @@ tests:
       Cuts FTP and lite CAN updates at erase and write boundaries, resets
       the board each time, and checks that each reset spends one boot
       attempt and leaves the primary image readable.
-    tags: [physical, nucleo, can, fwu, needs-can]
+    tags: [physical, nucleo, can, fwu, needs-can, needs-baseline]
     requirements: [BOOT-050, KFSW-BOOT-006]
     hardware: [nucleo, can-adapter]
     duration_s: null  # not measured: needs the bench or did not run on the host
@@ -513,6 +524,7 @@ tests:
     preconditions:
       - "The NUCLEO is on the CAN bus used by can-interruptions.sh."
       - "The run is allowed to reset the board."
+      - "Run alone on a confirmed probes-enabled baseline with KFSW_FWU_CAN_ACCEPTANCE_READY=1 and matching ground, image and flash inputs."
     evidence:
       - "Line CAN acceptance: PASS."
       - "A PASS line for each ftp and lite reset at erase 1, erase 80, write 512, and write 65536."
@@ -832,13 +844,45 @@ tests:
     tags: [software, ground, ground-services, param, hk]
     requirements: []  # no selection in k-fsw tests/requirements
     hardware: ["none"]
-    duration_s: 19  # measured on the hosted software run, 2026-12-05
+    duration_s: 27  # hosted, 2026-12-31, warm build, one worker
     destructive: false
     preconditions:
       - "Hosted ground dependencies are available."
     evidence:
       - "Pass marker GROUND SERVICES RESULT: PASS."
       - "Process log ground-services.out."
+
+  - id: ground-services.ftp-replacement
+    suite: Ground-Services
+    test: FTP Replacement Survives A Hosted Restart
+    purpose: >
+      Replace a 4,096-byte file with a shifted 127-byte slice, restart
+      the receiver and compare the downloaded bytes through EOF.
+    tags: [software, ground, ground-services, ftp, persistence]
+    requirements: []
+    hardware: ["none"]
+    duration_s: 26  # hosted, 2026-12-31, warm build, one worker
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies are available."
+    evidence:
+      - "Process log ftp-replacement.out with both mismatch checks and the final readback."
+
+  - id: ground-services.temperature
+    suite: Ground-Services
+    test: Temperature Clear Preserves The Alarm Threshold
+    purpose: >
+      Reject an extra argument to command 64 and accept a valid clear.
+      Read table 51 after each reply and check the invalid reading and threshold.
+    tags: [software, ground, ground-services, temperature, command, hk]
+    requirements: []
+    hardware: ["none"]
+    duration_s: 1  # hosted, 2026-12-31, warm build, one worker
+    destructive: false
+    preconditions:
+      - "Linux image built with the linux-temperature profile."
+    evidence:
+      - "Pass marker TEMPERATURE RESULT: PASS."
 
   - id: ground-services.watchdog-expiry
     suite: Ground-Services
@@ -1165,13 +1209,14 @@ tests:
     purpose: >
       Releases a no-op limits command over KISS and over CAN from the
       same NUCLEO-L496ZG, then checks that the limits rearm.
-    tags: [physical, can, nucleo, limits, needs-can, needs-uart]
+    tags: [physical, can, nucleo, limits, needs-can, needs-uart, needs-ftdi]
     requirements: []  # no selection in k-fsw tests/requirements
     hardware: [nucleo, can-adapter, ftdi]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: true
     preconditions:
       - "The NUCLEO-L496ZG has both the UART link and the CAN bus used by released-on-two-links.sh."
+      - "The FTDI is wired to the L496 KISS UART and separate from the debug console."
     evidence:
       - "Pass marker LIMITS LINKS RESULT: PASS."
       - "Process log limits-links.out."
@@ -1339,7 +1384,7 @@ tests:
       Learns a flash reference, resets the NUCLEO, then writes another
       image into the slot and checks that the next sweep reports a
       mismatch. The suite reflashes the board.
-    tags: [physical, nucleo, scrub, needs-nucleo]
+    tags: [physical, nucleo, scrub, needs-nucleo, needs-signing-key]
     requirements: [RECOV-030]
     hardware: [nucleo]
     duration_s: null  # not measured: needs the bench or did not run on the host
@@ -1517,11 +1562,12 @@ tests:
       pings, storage, and file transfer. This does not prove a radio path.
     tags: [smoke, nucleo, shell, csp, uart, physical, needs-ftdi]
     requirements: []  # no selection in k-fsw tests/requirements
-    hardware: [nucleo, ftdi]
+    hardware: [nucleo-l496zg, ftdi]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: true
     preconditions:
-      - "An FTDI UART adapter and the NUCLEO-L496ZG debug serial are available."
+      - "Confirm the L496 debug console and connect the separate FTDI adapter to USART3 on the L496."
+      - *l496_ftdi
     evidence:
       - "Pass marker UART CSP HIL RESULT: PASS."
       - "CSP debug RDP and packet results, K-FSW status, and pings of nodes 2 and 1."
@@ -1535,11 +1581,13 @@ tests:
       checks that storage and file-transfer steps are skipped on that board.
     tags: [smoke, physical, uart, csp, needs-ftdi, needs-f746]
     requirements: []  # no selection in k-fsw tests/requirements
-    hardware: [nucleo-f746, ftdi]
+    hardware: [nucleo-l496zg, nucleo-f746zg, ftdi]
     duration_s: null  # not measured: needs the bench or did not run on the host
     destructive: true
     preconditions:
-      - "An FTDI UART adapter and the NUCLEO-F746ZG debug serial are available."
+      - "Keep the L496 debug console connected for board-uart preflight, even when selecting only this case."
+      - "Confirm the F746 debug console and connect the separate FTDI adapter to USART6 on the F746."
+      - "Set KFSW_FTDI_BOARD=nucleo_f746zg. The default L496 setting skips this case."
     evidence:
       - "Pass marker UART CSP HIL RESULT: PASS."
       - "CSP debug RDP and packet results, pings of nodes 3 and 1, and board_node_id 3."
@@ -2297,7 +2345,7 @@ tests:
     duration_s: null
     destructive: false
     preconditions:
-    - The CAN bus is down so no node can acknowledge a frame.
+    - The test takes the host adapter down. Disconnect other nodes that could acknowledge a frame.
     evidence:
     - 'Pass marker CAN TX ACCOUNTING RESULT: PASS.'
 

@@ -141,6 +141,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `resmon alert` | 1 | Set the stack use that raises an event: alert &lt;percent&gt; | always | `k-fsw/app/src/shell/shell_resmon.c` |
 | `resmon sample` | 0 | Sweep the threads now | always | `k-fsw/app/src/shell/shell_resmon.c` |
 | `resmon show` | 0 | Show what the last sweep found | always | `k-fsw/app/src/shell/shell_resmon.c` |
+| `resmon threads` | 0-1 | List four local threads at a time: threads [offset] | always | `k-fsw/app/src/shell/shell_resmon.c` |
 | `scrub` | - | Resident image checksums. | always | `k-fsw/app/src/shell/shell_scrub.c` |
 | `scrub status` | 0 | Counters and what each region last reported | always | `k-fsw/app/src/shell/shell_scrub.c` |
 | `scrub sweep` | 0-1 | Re-read every region, or one: sweep [slot0\|slot1\|golden] | always | `k-fsw/app/src/shell/shell_scrub.c` |
@@ -290,10 +291,10 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `log` | 0x28 | `log_evidence_lost` | u32 | r | - | Protected retained messages replaced |
 | `param` | 0x00 | `param_count` | u16 | r | - | Parameters registered across every table |
 | `param` | 0x02 | `param_tables` | u16 | r | - | Tables registered |
-| `param` | 0x04 | `param_persistent` | u16 | r | - | Of those, the ones a snapshot carries |
+| `param` | 0x04 | `param_persistent` | u16 | r | - | Persistent parameters, including owner-managed storage |
 | `param` | 0x08 | `param_saves` | u32 | r | - | Snapshots written since boot |
 | `param` | 0x0c | `param_load_failures` | u32 | r | - | Snapshot loads that failed for a reason other than absence |
-| `param` | 0x10 | `param_autosave` | u8 | wpcl | - | Write a snapshot after every accepted change |
+| `param` | 0x10 | `param_autosave` | u8 | wpcl | - | Save accepted changes to snapshot-backed values |
 | `param` | 0x14 | `param_persist_bytes` | u32 | r | - | Space the last snapshot occupied |
 | `param` | 0x18 | `param_persist_max_bytes` | u32 | r | - | Most space a snapshot is allowed |
 | `param` | 0x1c | `param_requests_dropped` | u32 | r | - | Value requests dropped before worker admission |
@@ -501,7 +502,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `gpredict` | 0x10 | `gp_actual_el_mdeg` | i32 | rl | mdeg | Elevation the rotator last reported, not the commanded one |
 | `gpredict` | 0x18 | `gp_frequency_hz` | u64 | rl | Hz | Doppler-corrected frequency last accepted; 0 if none |
 | `gpredict` | 0x20 | `gp_silence_ms` | u32 | rl | ms | Since the last bearing; 0 while none has arrived |
-| `gpredict` | 0x24 | `gp_grace_ms` | u32 | wcl | ms | Silence the antenna holds through before it parks |
+| `gpredict` | 0x24 | `gp_grace_ms` | u32 | wcl | ms | Hold after one period of silence, park after two |
 | `gpredict` | 0x28 | `gp_bearings` | u32 | r | - | Bearings accepted since boot; saturates |
 | `gpredict` | 0x2c | `gp_refusals` | u32 | r | - | Bearings refused outside the travel or in fault; saturates |
 | `gpredict` | 0x30 | `gp_passes_ended` | u32 | r | - | Passes that ended because the predictor went quiet |

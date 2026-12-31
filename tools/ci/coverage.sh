@@ -16,7 +16,7 @@ command -v gcovr >/dev/null || {
 	exit 1
 }
 
-out_dir="$KFSW_ROOT/build/coverage"
+out_dir="${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/coverage"
 twister_out_dir="$out_dir/twister"
 html_dir="$out_dir/html"
 
@@ -126,13 +126,22 @@ def percentages(entry):
             100.0 * taken / len(branches) if branches else 0.0)
 
 
+# Validate the full unit run independently of gcovr's collection filters.
+# A missing filter can drop a whole repository without affecting boot floors.
+covered_files = []
 measured = {}
 for entry in json.load(open(report))["files"]:
+    if any(line["count"] > 0 and not line.get("gcovr/excluded") for line in entry["lines"]):
+        covered_files.append(entry["file"])
     for name in floors["files"]:
         if entry["file"].endswith(name):
             measured[name] = percentages(entry)
 
 failures = []
+for prefix in floors["required_prefixes"]:
+    if not any(path.startswith(prefix) for path in covered_files):
+        failures.append(f"{prefix}: no covered lines")
+
 for name, limit in sorted(floors["files"].items()):
     if name not in measured:
         failures.append(f"{name}: not in the coverage report")
@@ -145,7 +154,7 @@ for name, limit in sorted(floors["files"].items()):
             failures.append(f"{name}: {label} {value:.1f}% below the {limit[label]}% floor")
 
 if failures:
-    print("COVERAGE RESULT: FAIL - recovery and boot coverage regressed")
+    print("COVERAGE RESULT: FAIL - incomplete report or coverage below the floor")
     for line in failures:
         print(f"  {line}")
     raise SystemExit(1)

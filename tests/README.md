@@ -23,6 +23,29 @@ Run them from the west workspace root:
 - `tools/ci/integration.sh` builds the flight, ground and three-node routing
   images and runs the shell, CSP, parameter, persistence, storage, FTP,
   multi-KISS, housekeeping, ground watchdog and k-ground scripts.
+  `tests/temperature-smoke.py` sends payload command 64 over CSP with a
+  surplus argument and then with no arguments. Both paths preserve the
+  configured 80 °C threshold and table 51 report. The hosted image has no
+  sensor. The module unit test covers clearing nonzero counters.
+  The `tests/ground-services-smoke.py` check uses temporary Linux flash images.
+  Node 19 replaces a verified 4,096-byte file on node 1 with 127 bytes
+  starting at offset 1. Two local comparisons must report `-EILSEQ` for
+  the original versus its prefix and for the prefix versus the shifted slice.
+  After node 1 restarts, the test checks the exact size and downloads a fresh
+  copy for comparison through EOF. Truncating the original would fail.
+  Use `--only ftp-replacement` or `--only param-and-hk` for one path.
+  Robot exposes separate IDs `ground-services.ftp-replacement` and
+  `ground-services.temperature`. Preview both with
+  `./k-fsw/tests/hil/run.sh --plan software --id ground-services.ftp-replacement --id ground-services.temperature`.
+  To run the temperature case on its own, build its named profile first.
+  This leaves the default Linux image alone. CI points `KFSW_TEMPERATURE_IMAGE`
+  at its combined test image, which already includes this module.
+
+  ```bash
+  ./k-fsw/tools/kfsw-linux build --profile linux-temperature
+  ./k-fsw/tests/hil/run.sh software --id ground-services.temperature
+  ```
+
 - `tools/ci/robot.sh` checks every Robot suite and runs the cases that are not
   tagged `physical`. It reports executed, skipped and failed counts; unavailable
   optional host tools or vcan cases skip by default. Set
@@ -58,6 +81,22 @@ pip install -r ./k-fsw/tests/hil/requirements.txt
 ./k-fsw/tests/hil/run.sh --dryrun
 ```
 
+### Hosted CAN
+
+Use `./k-fsw/tests/hil/run.sh software --id can.hosted-mixed-routes` for
+the three simulated nodes. This needs `vcan0`, iproute2 and socat. Robot
+gives each hosted CAN case up to 15 minutes to build its images, then
+starts a separate five-minute limit for the link checks. Inspect
+`virtual-can-routes-build.out` for compiler errors and `virtual-can-routes.out`
+for forwarding and counter checks. The two-node case uses `virtual-can`
+as the log prefix. Each case clears its two logs before preflight.
+
+The direct `./k-fsw/tests/can-smoke.sh --routes` command does both steps.
+For an offline compile add `--build-only`. Use `--run-only` only after
+a successful build in the same output root. That option checks for
+executables and trusts their contents. Give concurrent runs separate
+output roots and exclusive use of their virtual bus.
+
 ### Bench shapes
 
 What can run depends on what is on the desk, and tags alone do not say: the
@@ -75,22 +114,25 @@ adapter. So the runner takes a shape name.
 | `software` | nothing; this is what software CI runs | every scenario that needs no hardware |
 | `terminal` | tmux and the `robot-terminal-runner` submodule | operator-style shell sessions |
 | `board` | a NUCLEO-L496ZG on its ST-LINK debug UART | boot and readiness, the clock across a reset, what a reset leaves behind, parameter tables |
-| `board-uart` | the board, plus a second serial adapter on the CSP UART | CSP over the physical UART, telemetry capture, the echo benchmark, command retries |
+| `board-uart` | the L496 debug console and a separate FTDI adapter, plus the F746 console for its case | CSP over the physical UART, telemetry capture, the echo benchmark, command retries |
 | `board-can` | the board with a CAN transceiver, plus a host CAN adapter | CSP over CAN, firmware update over CAN with both slots read back |
 | `radio` | a pair of Holybro radios | the raw and CSP links, firmware update over the radio, beacons |
 
-The shapes partition the physical scenarios exactly: each one belongs to a
-single shape. `run.sh <shape>` refuses when the bench cannot serve it, and says
-what is missing, rather than starting and failing partway.
+Each physical scenario belongs to one shape. `run.sh <shape>` checks the
+base equipment before starting. Individual tests can still skip. Preview
+the selected cases and their prerequisites offline with `--plan`.
 
-Anything beginning with a dash is still passed to Robot unchanged, which is what
-CI and the one-off runs below do.
+For UART smoke tests, keep the L496 debug console connected for preflight.
+Run each case separately after confirming the FTDI connection. The default
+`KFSW_FTDI_BOARD=nucleo_l496zg` selects L496 USART3. Set
+`KFSW_FTDI_BOARD=nucleo_f746zg` when the adapter is wired to F746 USART6.
+The other board's UART smoke test skips. See the [bench guide](../docs/testing/index.md)
+for probe and console selection. Passing Robot options without a shape
+bypasses bench preflight.
 
 ```bash
-./k-fsw/tests/hil/run.sh --exclude physical
-KFSW_DEBUG_SERIAL=/dev/serial/by-id/usb-STLINK_DEVICE-if02 \
-KFSW_FTDI_DEVICE=/dev/serial/by-id/usb-FTDI_DEVICE-if00-port0 \
-./k-fsw/tests/hil/run.sh --include smoke
+./k-fsw/tests/hil/run.sh --plan board-uart --id uart.debug-shell-csp
+./k-fsw/tests/hil/run.sh --plan board-uart --id uart.f746-csp
 ```
 
 Device paths must be `/dev/serial/by-id/...`; the numbered `/dev/ttyACM*` paths

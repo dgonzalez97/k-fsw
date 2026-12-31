@@ -9,11 +9,37 @@
 #define CONFIG_KFSW_BOOT_CONFIRM_AT_START (SCENARIO != 1)
 #undef CONFIG_KFSW_BOOT_BUDGET
 #define CONFIG_KFSW_BOOT_BUDGET 1
+#if SCENARIO == 2 || SCENARIO == 11
+#define CONFIG_KFSW_FWU 1
+#define CONFIG_KFSW_FWU_FILES 1
+#endif
 #define main kfsw_app_main
 #include "../../../../app/src/main.c"
 #undef main
 
+BUILD_ASSERT(!IS_ENABLED(CONFIG_KFSW_CSP_LIVENESS), "no router in this composition");
+
+#if defined(CONFIG_KFSW_APP_STAGE_CSP_MS) || defined(CONFIG_KFSW_APP_STAGE_REMOTE_MS)
+#error "network stage budgets require CSP"
+#endif
+
 static unsigned int order;
+#if CONFIG_KFSW_FWU_FILES
+static unsigned int mount_order;
+static unsigned int mount_calls;
+const struct kfsw_param_definition_set kfsw_fwu_param_definitions;
+
+int kfsw_fwu_files_mount(void)
+{
+	mount_order = ++order;
+	mount_calls++;
+	return SCENARIO == 11 ? -EIO : 0;
+}
+#endif
+static unsigned int delay_reads;
+static uint32_t delay_budget;
+static uint8_t stages[12];
+static size_t stage_count;
 static unsigned int parameters_order;
 static unsigned int restore_order;
 static unsigned int commands_order;
@@ -44,7 +70,7 @@ int kfsw_param_init(const struct kfsw_param_definition_set *const *sets, size_t 
 	ARG_UNUSED(sets);
 	ARG_UNUSED(count);
 	parameters_order = ++order;
-	return 0;
+	return SCENARIO == 10 ? -EINVAL : 0;
 }
 int kfsw_param_persist_load(void)
 {
@@ -60,7 +86,8 @@ void kfsw_boot_count_restart(void)
 }
 uint16_t kfsw_system_boot_delay_ms(void)
 {
-	return 0U;
+	delay_reads++;
+	return 2U;
 }
 uint16_t kfsw_system_app_report_ms(void)
 {
@@ -110,16 +137,18 @@ int kfsw_health_register(const char *name, uint32_t deadline, uint8_t *handle)
 }
 int kfsw_health_startup_begin(uint8_t id, const char *name, uint32_t budget)
 {
-	ARG_UNUSED(id);
-	ARG_UNUSED(name);
-	ARG_UNUSED(budget);
-	return 0;
+	return kfsw_health_startup_next(id, name, budget);
 }
 int kfsw_health_startup_next(uint8_t id, const char *name, uint32_t budget)
 {
-	ARG_UNUSED(id);
 	ARG_UNUSED(name);
-	ARG_UNUSED(budget);
+	if (stage_count >= ARRAY_SIZE(stages)) {
+		return -EOVERFLOW;
+	}
+	stages[stage_count++] = id;
+	if (id == 7U) {
+		delay_budget = budget;
+	}
 	return 0;
 }
 int kfsw_health_start(void)
@@ -187,15 +216,43 @@ ZTEST(app_startup, test_readiness_controls_confirmation_and_stability)
 			NULL, NULL, 5, 0, K_NO_WAIT);
 	zassert_ok(k_sem_take(&finished, K_SECONDS(2)));
 	k_thread_abort(&app_thread);
+#if CONFIG_KFSW_FWU_FILES
+	zassert_equal(mount_calls, 1U);
+	zassert_true(mount_order < parameters_order);
+#endif
 	zassert_true(parameters_order > 0U);
+	zassert_true(commands_order > parameters_order);
+#if SCENARIO == 10
+	zassert_equal(restore_order, 0U);
+	zassert_equal(delay_reads, 0U);
+#else
 	zassert_true(restore_order > parameters_order);
 	zassert_true(commands_order > restore_order);
+	zassert_equal(delay_reads, 1U);
+#endif
+#if CONFIG_KFSW_APP_STARTUP_SUPERVISION
+	/* IDs are part of the startup diagnostics. This node has no CSP. */
+	static const uint8_t expected[] = {
+		1, 2,  3,  4, 5,
+#if SCENARIO != 10
+		6, 7,
+#endif
+		8, 11, 12,
+	};
+	zassert_equal(stage_count, ARRAY_SIZE(expected));
+	zassert_mem_equal(stages, expected, sizeof(expected));
+	zassert_equal(delay_budget,
+		      SCENARIO == 10 ? 0U : 2U + CONFIG_KFSW_APP_STAGE_BOOT_DELAY_ALLOWANCE_MS);
+#else
+	zassert_equal(stage_count, 0U);
+#endif
 	zassert_true(journal_order > commands_order);
 	zassert_true(runtime_order > journal_order);
 #if SCENARIO == 1
 	zassert_equal(confirm_order, 0U);
 	zassert_true(stable_order > runtime_order);
 #elif SCENARIO == 2
+	zassert_equal(failures, 0U);
 	zassert_true(confirm_order > runtime_order);
 	zassert_true(stable_order > confirm_order);
 #elif SCENARIO == 5
@@ -219,7 +276,3 @@ ZTEST(app_startup, test_readiness_controls_confirmation_and_stability)
 #endif
 }
 ZTEST_SUITE(app_startup, NULL, NULL, NULL, NULL, NULL);
-int kfsw_csp_liveness_start(void)
-{
-	return 0;
-}

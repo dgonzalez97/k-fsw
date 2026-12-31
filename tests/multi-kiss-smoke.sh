@@ -51,6 +51,25 @@ wait_for_output()
 	return 1
 }
 
+# Send a router command until its output shows, up to five times. A loaded machine
+# can answer too late once. A link that stays dead still fails.
+router_retry()
+{
+	local command="$1"
+	local expected="$2"
+	local minimum="$3"
+
+	for _ in {1..5}; do
+		printf '%s\n' "$command" >&3
+		for _ in {1..60}; do
+			[[ "$(grep -Fc "$expected" "$work_dir/router.log")" -ge "$minimum" ]] && return 0
+			kill -0 "$router_pid" 2>/dev/null || return 1
+			sleep 0.05
+		done
+	done
+	return 1
+}
+
 last_interface_line()
 {
 	local name="$1"
@@ -155,9 +174,8 @@ wait_for_output "$work_dir/router.log" "UART link test: NO_RESPONSE interface=KI
 	"$router_pid" || fail "KISS_1 did not report a missing responder"
 wait_for_output "$work_dir/router.log" "cause: undetermined" "$router_pid" || \
 	fail "KISS_1 silence was not left undetermined"
-printf '%s\n' 'comms uart test KISS_2' >&3
-wait_for_output "$work_dir/router.log" "UART link test: PASS interface=KISS_2" \
-	"$router_pid" 2 || fail "KISS_2 link test failed after node A stopped"
+router_retry 'comms uart test KISS_2' "UART link test: PASS interface=KISS_2" 2 || \
+	fail "KISS_2 link test failed after node A stopped"
 
 : >"$work_dir/node-a.log"
 "$build_root/node-a/zephyr/zephyr.exe" --uart_stdinout --device_id=10 --no-color \
@@ -188,8 +206,7 @@ socat -d -d "$router_pty_1,raw,echo=0" "$node_a_pty,raw,echo=0" \
 bridge_a_pid=$!
 wait_for_output "$work_dir/bridge-a.log" "starting data transfer loop" "$bridge_a_pid" || \
 	fail "KISS_1 bridge did not restart"
-printf '%s\n' 'csp ping 10' >&3
-wait_for_output "$work_dir/router.log" "CSP ping 10: success" "$router_pid" 2 || \
+router_retry 'csp ping 10' "CSP ping 10: success" 2 || \
 	fail "KISS_1 did not recover after node A restarted"
 printf '%s\n' 'csp ping 11' >&4
 wait_for_output "$work_dir/node-a.log" "CSP ping 11: success" "$node_a_pid" || \

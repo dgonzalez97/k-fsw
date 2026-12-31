@@ -217,7 +217,7 @@ counters.
 | `csp ident` | `[node]` | Hostname, model, revision and clock |
 | `csp interfaces` | none | Interfaces with addresses and packet, error and drop counters |
 | `csp ifstat` | `<node> <interface>` | Remote interface packet/byte/error counters |
-| `csp routes` | none | Route table |
+| `csp routes` | none | Active static routes |
 | `csp ping` | `[node]` | Ping with CRC32 and a one-second timeout; this node without one |
 | `csp counters` | `[clear]` | libcsp error counters; see @ref communications |
 | `csp debug` | `[on\|off]` | Log every packet in and out |
@@ -229,9 +229,12 @@ counters.
 kfsw:~$ csp routes
 0/0 -> KISS direct
 kfsw:~$ csp ping 2
+0/0 -> KISS direct
 CSP ping 2: success
 rtt_ms: ...
 ```
+
+The first line of a ping is the route it uses.
 
 `csp debug on` logs each packet's source and destination node and port,
 priority, flags, size and interface, so the trace also lands in `log history`.
@@ -248,7 +251,7 @@ rtt_ms: 60.000
 ```
 
 With several links, `csp routes` shows the interface and next hop of each
-route (CSP 1 prints `/5` prefixes instead of `/14`):
+static route. A single-node prefix is `/5` in CSP 1 and `/14` in CSP 2.
 
 ```text
 kfsw:~$ csp routes
@@ -256,12 +259,15 @@ kfsw:~$ csp routes
 11/14 -> KISS_2 via 11
 ```
 
-The active routes can't be changed while the node runs. The saved
-`csp_route_table` parameter replaces the built-in routes at the next boot. Every
-request to another node that gets no answer is logged as a warning and kept in
-`log history`, for example `[WARNING] csp ping: node 5 did not answer`. No
-answer can mean no peer, a wrong address or route, framing errors or no free
-buffers; check `csp interfaces`, `csp routes` and `comms uart info`.
+The router checks local destinations and connected subnets before static
+routes. `csp ping` prints one matching route before sending. To check the
+actual links, run `csp debug on` and inspect `VIA` in both directions. A
+valid, nonempty `csp_route_table` saved on the node replaces the built-in
+static routes at the next boot.
+
+If a ping goes unanswered, check the peer address and `csp routes`. Inspect
+link counters with `csp interfaces`, UART errors with `comms uart info` and
+`free_buffers` with `csp info`.
 
 ### Restarting a node
 
@@ -270,19 +276,25 @@ restarts this one:
 
 ```text
 kfsw:~$ csp reboot 2 4321
+request: 4 ticket: 0000000000000000
 reboot: denied, wrong pin
 
 kfsw:~$ csp reboot 2 1234
+request: 5 ticket: 0000000000000000
 node: 2
+outcome: accepted
 rebooting in 500 ms
 ```
+
+The ticket is zero unless the command ends in `--retry`.
 
 The pin has four digits and is set in the build with `CONFIG_KFSW_NODE_PIN`
 (`1234` by default, for testing; `0000` is refused by the build). It cannot be read or changed at run time. It is text, so
 `0007` doesn't match `7`. Any node that quotes it may restart this one. It
 travels in clear text, so anyone listening on the link can learn it.
 
-After a restart the boot table shows why the previous run ended:
+After a restart the boot table shows why the previous run ended, on a node with
+`CONFIG_KFSW_LASTWORDS` (the NUCLEO-L496ZG and the Pico W):
 
 ```text
 kfsw:~$ param table 2 32
@@ -303,7 +315,7 @@ Each link a composition carries is a subcommand of `comms`.
 | `comms uart info` | none | Each CSP UART with baud, state, KISS name, address, CSP/KISS counters and link-test counters |
 | `comms uart test` | `[interface]` | Exchange one private KISS link-test frame. An omitted name selects the only UART |
 | `comms can info` | none | The CSP CAN interface: bitrate, address and counters |
-| `comms can test` | `<node>` | Check that the route uses CAN, then ping with a 64-byte payload |
+| `comms can test` | `<node>` | Ping a remote unicast node with a 64-byte payload. CAN must be the sole outgoing link. The reply can use another link |
 | `comms uhf status` | none | See UHF radio, above |
 
 The link test defaults to disabled. Enable `CONFIG_KFSW_CSP_UART_LINK_TEST=y`
@@ -335,7 +347,10 @@ ST-LINK console and the frames leave on USART3.
 | `param describe` | `[table]` | What each parameter is, with its unit |
 
 `layer` names the part of K-FSW that defines a table and `holds` describes
-its contents. Local output also has `kept`, the number of persistent values.
+its contents. With persistence enabled, local output also has `kept`, the
+number of values eligible for the shared snapshot. It excludes values
+stored separately by their owner. The count is available even before the
+first save.
 Remote table summaries carry their own names and descriptions. For an older
 node without table-list support, names and descriptions come from this build
 by table ID; an unknown table is named `-`.
@@ -396,25 +411,30 @@ instead of its name; `param whichtables <node>` gives the names.
 A node says so when it refuses a value, and keeps the old one:
 
 ```text
-kfsw:~$ param set 2 boot_attempts_left 4
-param set: node 2 refused the value '4'
+kfsw:~$ param set 2 log_level 9
+param set: node 2 refused the value '9'
 ```
 
-Its log has the reason. A node from before this change does not answer a
-refused value, so the ground prints `did not answer`.
+`refused write (activation authority)` instead means that this node may not
+write that parameter; see @ref ground.
+
+Check the remote log for the reason. Older firmware may drop rejected writes
+without replying. In that case the ground station prints `did not answer`.
 
 ### Saving
 
 | Command | Effect |
 | --- | --- |
-| `param save` | Write all persistent values to the snapshot |
-| `param persist <table>` | Write the snapshot and show that table's share |
+| `param save` | Write the shared snapshot |
+| `param persist <table>` | Write the entire snapshot and show that table's share |
 | `param load` | Apply the saved snapshot |
-| `param defaults` | Reset persistent values to their defaults, in RAM only |
-| `param clear` | Delete the snapshot; RAM is unchanged |
+| `param defaults` | Reset snapshot values to their defaults in RAM only |
+| `param clear` | Delete the snapshot and leave RAM unchanged |
 
-These act on the local node. With `param_autosave` on, a change to a
-persistent value is saved without `param save`. See @ref services.
+These commands act on the local node and leave the boot attempt budget
+and other owner-managed values alone. With `param_autosave` on, changing
+a snapshot value triggers a save. If the save fails, the new value stays
+in RAM. Check `param get param_save_failures` and the log. See @ref services.
 
 ## Storage
 
@@ -489,9 +509,11 @@ Each entry starts with its kind:
 kfsw:~$ ftp ls /
 FTP ls 1 /
 dir           0 build
+dir           0 limits
+dir           0 procedures
 dir           0 boot
 dir           0 tmp
-entries: 3
+entries: 5
 ```
 
 ```text
@@ -519,18 +541,21 @@ node: 2
 uptime_ms: 4140
 storage: ready
 free_bytes: 12288
+revisions:
+  k-fsw: 3516c1a1
+  ...
 ```
 
 Each of these is a command of the command service, sent over CSP port 11; the
 commands are the wire protocol a ground tool speaks. The name is looked up in
 the local registry before the request is sent, so both nodes need the same
-command IDs. A remote request that changes the node can end in `--retry`, for
-example `csp reboot 2 1234 --retry`; see Scripts, below. Remote commands need
-`CONFIG_KFSW_COMMAND_CSP`. The command service does not authenticate callers:
-radio encryption can protect that link, and other interfaces need their own
-access policy. Reboots, activations and Golden entry need the node PIN, and the
-`KFSW_AUTHORITY_*` allowlists cover the other protected actions; see
-@ref services.
+command IDs. A remote request that changes the node can end in `--retry`,
+as in `csp reboot 2 1234 --retry`. See Scripts below. Remote commands need
+`CONFIG_KFSW_COMMAND_CSP`. With `CONFIG_KFSW_CSP_HMAC_REQUIRE` enabled, the
+command socket requires a valid tag on the payload. The tag does not cover
+the source address. Radio encryption protects its own link. Reboots,
+activations and Golden entry need the node PIN. The `KFSW_AUTHORITY_*`
+allowlists cover the other protected actions. See @ref services.
 
 ### Identifiers
 
@@ -717,9 +742,13 @@ the ground bridge.
 | `fbo status` | none | Procedure, current line and counters |
 | `fbo sched add` | `<+s\|@utc> <node> "<command>"` | Release a command later |
 | `fbo sched cancel` | `<index>` | Cancel a scheduled entry |
-| `fbo sched clear` | none | Empty the queue |
+| `fbo sched clear` | none | Remove all entries except those already running |
 | `fbo sched list` | none | Every queued entry with its state |
 | `fbo sched status` | none | Queue counters and the next deadline |
+
+A repeated add returns `repeated=yes` only while the matching entry is
+`scheduled` or `running`. If a reply is lost, check `fbo sched list` and
+the target state before submitting the command again.
 
 ## Firmware update
 

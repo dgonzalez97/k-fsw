@@ -343,8 +343,9 @@ mcuboot
 
 Check the running version over the link with `csp ident 2`. A completed upload
 does not prove that the candidate booted. Check node health and read back the
-previous image before accepting the candidate. From a ground node, confirm it
-through the boot table:
+previous image before accepting the candidate. Confirm it through the boot table
+from ground node 16, `kfsw-gnd-uhf`. The node refuses this write from any other
+ground node unless its build allows it (@ref ground):
 
 ```text
 param set 2 boot_confirmed 1
@@ -357,7 +358,12 @@ means the image is still on trial and the next reset reverts it.
 On the board's own console, `mcuboot confirm` does the same.
 
 To revert, reset without confirming. Upload and abort requests return `busy`
-while MCUboot needs the secondary image for trial rollback.
+while MCUboot needs the secondary image for trial rollback. An unreadable
+trailer also blocks erasure, including Golden replacement. If a TEST request
+succeeds but its readback fails, a reset may still install the trial. Keep
+the node powered, check the trailers and have the owning session cancel the
+request before resetting. The service forgets session ownership at reset.
+Do not use the MCUboot maintenance shell to change slots during an upload.
 
 ## CAN profile
 
@@ -553,7 +559,10 @@ sudo ip link set can0 txqueuelen 1000
    started. Do not go on to step 7. Read the log for the cause, then repeat from
    step 4.
 
-7. Confirm the application:
+7. Confirm the application. The flight build has to allow the ground node to do
+   this: node 17, `kfsw-gnd-can`, needs `17@CAN` in
+   `CONFIG_KFSW_AUTHORITY_ACTIVATION`, as in `tests/hil/fwu/can-authority.conf`.
+   Without it the write is refused with `activation authority`.
 
    ```text
    param set <node> boot_confirmed 1
@@ -697,4 +706,6 @@ owner's bench session and must not be run as software checks.
   and confirm it from the flight image. Repeat interrupted CAN uploads; each
   primary boot after a cut spends exactly one attempt.
 
-HIL: NOT RUN. No physical acceptance is claimed by the software checks.
+The L496 check in @ref project_status covers
+budget exhaustion, Golden contact and exit to a confirmed primary. The complete
+fault-injection sequence above still needs a dedicated hardware run.

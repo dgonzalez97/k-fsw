@@ -252,6 +252,7 @@ ZTEST(comms_can_stop, test_controller_that_cannot_start_is_tried_again)
 {
 	csp_iface_t *iface;
 	struct kfsw_can_info info;
+	struct kfsw_can_test_result probe;
 
 	fake_can_start_fake.return_val = -EIO;
 	track_creation = true;
@@ -262,6 +263,10 @@ ZTEST(comms_can_stop, test_controller_that_cannot_start_is_tried_again)
 	kfsw_can_get_info(&info);
 	zassert_true(info.ready);
 	zassert_false(info.started);
+	zassert_false(info.restart_required);
+	zassert_equal(kfsw_can_test_peer(3U, 50U, &probe), CSP_ERR_BUSY);
+	zassert_equal(kfsw_can_set_bitrate(KFSW_CAN_BITRATE_250K), -EBUSY);
+	zassert_equal(fake_can_stop_fake.call_count, 0U);
 
 	k_sleep(K_MSEC(2U * CSP_CAN_RX_IDLE_WAKE_MS + 20U));
 	kfsw_can_get_info(&info);
@@ -298,16 +303,12 @@ ZTEST(comms_can_stop, test_stop_before_the_controller_started)
 ZTEST(comms_can_stop, test_invalid_inputs_do_not_touch_controller)
 {
 	csp_iface_t invalid = {0};
-	struct kfsw_can_info before;
-	struct kfsw_can_info after;
 
 	zassert_equal(csp_can_stop(NULL), CSP_ERR_INVAL);
 	zassert_equal(csp_can_stop(&invalid), CSP_ERR_INVAL);
 	zassert_equal(csp_can_rx_passes(&invalid), 0U);
-	kfsw_can_get_info(&before);
 	zassert_equal(kfsw_can_set_bitrate(123U), -EINVAL);
-	kfsw_can_get_info(&after);
-	zassert_equal(after.bitrate, before.bitrate);
+	zassert_equal(fake_can_set_timing_fake.call_count, 0U);
 	zassert_equal(fake_can_stop_fake.call_count, 0U);
 }
 

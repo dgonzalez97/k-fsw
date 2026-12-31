@@ -662,6 +662,50 @@ ZTEST(kfsw_hk_persistence, test_an_empty_store_file_is_created_again)
 	zassert_ok(kfsw_hk_get(0, 0, &sample));
 }
 
+/* A store of another shape, as a new image can find, costs that store alone. */
+ZTEST(kfsw_hk_persistence, test_an_unusable_store_costs_no_report)
+{
+	static const char path[] = KFSW_STORAGE_MOUNT_POINT "/hk/report0.bin";
+	struct kfsw_hk_entry entries[CONFIG_KFSW_HK_ENTRIES];
+	struct kfsw_hk_stats stats;
+	struct fs_dirent before;
+	struct fs_dirent after;
+	struct fs_file_t file;
+	uint32_t interval;
+	uint32_t period;
+
+	for (uint8_t report = 0U; report < 2U; report++) {
+		define_report(report);
+		zassert_ok(kfsw_hk_set_period(report, CONFIG_KFSW_HK_STORE_FLOOR_MS));
+		zassert_ok(kfsw_hk_set_store(report, CONFIG_KFSW_HK_STORE_FLOOR_MS));
+		zassert_ok(kfsw_hk_collect(report));
+	}
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, path, FS_O_WRITE));
+	zassert_ok(fs_seek(&file, 6, FS_SEEK_SET));
+	zassert_equal(fs_write(&file, (const uint8_t[]){0U, 99U}, 2U), 2);
+	zassert_ok(fs_close(&file));
+	zassert_ok(fs_stat(path, &before));
+
+	zassert_ok(kfsw_hk_persist_load());
+	for (uint8_t report = 0U; report < 2U; report++) {
+		size_t count = ARRAY_SIZE(entries);
+
+		zassert_ok(kfsw_hk_get_definition(report, entries, &count));
+		zassert_ok(kfsw_hk_get_period(report, &period));
+		zassert_equal(period, CONFIG_KFSW_HK_STORE_FLOOR_MS);
+	}
+	zassert_ok(kfsw_hk_get_store(0U, &interval));
+	zassert_equal(interval, 0U, "the unusable store was written to");
+	zassert_ok(kfsw_hk_get_store(1U, &interval));
+	zassert_equal(interval, CONFIG_KFSW_HK_STORE_FLOOR_MS, "the good store was lost");
+	zassert_ok(fs_stat(path, &after));
+	zassert_equal(after.size, before.size, "the old samples were deleted");
+	zassert_ok(kfsw_hk_get_stats(&stats));
+	zassert_equal(stats.last_load_error, -ESTALE, "the loss was not reported");
+	zassert_true(stats.settings_dirty);
+}
+
 ZTEST(kfsw_hk_persistence, test_definitions_predating_class_default_to_four)
 {
 	/* Independent v1 and v2 fixtures: one U16 entry, no class field. */

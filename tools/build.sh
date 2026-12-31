@@ -3,10 +3,15 @@ set -Eeuo pipefail
 
 usage() {
 	cat <<'EOF'
-Usage: tools/build.sh [target] [--semihost]
+Usage: tools/build.sh [target] [--profile NAME]... [--semihost]
+       tools/build.sh --list-profiles
        tools/build.sh --help
 
 Target defaults to nucleo_l496zg.
+  --profile NAME   Append config/profiles/NAME.conf and its matching .overlay
+                   when present. Use each name once, in order.
+                   Check target compatibility before building.
+  --list-profiles  Show available fragments without building.
   --semihost  Append the debug-only full-text log mirror profile (default off).
               Requires a supported Cortex-M composition and OpenOCD semihosting
               enabled before execution. Supported targets: nucleo_l496zg,
@@ -16,10 +21,39 @@ EOF
 
 KFSW_TARGET=""
 semihost=false
-for arg in "$@"; do
+tools_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+profile_dir="$(dirname "$tools_dir")/config/profiles"
+if [[ $# == 1 && "$1" == --list-profiles ]]; then
+	for file in "$profile_dir"/*.conf; do
+		name="${file##*/}"
+		name="${name%.conf}"
+		if [[ -f "$profile_dir/$name.overlay" ]]; then
+			printf '%s + overlay\n' "$name"
+		else
+			printf '%s\n' "$name"
+		fi
+	done
+	exit 0
+fi
+
+source "$tools_dir/_profiles.sh"
+profiles=()
+argc=$#
+while (( $# )); do
+	arg="$1"
+	shift
 	case "$arg" in
+		--list-profiles)
+			echo "ERROR: --list-profiles must be used alone" >&2
+			exit 2
+			;;
+		--profile)
+			kfsw_check_profile "$profile_dir" "${1:-}" "${profiles[@]}" || exit 2
+			profiles+=("$1")
+			shift
+			;;
 		--help)
-			if [[ $# != 1 ]]; then
+			if [[ "$argc" != 1 ]]; then
 				echo "ERROR: --help must be used alone" >&2
 				exit 2
 			fi
@@ -48,11 +82,15 @@ for arg in "$@"; do
 	esac
 done
 KFSW_TARGET="${KFSW_TARGET:-nucleo_l496zg}"
-if $semihost; then
+if $semihost && [[ " ${profiles[*]} " == *" log-semihost "* ]]; then
+	echo "ERROR: duplicate profile log-semihost via --semihost" >&2
+	exit 2
+fi
+if $semihost || [[ " ${profiles[*]} " == *" log-semihost "* ]]; then
 	case "$KFSW_TARGET" in
 		nucleo_l496zg|nucleo_f746zg|frdm_k64f) ;;
 		*)
-			echo "ERROR: --semihost is unsupported for target: $KFSW_TARGET" >&2
+			echo "ERROR: --semihost is unsupported for target: $KFSW_TARGET (including --profile log-semihost)" >&2
 			exit 2
 			;;
 	esac
@@ -68,7 +106,17 @@ case "$KFSW_PRISTINE" in
 		;;
 esac
 
-source "$(dirname "$0")/_common.sh" "$KFSW_TARGET"
+explicit_build_dir="${KFSW_BUILD_DIR:-}"
+source "$tools_dir/_common.sh" "$KFSW_TARGET"
+
+# Keep a profile build out of the default target's CMake cache.
+for name in "${profiles[@]}"; do
+	[[ -n "$explicit_build_dir" ]] || KFSW_BUILD_DIR+="+$name"
+	KFSW_EXTRA_CONF_FILE="${KFSW_EXTRA_CONF_FILE:+$KFSW_EXTRA_CONF_FILE;}$profile_dir/$name.conf"
+	if [[ -f "$profile_dir/$name.overlay" ]]; then
+		KFSW_EXTRA_DTC_OVERLAY_FILE="${KFSW_EXTRA_DTC_OVERLAY_FILE:+$KFSW_EXTRA_DTC_OVERLAY_FILE;}$profile_dir/$name.overlay"
+	fi
+done
 
 if $semihost; then
 	KFSW_EXTRA_CONF_FILE="${KFSW_EXTRA_CONF_FILE:+$KFSW_EXTRA_CONF_FILE;}$KFSW_REPO_DIR/config/profiles/log-semihost.conf"
@@ -90,18 +138,32 @@ if [[ -n "${KFSW_OUTPUT_ROOT:-}" ]]; then
 	cmake_args+=("-DUSER_CACHE_DIR=$KFSW_OUTPUT_ROOT/cache")
 fi
 
-# Sysbuild is off by default; only the MCUboot composition turns it on.
-if [[ -n "${KFSW_SYSBUILD:-}" ]]; then
-	west_args+=(--sysbuild)
-fi
+# Pin the choice even if the user's west configuration enables sysbuild.
+case "${KFSW_SYSBUILD:-0}" in
+	0) west_args+=(--no-sysbuild) ;;
+	1)
+		if [[ -z "${KFSW_MCUBOOT_KEY:-}" ]]; then
+			echo "ERROR: KFSW_SYSBUILD needs KFSW_MCUBOOT_KEY. Name the signing key explicitly."
+			exit 1
+		fi
+		west_args+=(--sysbuild)
+		;;
+	*) echo "ERROR: KFSW_SYSBUILD must be 0 or 1" >&2; exit 2 ;;
+esac
 
+# West leaves omitted extras in CMake's cache. Clear stale values so a
+# plain build after --semihost, for example, drops the debug sink.
+cache="$KFSW_BUILD_DIR/CMakeCache.txt"
 if [[ -n "${KFSW_EXTRA_CONF_FILE:-}" ]]; then
 	west_args+=(--extra-conf "$KFSW_EXTRA_CONF_FILE")
+elif [[ -f "$cache" ]] && grep -q '^EXTRA_CONF_FILE:' "$cache"; then
+	cmake_args+=(-UEXTRA_CONF_FILE)
 fi
 
 if [[ -n "${KFSW_EXTRA_DTC_OVERLAY_FILE:-}" ]]; then
 	west_args+=(--extra-dtc-overlay "$KFSW_EXTRA_DTC_OVERLAY_FILE")
-
+elif [[ -f "$cache" ]] && grep -q '^EXTRA_DTC_OVERLAY_FILE:' "$cache"; then
+	cmake_args+=(-UEXTRA_DTC_OVERLAY_FILE)
 fi
 
 # The bootloader image only gets the shared flash map overlay.
@@ -119,13 +181,7 @@ if [[ -n "${KFSW_CMAKE_ARGS:-}" ]]; then
 	cmake_args+=("${extra_cmake_args[@]}")
 fi
 
-# The bootloader is configured in app/sysbuild.conf. Only the signing key is
-# passed here. Without one, sysbuild falls back to MCUboot's development key,
-# whose private half is public, so that key must be named to be used.
-if [[ -n "${KFSW_SYSBUILD:-}" && -z "${KFSW_MCUBOOT_KEY:-}" ]]; then
-	echo "ERROR: KFSW_SYSBUILD needs KFSW_MCUBOOT_KEY; name bootloader/mcuboot/root-ec-p256.pem to sign with the public development key"
-	exit 1
-fi
+# An implicit MCUboot development key would be public.
 if [[ -n "${KFSW_MCUBOOT_KEY:-}" ]]; then
 	if [[ ! -r "$KFSW_MCUBOOT_KEY" ]]; then
 		echo "ERROR: KFSW_MCUBOOT_KEY is set but not readable: $KFSW_MCUBOOT_KEY"
@@ -138,7 +194,7 @@ if [[ ${#cmake_args[@]} -gt 0 ]]; then
 	west_args+=(-- "${cmake_args[@]}")
 fi
 
-west build \
+exec west build \
     -p "$KFSW_PRISTINE" \
     -b "$ZEPHYR_BOARD" \
     "$KFSW_REPO_DIR/app" \

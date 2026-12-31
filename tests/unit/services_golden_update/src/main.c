@@ -13,6 +13,7 @@
 
 #define GOLDEN_ID DT_FIXED_PARTITION_ID(DT_CHOSEN(kfsw_golden_partition))
 static bool confirmed;
+static bool fail_trailer;
 static int swap_type;
 static unsigned int erases, writes;
 static bool fail_erase, fail_write, fail_readback;
@@ -21,13 +22,23 @@ static const struct kfsw_command_source ground = {.node = 17, .via_csp = true, .
 static struct kfsw_fwu_handle handle;
 static struct kfsw_fwu_status snapshot;
 
-bool boot_is_img_confirmed(void)
+bool __wrap_boot_is_img_confirmed(void)
 {
 	return confirmed;
 }
-int mcuboot_swap_type(void)
+int __wrap_mcuboot_swap_type(void)
 {
 	return swap_type;
+}
+
+int __real_flash_area_read(const struct flash_area *, off_t, void *, size_t);
+int __wrap_flash_area_read(const struct flash_area *area, off_t off, void *data, size_t size)
+{
+	if (fail_trailer && area->fa_id == DT_FIXED_PARTITION_ID(DT_NODELABEL(slot1_partition)) &&
+	    off >= area->fa_size - 4096U) {
+		return -EIO;
+	}
+	return __real_flash_area_read(area, off, data, size);
 }
 
 int __real_flash_area_flatten(const struct flash_area *, off_t, size_t);
@@ -66,7 +77,7 @@ int __wrap_flash_area_write(const struct flash_area *area, off_t off, const void
 static void before(void *unused)
 {
 	ARG_UNUSED(unused);
-	fail_erase = fail_write = fail_readback = false;
+	fail_trailer = fail_erase = fail_write = fail_readback = false;
 	confirmed = true;
 	swap_type = BOOT_SWAP_TYPE_NONE;
 	(void)kfsw_fwu_session_abort(&handle, &snapshot);
@@ -133,6 +144,16 @@ ZTEST(golden_update, test_confirmed_flight_and_no_pending_swap)
 			      -EBUSY);
 	}
 	unchanged();
+}
+
+ZTEST(golden_update, test_unreadable_secondary_trailer_preserves_golden)
+{
+	stage(valid, sizeof(valid), true);
+	fail_trailer = true;
+	zassert_equal(kfsw_fwu_session_golden(&handle, &ground, PIN, 4U, &snapshot), -EBUSY);
+	unchanged();
+	fail_trailer = false;
+	zassert_ok(kfsw_fwu_session_golden(&handle, &ground, PIN, 4U, &snapshot));
 }
 
 ZTEST(golden_update, test_authority_owner_and_stale_handle)
@@ -309,4 +330,30 @@ ZTEST(golden_update, test_erase_write_and_readback_failures_reported)
 		writes = 0;
 	}
 }
+extern struct k_mutex fwu_lock;
+static K_THREAD_STACK_DEFINE(poll_stack, 2048);
+static struct k_thread poll_thread;
+
+static void poll_golden(void *status, void *unused1, void *unused2)
+{
+	ARG_UNUSED(unused1);
+	ARG_UNUSED(unused2);
+	kfsw_golden_update_get_status(status);
+}
+
+/* Parameter samples hold the parameter lock while an erase or a copy runs. */
+ZTEST(golden_update, test_polling_the_state_does_not_wait_for_an_operation)
+{
+	struct kfsw_golden_update_status status;
+	int joined;
+
+	zassert_ok(k_mutex_lock(&fwu_lock, K_NO_WAIT));
+	k_thread_create(&poll_thread, poll_stack, K_THREAD_STACK_SIZEOF(poll_stack), poll_golden,
+			&status, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
+	joined = k_thread_join(&poll_thread, K_SECONDS(1));
+	k_mutex_unlock(&fwu_lock);
+	(void)k_thread_join(&poll_thread, K_FOREVER);
+	zassert_ok(joined, "the poll waited");
+}
+
 ZTEST_SUITE(golden_update, NULL, NULL, before, NULL, NULL);

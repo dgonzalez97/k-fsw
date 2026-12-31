@@ -45,6 +45,8 @@ entries:
   - table: 3
     offset: 0x00
     parameter: tm_uptime_s
+    # The name before the tm_ prefix, so the archive and check-mdb.sh keep working.
+    as: uptime_s
     type: u32
     unit: s
     description: Seconds since boot. A reset shows here before anywhere else.
@@ -52,6 +54,7 @@ entries:
   - table: 3
     offset: 0x0c
     parameter: tm_csp_buf_free
+    as: csp_buf_free
     type: u16
     description: >-
       Free CSP buffers. Housekeeping skips a sample when this reaches zero, so

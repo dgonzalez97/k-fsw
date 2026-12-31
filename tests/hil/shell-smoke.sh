@@ -194,7 +194,7 @@ run_shell_command status \
 # would pin one commit.
 run_shell_command version \
 	"K-FSW:" \
-	"Zephyr: 4.4.0" \
+	"Zephyr: 4.4.3" \
 	"Board: $ZEPHYR_BOARD"
 run_shell_command help \
 	"Available commands:" \

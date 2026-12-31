@@ -372,6 +372,22 @@ ZTEST(services_ftp_client, test_a_partial_does_not_take_the_space_of_its_own_res
 	(void)fs_unlink(KFSW_FTP_ROOT_PATH "/large.bin.part.map");
 }
 
+/* Nothing can continue a range, so its partial must not stay and hold space. */
+ZTEST(services_ftp_client, test_a_failed_range_leaves_no_partial)
+{
+	const struct kfsw_ftp_options options = {.range = true, .length = 64U};
+	struct kfsw_ftp_transfer_result result;
+	struct fs_dirent entry;
+
+	offered_size = options.length;
+	__wrap_kfsw_ftp_link_receive_fake.custom_fake = offer_then_go_silent;
+	zassert_equal(kfsw_ftp_get_ex(REMOTE_NODE, "whole.bin", "range.bin", &options, &result),
+		      -ETIMEDOUT);
+	zassert_equal(fs_stat(KFSW_FTP_ROOT_PATH "/range.bin.part.map", &entry), -ENOENT);
+	zassert_equal(fs_stat(KFSW_FTP_ROOT_PATH "/range.bin.part", &entry), -ENOENT,
+		      "the partial was left behind");
+}
+
 ZTEST(services_ftp_client, test_authority_denial_wire_status_is_distinct)
 {
 	zassert_equal(kfsw_ftp_errno_to_wire_status(-EACCES), KFSW_FTP_STATUS_DENIED);

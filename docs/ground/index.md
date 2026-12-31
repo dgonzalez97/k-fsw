@@ -69,9 +69,11 @@ From the workspace root:
 west topdir
 west manifest --validate
 command -v socat
+command -v flock
 ```
 
-`socat` is needed for the local CSP/KISS links (`sudo apt install socat`).
+Local CSP/KISS links use `socat`. Listeners use `flock` to reserve a link name
+until shutdown (`sudo apt install socat util-linux`).
 See @ref getting_started for the workspace setup.
 
 The launcher reads the station from `KGROUND_STATION_DIR` when it is set,
@@ -169,8 +171,12 @@ bench files. To join the two local KISS PTYs, name the socket explicitly:
 | `--no-local-link` | Leave the PTY unconnected. Rejected together with a link name |
 | `-- ARGS` | Pass the rest to `zephyr.exe`, for example `--can-if=can0` |
 
+The listener refuses an existing socket or file. If a crash leaves a socket
+behind, check that the listener has stopped before removing the stale socket.
+The `.lock` file can stay in place between sessions.
+
 The named link is a single session. A connector disconnect ends the listener
-bridge and stops its node; restart both commands to establish another session.
+bridge and stops its node. Restart both commands to establish another session.
 Bridge failures stop the node even while terminal input remains open.
 
 `--link-listen` and `--link-connect` are mutually exclusive. `NAME` is 1 to 32
@@ -265,6 +271,10 @@ UDP port 10015. Point it at a Linux node's `uart_1` PTY, or at the Holybro
 serial device to reach a flight node over the radio. It speaks CSP 2; add
 `--csp-version 1` for a node built with `config/profiles/csp-v1.conf`.
 
+Use distinct addresses for the polled `--node` and the bridge's `--source`
+(default 16). Both must be in 1..30 for CSP 1 or 1..16382 for CSP 2.
+The bridge rejects zero and broadcast addresses on input and during replay.
+
 ### Beacons
 
 A report can also send its latest sample periodically:
@@ -298,24 +308,30 @@ instead of only now:
 
 ```bash
 ./k-fsw/tools/ground/hk-bridge.py --device /dev/pts/7 --node 1 --listen \
-    --store passes.db --definitions ground-station/reports/nucleo-temperature.yaml
+    --store passes.db \
+    --definitions k-fsw/ground-station/reports/nucleo-temperature.yaml
 ```
 
 Two things decide the shape of that file, and both come from how housekeeping
 works on the node.
 
 A frame carries values and no names, so the report definition is the schema.
-`--definitions` stores the document beside the samples and points each sample at
-the definition that was in force when it arrived. A definition that changes gets
-a new row, so a sample recorded under the old one is never decoded with the new
-one.
+`--definitions` stores the document beside the samples and points each sample of
+that report at the definition that was in force when it arrived. A definition
+that changes gets a new row, so a sample recorded under the old one is never
+decoded with the new one. A sample of another report, or with another number of
+values, is stored without a definition.
 
 A gap is data. Every sample carries a sequence number precisely so a missing one
 is visible, so the store never fills one in. The `gap` view reports what was not
 heard, and it knows the sequence is sixteen bits, so the step from 65535 to 0 is
-one sample and not a loss of sixty-five thousand:
+one sample and not a loss of sixty-five thousand. The order of arrival does not
+matter: a node answers a poll with its newest sample first. A sequence that goes
+back while time goes on is a node that restarted, and the count starts again
+there. What was lost across the restart is not reported:
 
 ```bash
+sudo apt install sqlite3
 sqlite3 passes.db 'SELECT * FROM gap'
 sqlite3 passes.db 'SELECT sequence, node_seconds, hex(frame) FROM sample WHERE report = 0'
 ```
@@ -328,7 +344,8 @@ This file and Yamcs are not alternatives, and one run feeds both: `--yamcs`
 forwards every sample to the archive that plots it, and `--store` keeps the
 frames as they arrived with the definition that decodes them and the sequence
 gaps. Yamcs is where a trend is read; this file is what the trend was built
-from, and it needs no Java and no server during a pass.
+from, and it needs no Java and no server during a pass. If a sample cannot be
+sent to Yamcs, the bridge says so and keeps recording.
 
 ## Following a pass with Gpredict
 
@@ -353,7 +370,9 @@ shows as an error.
 ```
 
 With no upstream the command is accepted, checked and printed but driven
-nowhere, which is how to watch Gpredict without a rotator attached. Add
+nowhere, which is how to watch Gpredict without a rotator attached. With an
+upstream that does not answer, every command is refused, so Gpredict never shows
+a bearing that the rotator did not get. Add
 `--rotator-upstream 127.0.0.1:4533` and `--radio-upstream 127.0.0.1:4532` to
 drive the real daemons, and run the proxy on different ports with
 `--rotator-port` and `--radio-port` so it can sit in front of them.
@@ -411,7 +430,10 @@ from `k-fsw/ground-station/yamcs`:
 It sends a recorded housekeeping frame to Yamcs and reads the values back; CI
 runs it on every push. Expect `MDB CHECK RESULT: PASS`.
 
-Then set up a report on the node:
+Then set up a report on the node. Table 51 is the temperature example, which is
+not in the default images; `define report 0: -2` means that the node does not
+have a table or parameter of the report. For a Linux node, build it with
+`linux-temperature.conf` first (@ref getting_started, Add a module):
 
 ```text
 kfsw:~$ hk define 0 51:0x00 51:0x10 51:0x08 3:0x00 3:0x0c
@@ -471,8 +493,10 @@ report 0 defines 3 values
 ### Report definitions
 
 Housekeeping frames carry the values in report order, without names.
-`hk-report.py` generates the node command and the Yamcs XTCE database from one
-YAML file. Put the node number after `hk define` to send it from the ground:
+`hk-report.py` generates the node command and the Yamcs XTCE database from
+one YAML file. For CSP 1, put `--csp-version 1` before the file name to
+restrict the node to 1–30. The default CSP 2 range is 1–16382. To send a
+command from the ground, put the node number after `hk define`.
 
 ```bash
 report=k-fsw/ground-station/reports/nucleo-temperature.yaml
@@ -484,7 +508,8 @@ report=k-fsw/ground-station/reports/nucleo-temperature.yaml
 ```
 
 `hk-report.py check` compares the file with a node's `param listall`, which
-catches a parameter that moved.
+catches a parameter that moved. Only the listing of another node, `param listall
+<node>`, has the table numbers, so use that one to catch a moved table too.
 
 ### Bridge datagrams
 
@@ -556,10 +581,23 @@ needs Rust.
 
 `k-ground run kfsw-gnd-uhf --link-listen uhf-ops` and
 `k-ground run kfsw-ops --link-connect uhf-ops` in two terminals, as above, give a gateway and an operator shell joined by a local
-link. Everything an operator does to a flight node is typed in the `kfsw-ops`
+link. What an operator does to a flight node is typed in the `kfsw-ops`
 shell with the node number first: `param get 2 boot_image`, `event tail 2 0`,
 `hk define 2 0 ...`, `ftp put 2 ...`, `csp reboot 2 <pin>`. A node left on
 Golden goes back to the application with the steps in @ref firmware_golden_return.
+
+A flight node takes some actions only from ground node 16
+(`CONFIG_KFSW_AUTHORITY_GROUND_NODE`), so type these in the `kfsw-gnd-uhf` shell:
+
+- setting its clock, `csp clock 2 sync`;
+- confirming an image, `param set 2 boot_confirmed 1`, and refilling the boot
+  budget, `param set 2 boot_attempts_left 3`;
+- uploading firmware to `/firmware.bin` with `ftp put`.
+
+From `kfsw-ops` or `kfsw-gnd-can`, `param set` prints `refused write (activation
+authority)`, and `csp clock` prints `-116`, a timeout, because the node drops the
+request. To allow another node, add it to `CONFIG_KFSW_AUTHORITY_ACTIVATION` in
+the flight build, for example `17@CAN`.
 
 ### A pass
 

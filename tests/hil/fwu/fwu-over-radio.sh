@@ -12,6 +12,8 @@ set -euo pipefail
 
 KFSW_TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../tools" && pwd)"
 source "$KFSW_TOOLS_DIR/_common.sh" nucleo_l496zg
+# shellcheck source=tests/hil/resources/board.sh
+source "$KFSW_REPO_DIR/tests/hil/resources/board.sh"
 
 HOLYBRO_DIR="$KFSW_REPO_DIR/testbench/radio-uhf/holybro"
 PROFILES="$KFSW_REPO_DIR/config/profiles"
@@ -143,9 +145,10 @@ build_image()
 [[ -n "$debug_serial" ]] || fail "KFSW_DEBUG_SERIAL is not set"
 [[ "$radio_device" == /dev/serial/by-id/* ]] || \
 	fail "the radio device must be a stable /dev/serial/by-id path"
-[[ "$debug_serial" == /dev/serial/by-id/* ]] || \
-	fail "the serial device must be a stable /dev/serial/by-id path"
-[[ -e "$radio_device" && -e "$debug_serial" ]] || fail "a configured device is missing"
+hil_probe_console "$debug_serial" "${KFSW_STLINK_SERIAL:-}" || \
+	fail "the debug console must match the selected ST-LINK probe"
+[[ -c "$radio_device" && ! "$radio_device" -ef "$debug_serial" ]] || \
+	fail "the radio must use a separate serial device"
 [[ -r "$signing_key" ]] || fail "signing key not readable: $signing_key"
 command -v socat >/dev/null || fail "socat is required"
 command -v openocd >/dev/null || fail "openocd is required"
@@ -166,14 +169,12 @@ print(f'{zlib.crc32(pathlib.Path(sys.argv[1]).read_bytes()) & 0xFFFFFFFF:08x}')
 printf 'uploading %s bytes, crc32=%s\n' "$after_size" "$after_crc"
 
 banner "Install the bootloader and the first image"
-openocd -f "$KFSW_ROOT/zephyr/boards/st/nucleo_l496zg/support/openocd.cfg" \
-	-c "init" -c "reset halt" -c "flash erase_sector 0 0 last" \
-	-c "shutdown" >>"$work_dir/openocd.log" 2>&1 || fail "could not erase flash"
-openocd -f "$KFSW_ROOT/zephyr/boards/st/nucleo_l496zg/support/openocd.cfg" \
-	-c "init" -c "reset halt" \
+hil_l496_openocd -c "flash erase_sector 0 0 last" \
+	>>"$work_dir/openocd.log" 2>&1 || fail "could not erase flash"
+hil_l496_openocd \
 	-c "flash write_image erase $KFSW_ROOT/build/hil/fwu/before/mcuboot/zephyr/zephyr.bin $FLASH_BASE" \
 	-c "flash write_image erase $before_image 0x08010000" \
-	-c "reset run" -c "shutdown" >>"$work_dir/openocd.log" 2>&1 || \
+	-c "reset run" >>"$work_dir/openocd.log" 2>&1 || \
 	fail "could not install the bootloader and first image"
 
 debug_stty="$(stty -F "$debug_serial" -g)" || fail "cannot read the serial settings"

@@ -11,7 +11,7 @@ KFSW_TOOLS_DIR="$(dirname "$KFSW_CI_DIR")"
 
 source "$KFSW_TOOLS_DIR/_common.sh" nucleo_l496zg
 
-out_dir="$KFSW_ROOT/build/sca"
+out_dir="${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/sca"
 log_file="$out_dir/build.log"
 findings="$out_dir/findings.txt"
 rm -rf "$out_dir"

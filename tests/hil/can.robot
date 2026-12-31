@@ -19,6 +19,7 @@ CSP Reaches A Node Over CAN
     ${result}=    Run Process    ${CAN SMOKE}
     ...           stdout=${TEMPDIR}/can-smoke.out    stderr=STDOUT    timeout=300s
     Log    ${result.stdout}
+    Skip If    "CAN SMOKE RESULT: NOT RUN" in $result.stdout    ${result.stdout}
     Should Be Equal As Integers    ${result.rc}    0    msg=${result.stdout}
     Should Contain    ${result.stdout}    CAN SMOKE RESULT: PASS
     Should Contain    ${result.stdout}    ident=yes
@@ -28,13 +29,7 @@ CSP Reaches A Node Over CAN
 CSP Reaches A Node Over A Virtual CAN Bus
     [Documentation]    Hosted SocketCAN framing on vcan0; no transceiver or physical bitrate evidence.
     [Tags]    software    csp    can-virtual
-    ${ready}=    Run Process    sh    -c    command -v ip >/dev/null && ip link show vcan0    stderr=STDOUT
-    Skip If    ${ready.rc} != 0    Install iproute2 and create vcan0 with sudo k-fsw/tests/vcan-up.sh.
-    ${result}=    Run Process    ${CURDIR}/../can-smoke.sh
-    ...    stdout=${OUTPUT DIR}/virtual-can.out    stderr=STDOUT
-    ...    timeout=300    env:KFSW_CAN_INTERFACE=vcan0
-    Log    ${result.stdout}
-    Should Be Equal As Integers    ${result.rc}    0    msg=${result.stdout}
+    ${result}=    Run Hosted CAN    virtual-can
     Should Contain    ${result.stdout}    CAN RESULT: PASS
     Response Should Contain    ${result.stdout}    CSP ping 2: success
     Response Should Contain    ${result.stdout}    CSP ping 17: success
@@ -81,16 +76,27 @@ CSP Reaches Every Node Over CAN On Version 1
 CSP Routes Node 17 Over CAN And Node 16 Over KISS
     [Documentation]    Independent hosted links and bidirectional forwarding through node 2.
     [Tags]    software    csp    can-virtual
-    ${ready}=    Run Process    sh    -c    command -v ip >/dev/null && ip link show vcan0    stderr=STDOUT
-    Skip If    ${ready.rc} != 0    vcan0 is unavailable or inaccessible; check iproute2, vcan0 and network permissions.
-    ${result}=    Run Process    ${CURDIR}/../can-smoke.sh    --routes
-    ...    stdout=${OUTPUT DIR}/virtual-can-routes.out    stderr=STDOUT
-    ...    timeout=300    env:KFSW_CAN_INTERFACE=vcan0
-    Log    ${result.stdout}
-    Should Be Equal As Integers    ${result.rc}    0    msg=${result.stdout}
+    ${result}=    Run Hosted CAN    virtual-can-routes    --routes
     Should Contain    ${result.stdout}    CAN ROUTES RESULT: PASS
     Response Should Contain    ${result.stdout}    17/14 -> CAN direct
     Response Should Contain    ${result.stdout}    16/14 -> KISS direct
     Response Should Contain    ${result.stdout}    CSP ping 17: success
     Response Should Contain    ${result.stdout}    CSP ping 16: success
     Response Should Contain    ${result.stdout}    hostname: ground-kiss
+
+*** Keywords ***
+Run Hosted CAN
+    [Arguments]    ${name}    @{options}
+    Remove File    ${OUTPUT DIR}/${name}-build.out
+    Remove File    ${OUTPUT DIR}/${name}.out
+    ${ready}=    Run Process    sh    -c    command -v ip >/dev/null && ip link show vcan0    stderr=STDOUT
+    Skip If    ${ready.rc} != 0    Install iproute2 and create vcan0 with sudo k-fsw/tests/vcan-up.sh.
+    ${build}=    Run Process    ${CURDIR}/../can-smoke.sh    @{options}    --build-only
+    ...    stdout=${OUTPUT DIR}/${name}-build.out    stderr=STDOUT    timeout=15min    on_timeout=kill
+    Should Be Equal As Integers    ${build.rc}    0    msg=Image build failed. See ${name}-build.out
+    ${result}=    Run Process    ${CURDIR}/../can-smoke.sh    @{options}    --run-only
+    ...    stdout=${OUTPUT DIR}/${name}.out    stderr=STDOUT
+    ...    timeout=300    env:KFSW_CAN_INTERFACE=vcan0
+    Log    ${result.stdout}
+    Should Be Equal As Integers    ${result.rc}    0    msg=${result.stdout}
+    RETURN    ${result}

@@ -261,9 +261,11 @@ does not restore it. Preserve and verify that flash separately.
 Add `flight-diagnostics.conf` to the flight configuration and pass `--stack-check`
 to `can-update.py` to record stack high-water marks after candidate PARAM requests.
 
-The Robot case in `tests/hil/fwu.robot` uses `KFSW_FWU_CAN_GROUND`,
-`KFSW_FWU_CAN_IMAGE`, `KFSW_FWU_CAN_REVISION`, `KFSW_FWU_CAN_OUTPUT`, and
-`KFSW_DEBUG_SERIAL`. It skips when image paths are unset.
+The Robot case `fwu.can-both-images` builds the images, installs the baseline
+and uses the selected L496 console and CAN interface. It checks that the
+readback directory is new before clearing saved parameters or installing
+firmware. The default is `fwu-can` inside the Robot output directory. Set
+`KFSW_FWU_CAN_OUTPUT` to a new path for another run.
 
 ## Adapter recovery
 
@@ -362,10 +364,16 @@ assertion keeps the evidence and fails the case; no missing checkpoint is
 accepted as a skip. Measured case durations must come from runtime evidence;
 build-only and dry-run checks provide no such result.
 
-After reconnecting, at most three ping transactions must establish reachability.
-A queued reconnect burst can exhaust KISS admission and drop the first probe;
-the recorded attempt count distinguishes that loss from a successful first
-response. No delay or queue flush is used, and three unanswered probes fail.
+On an FTP reconnect the bridge forwards the pending PTY traffic through
+the same KISS readers and block accounting. It signals readiness on the
+first empty poll, within the ten-second startup limit. Check
+`recovery-bridge.log` for frame counts in both directions, bytes forwarded,
+bytes dropped and elapsed time. The bridge preserves any partial frame.
+
+At most three ping transactions must establish reachability after the
+bridge signals readiness. The recorded attempt count distinguishes a
+lost probe from a successful first response. Three unanswered probes
+still fail the case. No queue flush or fixed sleep is used.
 
 The requirement links are partial: KFSW-BOOT-003 and KFSW-FWU-001 cover offset
 placement and containment, KFSW-FWU-002 stored integrity, KFSW-FWU-009 discarded

@@ -18,7 +18,7 @@ manifest:
 
     - name: zephyr
       remote: zephyrproject
-      revision: v4.4.0
+      revision: v4.4.3
       path: zephyr
       import:
         name-allowlist:
@@ -36,34 +36,34 @@ manifest:
 
     - name: kfsw-platform
       remote: kfsw
-      revision: a503aab4925c8f452dc5e3a7cf9ddf6220d84deb
+      revision: 257b3e2ae799fd9656433eb436504c2093d764f5
       path: kfsw-platform
 
     - name: kfsw-services
       remote: kfsw
-      revision: c21dc0d87a4c08e4ca79ee638f3127d4fffa77ed
+      revision: 624044917b27ecbca5b8e9f45f68668f5d48de50
       path: kfsw-services
 
     - name: kfsw-comms
       remote: kfsw
-      revision: e2b1cd4eaa8b6644a2b6fe3f766b519e8c2eabfe
+      revision: 7b4c04978f51ef60ad453bfa4828d920cb6d192f
       path: kfsw-comms
 
     - name: kfsw-modules
       remote: kfsw
-      revision: 4e08aff180646a8d6b73e23f4325dd2f0aeb3e04
+      revision: d75fc2ae760311facc4ea61fefae70ad38d2cde0
       path: kfsw-modules
 
     - name: libcsp
       remote: kfsw
       repo-path: kfsw-libcsp
-      revision: 17e47eafd05bb5d41a08edf8efebf4b809a5b480
+      revision: 6221c66cb925b05889f402b31de29de488f943eb
       path: kfsw-comms/third_party/libcsp
 
     - name: libparam
       remote: kfsw
       repo-path: kfsw-libparam
-      revision: 2aa35c675e99afc19fd6ab2be0589974fc8dd365
+      revision: 055274efc992593d808837bcabac0b5c167c1b35
       path: kfsw-services/third_party/libparam
 
   self:

@@ -1,6 +1,6 @@
 *** Settings ***
 Documentation     Limits release noop through KISS and CAN from the same board.
-Library           Process
+Resource          resources/common.resource
 
 *** Test Cases ***
 Limits Release On Both Links And Rearm

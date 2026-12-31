@@ -1,8 +1,21 @@
 # Project status {#project_status}
 
-Linux and NUCLEO-L496ZG are the reference targets. NUCLEO-F746ZG builds as a
-second CSP node. FRDM-K64F runs a shell only. Pico W builds with the core
-services, which have not been run on the board.
+## Scope for 2.0
+
+Linux simulation and the NUCLEO-L496ZG are the reference configurations.
+Use Linux for repeatable protocol, command and recovery tests. Use the
+L496 to verify timing under load, stack margins, flash behaviour and the
+physical links. Radio enhancements and further development of the F746,
+Pico W and FRDM-K64F targets are deferred until after 2.0. Their existing
+configurations remain available.
+
+For a new CubeSat integration, record the application and module revisions,
+board, enabled profiles and the connected equipment. On the local console,
+check `version`, `status`, `resmon show` and `resmon threads`. Capture a second
+snapshot while the workload runs. Check each link in both directions and
+verify the response to a disconnected peer before relying on it. A stack
+watermark describes the observed workload. It cannot establish a worst-case
+execution time or a safe stack size for another mission.
 
 ## Recorded status
 
@@ -15,7 +28,7 @@ under `tests/hil/`; use @ref testing to find the relevant fixture.
 | Holybro | Bidirectional CSP, remote parameters, file round trips | No RF range or endurance qualification |
 | Radio encryption | Native peers: AES-256-GCM, key changes, plaintext refusal, replay rejection | Encrypted Holybro acceptance pending |
 | Firmware update | `db64963`: radio upload, boot, and confirmation | Signature checked by MCUboot |
-| Recovery image | `bc6bf7c`, with the earlier mechanism that copied Golden into a slot: installed on command over the console, swapped in by the bootloader, and reachable over CAN with the recovery parameter set | The automatic path needs an image that boots unconfirmed repeatedly, which a working revert prevents, so it is unproven on the bench. MCUboot now runs Golden in place; HIL for that is NOT RUN |
+| Recovery image | A previous Golden image booted in place when the startup budget was exhausted. See the L496 check below. | Interrupted swaps, forced hangs and invalid-slot recovery still need separate tests. |
 | CAN firmware update | `e21233f`: FTP and FWU lite uploads, both slot readbacks, a trial reverted without confirmation, then confirmed and rebooted | NUCLEO at 500 kbit/s; the acceptance leaves the board on the candidate, so the baseline is reinstalled between runs |
 | Housekeeping | `54ac87f`: collection, radio retrieval, and Yamcs archive | Measurements cover one report and bench |
 | Watchdog and health | Reset after starving the watchdog; runs with healthy and overdue components | STM32 watchdog cannot be disarmed once started |
@@ -25,32 +38,52 @@ under `tests/hil/`; use @ref testing to find the relevant fixture.
 | Button and LEDs | Debounce, press counts, and observed LED operation | Optional profile |
 | FRDM-K64F / Pico W | Boot and shell commands | Recorded with services disabled. Pico W has since gained the core services; HIL for them is NOT RUN |
 
+### L496 CAN and recovery check
+
+On 31 December 2026 the NUCLEO-L496ZG ran signed application
+`a7290df7` on Zephyr 4.4.3 with MCUboot, FTP, FWU lite and CAN enabled.
+Only the primary application was programmed through the probe. The existing
+bootloader and Golden image used Zephyr 4.4.0. Golden identified itself as
+a modified build of `0c0b9a0`, so this does not qualify a new Golden build.
+
+The loader reported zero attempts left, reason 1, and selected Golden
+at offset `0xc0000`. From ground node 17, the operator read the reason and
+limit over CAN, restored `boot_attempts_left` from 0 to 3, read it back
+and reset the board. Node 2 reported the expected application revision,
+a confirmed image, no pending swap, and zero health faults.
+
+| Check | Observation |
+| --- | --- |
+| CSP ping and identity in both directions at 500 kbit/s | 14.100 ms from ground and 15.388 ms from flight in one exchange |
+| Separate ground smoke test | 12.000 ms, identity and two parameter reads. The adapter reported zero transmit and receive errors before and after the test. |
+| Stack watermark after traffic | All 21 threads measured. The smallest margin was 224 of 512 bytes on `csp_rx_CAN`, above the 128-byte test floor. |
+
+These observations cover exit from recovery and a short CAN exchange.
+They do not measure worst-case latency or exercise a trial swap over CAN.
+
 ## Flash and RAM budget
 
-Measured on `nucleo_l496zg`, the reference MCU composition, with
-`size -A build/nucleo_l496zg/zephyr/zephyr.elf` for the sections and
-`readelf -lW` for what is actually loaded. Record these again after any change
-that is meant to move them.
+For the plain `nucleo_l496zg` build on Zephyr 4.4.3, the linker reported
+290,412 bytes in the 983,040-byte flash region and 216,272 bytes in the
+262,144-byte main RAM region. SRAM2 holds a separate RAM volume and reset
+note. Compare signed images with the size of their slot.
 
 | Section | Bytes |
 | --- | --- |
-| `text` | 203,332 |
-| `rodata` | 80,780 |
-| `datas` | 2,273 |
-| `bss` | 83,701 |
-| `noinit` | 131,344 |
+| `text` | 206,636 |
+| `rodata` | 76,328 |
+| `datas` | 2,207 |
+| `bss` | 79,557 |
+| `noinit` | 133,456 |
 
-That is 291,608 bytes of the 983,040-byte flash region, 29.7 per cent, and
-218,384 bytes of the 262,144-byte main RAM region, 83.3 per cent. SRAM2, the
-other 64 KiB, holds the RAM volume and the reset note. Measured on `75fd3b9`.
-The `716e8b5` image used 264,572 bytes of flash and 236,308 bytes of RAM.
-The figure is the plain image; a signed image under MCUboot is measured against
-its slot instead, which is a different denominator and a different number.
-
-The September size work took `text` down to 138,628 bytes. Composing the
-diagnostics layer, meaning last words, the retained log ring, the hardware
-watchdog and health, spent 8,860 of that back. Everything added since has spent
-the rest: `text` is 64,704 bytes above that September figure.
+Reproduce the section breakdown with
+`size -A build/nucleo_l496zg/zephyr/zephyr.elf`. Use the linker's region
+totals to include alignment and sections outside this table. The same
+configuration at `c87075f` used 220,624 bytes of main RAM. Sharing scratch
+space between mutually exclusive operations and encoding UART frames in
+the queue saved 4,352 bytes after alignment. Thread stack sizes and queue
+depths are unchanged. Flash use rose by 960 bytes including the thread
+diagnostics.
 
 Levers, each measured on its own against the `716e8b5` image:
 

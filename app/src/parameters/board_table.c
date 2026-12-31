@@ -126,9 +126,6 @@ static void sample_can_speed(void *value)
 	*(uint32_t *)value = info.bitrate;
 }
 
-/* Checked in the validator, because the change callback runs after the value
- * is stored.
- */
 static int validate_can_speed(const union kfsw_param_scalar *value)
 {
 	struct kfsw_csp_info info;
@@ -140,9 +137,9 @@ static int validate_can_speed(const union kfsw_param_scalar *value)
 	return info.router_running ? -EBUSY : 0;
 }
 
-static void changed_can_speed(const union kfsw_param_scalar *value)
+static int apply_can_speed(const union kfsw_param_scalar *value)
 {
-	(void)kfsw_can_set_bitrate(value->u32);
+	return kfsw_can_set_bitrate(value->u32);
 }
 #endif
 
@@ -233,7 +230,7 @@ static const struct kfsw_param_definition board_param_definitions[] = {
 		.default_value = {.u32 = CONFIG_KFSW_CSP_CAN_BITRATE},
 		.sample = sample_can_speed,
 		.validate = validate_can_speed,
-		.changed = changed_can_speed,
+		.apply = apply_can_speed,
 	},
 #endif
 	{

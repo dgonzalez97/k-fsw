@@ -1,184 +1,140 @@
-<p align="center"><img src="docs/media/title.svg" alt="K-FSW"></p>
+<p align="center">
+  <a href="https://kfsw.space/"><img src="docs/media/k-fsw.svg" width="327" alt="K-FSW"></a>
+</p>
 
-# K-FSW (KFSW): modular flight software on Zephyr, for small satellites
+# Flight software for CubeSats
 
-[![Software CI](https://github.com/dgonzalez97/k-fsw/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dgonzalez97/k-fsw/actions/workflows/ci.yml)
-[![Documentation](https://img.shields.io/badge/docs-K--FSW-294c69)](https://dgonzalez97.github.io/k-fsw/)
+**K-FSW is a modular flight computer application built on Zephyr.**
+Bring your payload driver and define its parameters and commands. K-FSW can
+collect telemetry, route commands over CAN or serial, store files and, on
+MCUboot targets, roll back an unconfirmed update. Flight and ground teams
+can run both ends of the link on a laptop while the board is in design.
 
-K-FSW gives spacecraft components the common services a mission needs:
-a console, ground links, parameters, files, logs, events, commands,
-housekeeping, and firmware updates. Select what an OBC, radio, ADCS, EPS,
-or payload needs, then only add the mission-specific code.
+[Try the interactive demo](https://kfsw.space/) · [Set up a workspace](docs/getting-started/index.md) · [Browse commands](docs/commands/index.md) · [See tested configurations](docs/status/index.md)
 
-Zephyr supplies the RTOS, drivers, board support, and build tools, so the
-application can run on different MCU vendors and in Linux simulation.
-Modules and services can be reused in another RTOS port by adapting the
-Zephyr APIs they use.
+## What comes with a node
 
-[Documentation](https://dgonzalez97.github.io/k-fsw/) |
-[Getting started](docs/getting-started/index.md) |
-[Shell commands](docs/commands/index.md) |
-[Project status](docs/status/index.md)
-
-## Repository layout
-
-![K-FSW repositories](docs/media/layout.svg)
-
-| Repository | Contents |
+| What your team needs | What you can reuse |
 | --- | --- |
-| [`k-fsw`](https://github.com/dgonzalez97/k-fsw) | Application, targets, tools, integration tests, docs |
-| [`kfsw-modules`](https://github.com/dgonzalez97/kfsw-modules) | Device and subsystem modules |
-| [`kfsw-services`](https://github.com/dgonzalez97/kfsw-services) | Logging, parameters, persistence, files, events, commands, health, firmware update |
-| [`kfsw-comms`](https://github.com/dgonzalez97/kfsw-comms) | CSP, routing, UART/KISS and CAN transports |
-| [`kfsw-platform`](https://github.com/dgonzalez97/kfsw-platform) | Zephyr mechanisms: time, storage, reset cause, watchdog, I/O |
+| Change a setting from the ground | [Parameters and commands](docs/services/index.md) with range checks, access control and optional persistence |
+| Get a measurement to mission control | [Housekeeping and Yamcs](docs/ground/index.md#telemetry-in-yamcs) with a shared report definition for the node and the ground database |
+| Connect a subsystem | [CubeSat Space Protocol (CSP)](docs/communications/index.md) with per-destination routes over CAN and UART/KISS |
+| Run a pass | [Stored procedures, scheduled commands, event logs and limits](docs/services/index.md) |
+| Move a file or update a node | [File transfer](docs/ground/index.md#moving-a-file-between-ground-nodes) with length and CRC checks, [firmware updates](docs/fwu/README.md) with MCUboot trial boots and rollback |
+| Diagnose a fault | [Startup checks, watchdogs and thread diagnostics](docs/commands/index.md), plus a Golden recovery image on configured targets |
 
-## Modules
+Choose services in Kconfig and describe the wiring in devicetree.
+The [architecture guide](docs/architecture/index.md) shows where your module fits.
 
-A module defines one device or subsystem: its interface, state, parameters,
-and tests. The parameter core does not need to change.
+## K-FSW on Linux
 
-Examples in [`kfsw-modules`](https://github.com/dgonzalez97/kfsw-modules):
-a UHF radio, board buttons and LEDs, an MCU temperature sensor, and
-`gpredict` pass tracking.
+**Can the ground tell a missing sensor from a cold spacecraft?** Try it
+with the temperature module. You will set an alarm threshold, collect one
+housekeeping report and check the same bytes from the ground.
 
-## Services
+Use the [Linux setup guide](docs/getting-started/index.md#host-requirements)
+with the `develop` branch for this example. Run commands from the west
+workspace, one directory above `k-fsw/`.
 
-- **Parameters:** named values with validation, remote access, callbacks and optional persistence.
-- **CSP:** communications router, with routes selecting UART/KISS or CAN links.
-- **Files:** upload, download, list, create directories and remove files or empty
-  directories (`ftp rm`), with CRC32 and RDP.
-- **Firmware update:** binaries over FTP, with MCUboot test,
-  confirm, and rollback. FWU lite sends blocks over CSP without a filesystem.
-- **Commands and events:** a shell and remote commanding.
-- **Health:** component deadlines, control and watchdog.
-- **Housekeeping:** collect groups of parameters and forward telemetry to Yamcs.
-- **Ground nodes:** the same application and services built for Linux.
-
-## KFSW on Linux
-
-The local demo connects Linux nodes using CSP/KISS.
-
-![Building a node and bringing up a link](docs/media/getting-started.gif)
+### 1. Start the flight node
 
 ```bash
-west manifest --validate
-./k-fsw/tools/kfsw-linux build
-./k-fsw/tools/k-ground init
+./k-fsw/tools/kfsw-linux run --profile linux-temperature -flash_in_ram
 ```
 
-```bash
-./k-fsw/tools/k-ground run kfsw-gnd-uhf --link-listen uhf-ops
-```
+The first run builds the image. Note the path printed for `uart_1`, such
+as `/dev/pts/7`. Wait for `@SERVICES ok failures=0` and `@READY`.
 
-```bash
-./k-fsw/tools/k-ground run kfsw-ops --link-connect uhf-ops
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/getting-started-dark.gif">
+  <img src="docs/media/getting-started.gif" alt="The Linux flight node starts and temp status reports that the sensor is absent.">
+</picture>
 
-Run `csp ping 16` from the operator node. The
-[ground guide](docs/ground/index.md) covers the configuration and the
-other ground roles.
+### 2. Set the alarm and collect a sample
 
-### Parameters
-
-`param whichtables` lists the tables, `param table <id>` prints one with its values
-and `param listall` prints every parameter. Put a node number first to ask
-another node: `param whichtables 2`.
-
-Remote access uses [Space Inventor's libparam](https://github.com/spaceinventor/libparam).
-
-![Reading and writing parameters across a link](docs/media/param-over-a-link.gif)
-
-### Files
-
-Uploads and downloads check size and CRC32 before committing the file.
-RDP handles retransmission.
-
-![A file sent and fetched back](docs/media/file-transfer.gif)
-
-### Firmware update
-
-Send a signed image over FTP or FWU lite, boot it, then confirm it. FTP uploads
-to `/firmware.bin` schedule a test boot after verification. FWU lite
-separates upload from `fwu_lite flash`.
-
-On the MCUboot targets, a permanent Golden image takes over when the boot
-budget runs out or the application image is invalid. See the [update guide](docs/fwu/README.md).
-
-![Firmware update over a radio link](docs/media/firmware-update-over-radio.gif)
-
-## Hardware
-
-NUCLEO-L496ZG is the current MCU reference. Bench tests cover
-parameters, files, commands, events, CAN, housekeeping, and firmware updates.
-See [targets](docs/targets/index.md).
-
-[Project status](docs/status/index.md) records tested configurations and limits.
-
-## Targets
-
-| Target | Board | Architecture | Links | What has been tested |
-| --- | --- | --- | --- | --- |
-| `linux` | `native_sim/native/64` | x86-64 host | KISS over a PTY; optional CAN via SocketCAN | Reference services and optional profiles |
-| `nucleo_l496zg` | STM32 Nucleo L496ZG | Arm Cortex-M4 | KISS on USART3; optional CAN on PD0/PD1 | Reference services and optional profiles |
-| `nucleo_f746zg` | STM32 Nucleo F746ZG | Arm Cortex-M7 | CAN and UART/KISS through profiles | Second CSP node and Golden prototype; software builds only, HIL NOT RUN |
-| `frdm_k64f` | NXP FRDM-K64F | Arm Cortex-M4 | OpenSDA UART console | Shell only; full services deferred to 2.0 |
-| `rpi_pico_w` | Raspberry Pi Pico W | Arm Cortex-M0+ | USB CDC ACM console | Core services, UART0 CSP and persistent LittleFS; recorded software build success, service HIL NOT RUN |
-
-### Identifying a board
-
-The ID is shown by `status` and
-`version`, and the ground can read it with `param get <node> board_hw_id`:
+At the flight prompt, set the alarm to 80 °C in thousandths of a degree.
+Report 0 reads the temperature, validity flag and alarm threshold from table 51.
 
 ```text
-@BOOT sw=v1.0.1 board=nucleo_l496zg/stm32l496xx unit=203037324d46500c0010001f ...
+temp status
+param set temp_alarm_mc 80000
+hk define 0 51:0 51:16 51:24
+hk collect 0
+hk get 0
 ```
 
-![A ground node talking to three boards over CAN and radio](docs/media/multi-board-can.gif)
+### 3. Read the report from the ground
 
-Here a ground node talks to an STM32 and a Kinetis over CAN, and to an RP2040
-over a UHF radio.
-
-## Mission control
-
-[Yamcs](https://yamcs.org/) records housekeeping telemetry. The
-[kfsw-yamcs](https://github.com/dgonzalez97/kfsw-yamcs) configuration is a
-submodule under `ground-station/yamcs`:
+In a second terminal at the workspace root, substitute your `uart_1` path.
 
 ```bash
-cd ground-station/yamcs
-./mvnw yamcs:run
+./k-fsw/tools/kfsw-linux hk --device /dev/pts/7 --node 1 --once --yamcs none
 ```
 
-The host bridge pulls housekeeping samples over CSP and forwards them to Yamcs.
-Report definitions generate both the node configuration and the mission database.
-Configure housekeeping through K-FSW commands.
+The last nine bytes should match the payload from `hk get 0`,
+`800000000000013880`.
 
-The [ground guide](docs/ground/index.md) has a working demo.
+| Temperature | Valid | Alarm threshold |
+| --- | --- | --- |
+| `80000000` | `00` | `00013880` |
+| Sensor unavailable | Discard this reading | 80 °C |
 
-## Testing
+The ground can still read the threshold when the sensor is absent. Press
+Ctrl-C in the first terminal to discard the simulated flash. Next, [try an
+invalid threshold](docs/getting-started/index.md#trace-a-temperature-setting-into-housekeeping)
+or [plot a report in Yamcs](docs/ground/index.md#telemetry-in-yamcs).
 
-CI builds Linux and NUCLEO and runs unit, integration, Robot, memory, quality,
-and documentation checks. From the workspace root:
+## Add a payload
+
+Start with the [temperature module](https://github.com/dgonzalez97/kfsw-modules/tree/develop/temperature-sensor-example).
+[Adapt its Zephyr sensor interface, table and command](docs/getting-started/index.md#add-a-module).
+Use the [module tests](https://github.com/dgonzalez97/kfsw-modules/tree/develop/tests/temperature_sensor_example)
+to check that the ground interface stays the same when you connect a real sensor.
+
+To explore the options, run `./k-fsw/tools/kfsw-linux build` for the default
+image, then `.venv/bin/west build -t menuconfig -d build/linux`. Press `/` and search
+for `^KFSW_TEMP_EXAMPLE$`. Save the [settings you want to share](docs/zephyr/index.md)
+in a profile so everyone on the team can build the same image.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/menuconfig-dark.gif">
+  <img src="docs/media/menuconfig.gif" alt="In menuconfig, search for KFSW_TEMP_EXAMPLE, press y and inspect the default 85 °C alarm.">
+</picture>
+
+## Test before you flash
+
+Use the default Linux build from the previous step. These [Robot Framework
+tests](tests/README.md#robot-framework) check readiness and the restart
+counter without connecting to a board.
 
 ```bash
-./k-fsw/tools/ci/all.sh
+git -C k-fsw submodule update --init --recursive tests/platform/robot-terminal-runner
+.venv/bin/python -m pip install -r k-fsw/tests/hil/requirements.txt
+./k-fsw/tests/hil/run.sh -s Boot -i software
 ```
 
-Bench tests cover CAN, radio, parameters and firmware updates. Robot drives
-the console and records the results; hardware cases are excluded from CI.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/hardware-test-robot-dark.gif">
+  <img src="docs/media/hardware-test-robot.gif" alt="Robot passes both hosted boot checks. The restart counter advances from 1 to 2.">
+</picture>
 
-[Test commands and bench setup](docs/testing/index.md) |
-[Coverage](https://dgonzalez97.github.io/k-fsw/main/coverage/)
+**Linux and NUCLEO-L496ZG are the 2.0 reference targets.** Review the
+[board profiles](docs/targets/index.md) and [preview a bench run](docs/testing/index.md#plan-a-robot-run-offline)
+before connecting hardware. Physical tests can replace firmware or erase
+settings. Check timing, memory margins and recovery on your mission hardware.
 
-![Hardware test suite running](docs/media/hardware-test-robot.gif)
+<details>
+<summary>More terminal demos and source repositories</summary>
 
-![Robot report from a physical run](docs/media/hil-robot-report.png)
+[Terminal demos](docs/media/README.md) show how a node rejects a bad setting
+and how a file survives a restart. The gallery also includes three archived
+bench recordings.
 
-## Development
+The [west manifest](west.yml) pins [modules](https://github.com/dgonzalez97/kfsw-modules),
+[services](https://github.com/dgonzalez97/kfsw-services),
+[communications](https://github.com/dgonzalez97/kfsw-comms) and
+[platform support](https://github.com/dgonzalez97/kfsw-platform).
 
-Check the [contribution guide](docs/development/index.md).
+</details>
 
-## License
-
-Licensed under [Apache 2.0](LICENSE). Third-party dependencies retain their
-own licences.
+[Documentation](https://dgonzalez97.github.io/k-fsw/) · [Software CI](https://github.com/dgonzalez97/k-fsw/actions/workflows/ci.yml) · [Contributing](docs/development/index.md) · [Apache 2.0](LICENSE)

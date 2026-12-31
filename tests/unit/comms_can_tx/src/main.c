@@ -44,6 +44,7 @@ static unsigned int context_frees;
 static bool retain_context;
 static int sender_result;
 static int64_t sender_elapsed_ms;
+static unsigned int pings;
 
 K_SEM_DEFINE(frame_queued, 0, 1);
 K_THREAD_STACK_DEFINE(sender_stack, 2048);
@@ -51,6 +52,15 @@ static struct k_thread sender_thread;
 
 extern int __real_z_impl_k_thread_join(struct k_thread *thread, k_timeout_t timeout);
 extern void __real_k_free(void *memory);
+
+int __wrap_kfsw_csp_ping(uint16_t node, uint32_t timeout_ms, size_t size, uint32_t *round_trip_us)
+{
+	ARG_UNUSED(timeout_ms);
+	ARG_UNUSED(size);
+	pings++;
+	*round_trip_us = 100U;
+	return node == REMOTE_NODE ? CSP_ERR_NONE : CSP_ERR_INVAL;
+}
 
 int __wrap_z_impl_k_thread_join(struct k_thread *thread, k_timeout_t timeout)
 {
@@ -150,6 +160,31 @@ static int send_packet(csp_iface_t *iface, int64_t *elapsed_ms)
 		csp_buffer_free(packet);
 	}
 	return result;
+}
+
+ZTEST(comms_can_tx, test_peer_ping_requires_a_single_can_path)
+{
+	struct kfsw_can_test_result result;
+	csp_iface_t *iface = can_interface();
+	const uint16_t prefix = iface->netmask;
+	int broadcast;
+
+	zassert_ok(kfsw_csp_start());
+	zassert_equal(kfsw_can_test_peer(CONFIG_KFSW_CSP_ADDRESS, 50U, &result), CSP_ERR_NOTSUP);
+	zassert_equal(kfsw_can_test_peer(0U, 50U, &result), CSP_ERR_INVAL);
+	zassert_equal(kfsw_can_test_peer(KFSW_CSP_BROADCAST_ADDRESS, 50U, &result), CSP_ERR_INVAL);
+	/* With four host bits, node 15 is the broadcast for local node 7. */
+	iface->netmask = KFSW_CSP_HOST_BITS - 4U;
+	broadcast = kfsw_can_test_peer(15U, 50U, &result);
+	iface->netmask = prefix;
+	zassert_equal(broadcast, CSP_ERR_INVAL);
+	zassert_equal(kfsw_can_test_peer(34U, 50U, &result), CSP_ERR_NOTSUP, "two static links");
+	zassert_equal(kfsw_can_test_peer(41U, 50U, &result), CSP_ERR_NOTSUP, "connected subnet");
+	zassert_equal(pings, 0U);
+	zassert_ok(kfsw_can_test_peer(REMOTE_NODE, 50U, &result));
+	zassert_equal(pings, 1U);
+	zassert_equal(result.peer, REMOTE_NODE);
+	zassert_equal(result.round_trip_us, 100U);
 }
 
 ZTEST(comms_can_tx, test_a_frame_that_is_never_acknowledged_does_not_hold_the_sender)
@@ -384,8 +419,18 @@ static void can_tx_after(void *fixture)
 	zassert_ok(send_packet(can_interface(), &elapsed_ms));
 }
 
+static int refuse_timing_once(const struct device *device, const struct can_timing *timing)
+{
+	ARG_UNUSED(device);
+	ARG_UNUSED(timing);
+	fake_can_set_timing_fake.custom_fake = NULL;
+	return -ENOTSUP;
+}
+
 static void *can_tx_setup(void)
 {
+	static csp_iface_t subnet = {
+		.name = "OTHER", .addr = 40U, .netmask = KFSW_CSP_HOST_BITS - 2U};
 	const struct kfsw_param_definition_set *const sets[] = {&kfsw_board_param_definitions};
 	struct kfsw_can_info info;
 
@@ -395,9 +440,17 @@ static void *can_tx_setup(void)
 	zassert_equal(info.bitrate, KFSW_CAN_BITRATE_250K);
 	zassert_ok(kfsw_csp_init());
 	zassert_ok(kfsw_can_set_bitrate(KFSW_CAN_BITRATE_500K));
+	csp_iflist_add(&subnet);
+	zassert_ok(kfsw_csp_route_table_apply("33 CAN,34 OTHER,34 CAN,41 CAN"));
 	zassert_equal(fake_can_stop_fake.call_count, 1U);
 	kfsw_can_get_info(&info);
 	zassert_true(info.ready);
+	zassert_equal(info.bitrate, KFSW_CAN_BITRATE_500K);
+	/* A controller that cannot make the new bitrate keeps the old one. */
+	fake_can_set_timing_fake.custom_fake = refuse_timing_once;
+	zassert_not_ok(kfsw_can_set_bitrate(KFSW_CAN_BITRATE_800K));
+	kfsw_can_get_info(&info);
+	zassert_true(info.ready, "a refused bitrate took the interface away");
 	zassert_equal(info.bitrate, KFSW_CAN_BITRATE_500K);
 	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
 	return NULL;

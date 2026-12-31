@@ -7,6 +7,9 @@
 Keep one responsibility per branch, with the tests and docs that change
 needs. Save existing work before updating any repository.
 
+Before switching branches or updating Zephyr, follow the patch removal
+steps in @ref update_workspace. Keep any local dependency edits separate.
+
 From the workspace root:
 
 ```bash
@@ -314,8 +317,17 @@ Without them that case is skipped and reported as NOT RUN.
 ## Release builds
 
 `tools/release.py` checks the source and signing inputs, builds twice, and
-compares the unsigned application payloads. It verifies both signatures and
-the bootloader's trust key. It does not create a tag or publish artifacts.
+compares the unsigned application payloads. For each application build it
+verifies the compiler, signature, version and bootloader trust key. It repeats
+these checks on the L496 recovery image before copying it into the bundle.
+A missing L496 recovery profile fails the build. Other targets have no
+recovery image in this bundle. The command creates no tag and publishes
+no artifacts.
+
+Use `tools/release.py freeze` to record the active west checkouts. For projects
+pinned to full commit IDs, both freeze and validation require the declared
+revision. For tags and branches, verify the intended commit before freezing.
+The input check compares every checkout with its recorded commit.
 
 Use the MCUboot profiles in @ref firmware_update, then set:
 

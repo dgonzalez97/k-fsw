@@ -21,3 +21,4 @@ project(kfsw_comms_csp_route_tests LANGUAGES C)
 
 target_sources(app PRIVATE src/main.c)
 target_link_libraries(app PRIVATE kfsw::comms)
+zephyr_link_libraries(-Wl,--wrap=csp_rtable_load)

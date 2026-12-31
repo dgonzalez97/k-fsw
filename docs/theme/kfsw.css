@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  /* Terminal colours used in docs/media/*.gif. */
+  /* Manual navigation and code blocks. */
   --kfsw-navy: #294c69;
   --kfsw-teal: #43a0b2;
   --kfsw-link: #25677a;

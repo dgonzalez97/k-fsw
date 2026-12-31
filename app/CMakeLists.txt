@@ -41,6 +41,20 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
 project(kfsw LANGUAGES C)
 
+function(kfsw_check_storage KFSW_STORAGE_BACKEND)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${ZEPHYR_BASE}/VERSION"
+        "${ZEPHYR_BASE}/subsys/kvss/${KFSW_STORAGE_BACKEND}/${KFSW_STORAGE_BACKEND}.c"
+    )
+    include("${KFSW_REPO_ROOT}/cmake/verify-storage.cmake")
+endfunction()
+
+if(CONFIG_KFSW_STORAGE_ZMS)
+    kfsw_check_storage(zms)
+elseif(CONFIG_KFSW_BOOT_STORE)
+    kfsw_check_storage(nvs)
+endif()
+
 target_compile_options(app PRIVATE "$<$<COMPILE_LANGUAGE:C>:-Wextra;-Werror>")
 
 if(NOT CONFIG_KFSW_FWU_STANDARD AND NOT CONFIG_KFSW_FWU_LITE)
@@ -65,7 +79,9 @@ endif()
 
 target_sources(app PRIVATE
     src/main.c
+    src/startup_monitors.c
 )
+target_sources_ifdef(CONFIG_KFSW_CSP app PRIVATE src/startup_network.c)
 
 if(CONFIG_KFSW_HIL_PROBES)
     target_sources(app PRIVATE ../tests/hil/fwu/probes.c)

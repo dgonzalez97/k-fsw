@@ -4,6 +4,8 @@ set -Eeuo pipefail
 KFSW_CI_BUILD_TOOL="$(readlink -f "${BASH_SOURCE[0]}")"
 KFSW_CI_DIR="$(dirname "$KFSW_CI_BUILD_TOOL")"
 KFSW_TOOLS_DIR="$(dirname "$KFSW_CI_DIR")"
+# Pristine builds must never erase an inherited profile directory.
+unset KFSW_BUILD_DIR
 
 default_targets=(
 	linux

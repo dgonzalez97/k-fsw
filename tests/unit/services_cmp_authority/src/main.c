@@ -19,6 +19,7 @@ static K_SEM_DEFINE(barrier, 0, 1);
 static unsigned int replies;
 static unsigned int writes;
 static int64_t seconds = 1800000000;
+static int set_result;
 static csp_iface_t incoming = {.addr = CONFIG_KFSW_CSP_ADDRESS, .netmask = 14};
 
 void __wrap_csp_clock_get_time(csp_timestamp_t *time)
@@ -29,9 +30,11 @@ void __wrap_csp_clock_get_time(csp_timestamp_t *time)
 
 int __wrap_csp_clock_set_time(const csp_timestamp_t *time)
 {
-	seconds = time->tv_sec;
 	writes++;
-	return CSP_ERR_NONE;
+	if (set_result == CSP_ERR_NONE) {
+		seconds = time->tv_sec;
+	}
+	return set_result;
 }
 
 void __wrap_csp_sendto_reply(const csp_packet_t *request, csp_packet_t *reply, uint32_t opts)
@@ -167,7 +170,52 @@ ZTEST(cmp_authority, test_malformed_management_requests_have_no_effect)
 	}
 	message.type = CSP_CMP_REPLY;
 	exchange(16, "CAN", &message, sizeof(message), false);
+	message.type = CSP_CMP_REQUEST;
+	sys_put_be32(NSEC_PER_SEC, (uint8_t *)&message.clock.tv_nsec);
+	exchange(16, "CAN", &message, sizeof(message), false);
+	sys_put_be32(NSEC_PER_SEC - 1U, (uint8_t *)&message.clock.tv_nsec);
+	sys_put_be32(INT32_MAX + 1U, (uint8_t *)&message.clock.tv_sec);
+	exchange(16, "CAN", &message, sizeof(message), false);
 	zassert_equal(writes, before);
+	sys_put_be32(INT32_MAX, (uint8_t *)&message.clock.tv_sec);
+	exchange(16, "CAN", &message, sizeof(message), !NO_POLICY);
+	zassert_equal(writes, before + !NO_POLICY);
+}
+
+ZTEST(cmp_authority, test_local_clock_rejects_bad_times_and_reports_set_errors)
+{
+	struct kfsw_csp_clock local = {.seconds = -1};
+	unsigned int before = writes;
+
+	zassert_equal(kfsw_csp_clock_set(&local), -EINVAL);
+	local.seconds = INT32_MAX;
+	local.nanoseconds = NSEC_PER_SEC;
+	zassert_equal(kfsw_csp_clock_set(&local), -EINVAL);
+	zassert_equal(writes, before);
+	local.nanoseconds--;
+	zassert_ok(kfsw_csp_clock_set(&local));
+	zassert_equal(seconds, INT32_MAX);
+	set_result = CSP_ERR_INVAL;
+	zassert_equal(kfsw_csp_clock_set(&local), -EINVAL);
+	set_result = CSP_ERR_NOTSUP;
+	zassert_equal(kfsw_csp_clock_set(&local), -ENOTSUP);
+	set_result = CSP_ERR_DRIVER;
+	zassert_equal(kfsw_csp_clock_set(&local), -EIO);
+	set_result = CSP_ERR_NONE;
+}
+
+ZTEST(cmp_authority, test_local_clock_outside_the_public_range_reads_as_unset)
+{
+	struct kfsw_csp_clock local;
+
+	seconds = INT32_MAX;
+	kfsw_csp_clock_get(&local);
+	zassert_equal(local.seconds, INT32_MAX);
+	seconds++;
+	kfsw_csp_clock_get(&local);
+	zassert_equal(local.seconds, 0);
+	zassert_equal(local.nanoseconds, 0U);
+	zassert_false(kfsw_csp_clock_is_set(&local));
 }
 
 ZTEST_SUITE(cmp_authority, NULL, setup, NULL, NULL, NULL);

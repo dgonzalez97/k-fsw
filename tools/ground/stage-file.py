@@ -2,15 +2,16 @@
 """Stage a host file in a stopped native_sim node's LittleFS partition.
 
 The flash geometry must match the node's devicetree. A partition that already
-holds a filesystem is added to, not replaced: staging a second file used to
-discard the first one silently, which is a slow way to debug a test.
+holds a filesystem is added to, not replaced. Only an erased partition is
+formatted: one that holds data and does not mount is refused, because the
+geometry given here is then the likelier mistake.
 """
 
 import argparse
 import pathlib
 import sys
 
-from littlefs import LittleFS
+from littlefs import LittleFS, LittleFSError
 
 
 def main() -> int:
@@ -47,8 +48,11 @@ def main() -> int:
     # The backing file covers the whole simulated device, so it is padded to
     # full size and the partition is read out of it at its own offset.
     existing = flash.read_bytes() if flash.exists() else b""
-    contents = bytearray(b"\xff" * flash_size)
-    contents[: len(existing)] = existing[:flash_size]
+    if len(existing) > flash_size or offset + size > flash_size:
+        print(f"{flash} has {len(existing)} bytes and the partition ends at "
+              f"{offset + size}; --flash-size is {flash_size}", file=sys.stderr)
+        return 1
+    contents = bytearray(existing.ljust(flash_size, b"\xff"))
 
     filesystem = LittleFS(
         block_size=block_size,
@@ -62,7 +66,11 @@ def main() -> int:
     filesystem.context.buffer = bytearray(contents[offset : offset + size])
     try:
         filesystem.mount()
-    except Exception:
+    except LittleFSError as error:
+        if contents[offset : offset + size].strip(b"\xff"):
+            print(f"{flash} holds data at 0x{offset:x} that does not mount: {error}",
+                  file=sys.stderr)
+            return 1
         filesystem.format()
         filesystem.mount()
 
@@ -74,7 +82,7 @@ def main() -> int:
             built = f"{built}/{part}" if built else part
             try:
                 filesystem.mkdir(built)
-            except Exception:
+            except FileExistsError:
                 pass
 
     with filesystem.open(destination, "wb") as handle:

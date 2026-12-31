@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Check resource-report denominators and missing-evidence behavior."""
 
+import hashlib
 import importlib.util
+from io import BytesIO
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -15,6 +18,25 @@ REPO = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('metrics', REPO / 'tools/ci/metrics.py')
 metrics = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(metrics)
+
+
+def router_image(bits=64, writable=True, kind=2):
+    """Reuse the profile fixture, marking its data section writable for stacks."""
+    from elftools.elf.constants import SH_FLAGS
+    from elftools.elf.elffile import ELFFile
+
+    def router(symbols, memory):
+        size = 2112 if bits == 32 else 2048
+        symbols[:] = [('_k_thread_stack_kfsw_csp_router_thread', 0x10000, size)]
+
+    elf_image = runpy.run_path(str(REPO / 'tests/profile-config-test.py'))['elf_image']
+    raw = bytearray(elf_image((100,), bits=bits, edit=router, kind=kind))
+    if writable:
+        elf = ELFFile(BytesIO(raw))
+        # Both little-endian fixture widths put sh_flags eight bytes into the header.
+        index = elf.get_section_index('.data')
+        raw[elf['e_shoff'] + index * elf['e_shentsize'] + 8] |= SH_FLAGS.SHF_WRITE
+    return bytes(raw)
 
 
 class Metrics(unittest.TestCase):
@@ -107,11 +129,144 @@ class Metrics(unittest.TestCase):
                    '--output', str(output)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(output.read_text())['schema'], 1)
+        report = json.loads(output.read_text())
+        self.assertEqual(report['schema'], 1)
+        self.assertNotIn('stack_reservations', report)
         (self.root / 'kfsw-platform/sample.c').unlink()
         result = subprocess.run(command, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 1)
         self.assertIn('no source files', result.stderr)
+
+    @unittest.skipUnless(importlib.util.find_spec('elftools'), 'workspace ELF reader required')
+    def test_stack_image_cli_reads_both_widths_without_executing_firmware(self):
+        output = self.root / 'report.json'
+        command = [sys.executable, str(REPO / 'tools/ci/metrics.py'),
+                   '--workspace', str(self.root), '--output', str(output)]
+        for bits, target, filename in ((32, 'nucleo_l496zg', 'zephyr.elf'),
+                                       (64, 'native_sim/native/64', 'zephyr.exe')):
+            image = self.root / str(bits) / filename
+            image.parent.mkdir()
+            image.with_name('.config').write_text(
+                f'CONFIG_BOARD_TARGET="{target}"\nCONFIG_KFSW_CSP_ROUTER_STACK_SIZE=2048\n')
+
+            image.write_bytes(router_image(bits))
+            command.extend(['--stack-image', str(image)])
+        result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reports = json.loads(output.read_text())['stack_reservations']
+        self.assertEqual([row['reserved_bytes'] for row in reports], [2112, 2048])
+        self.assertEqual([row['target'] for row in reports], ['nucleo_l496zg', 'native_sim/native/64'])
+        self.assertEqual([row['stacks'][0]['requested_bytes'] for row in reports], [2048, 2048])
+        image.write_bytes(router_image(writable=False))
+        readonly = metrics.stack_report(image)
+        self.assertIsNone(readonly['reserved_bytes'])
+        self.assertEqual(readonly['stacks'][0]['reason'], 'missing stack symbol')
+        image.write_bytes(router_image(kind=1))
+        with self.assertRaisesRegex(ValueError, 'not a linked image'):
+            metrics.stack_report(image)
+        image.write_bytes(b'bad image')
+        with self.assertRaisesRegex(ValueError, 'invalid ELF'):
+            metrics.stack_report(image)
+
+    @unittest.skipUnless(importlib.util.find_spec('elftools'), 'workspace ELF reader required')
+    def test_hashes_identify_parsed_inputs_even_if_paths_are_replaced(self):
+        image, config = self.root / 'zephyr.exe', self.root / '.config'
+        binary = router_image()
+        settings = b'CONFIG_KFSW_CSP_ROUTER_STACK_SIZE=2048\n'
+        image.write_bytes(binary)
+        config.write_bytes(settings)
+        original = metrics.stack_reservations
+
+        def replace_files(values, objects):
+            image.write_bytes(b'new build')
+            config.write_text('CONFIG_KFSW_CSP_ROUTER_STACK_SIZE=4096\n')
+            return original(values, objects)
+
+        with patch.object(metrics, 'stack_reservations', replace_files):
+            report = metrics.stack_report(image)
+        self.assertEqual(report['reserved_bytes'], 2048)
+        self.assertEqual(report['image_sha256'], hashlib.sha256(binary).hexdigest())
+        self.assertEqual(report['config_sha256'], hashlib.sha256(settings).hexdigest())
+
+
+class StackReservations(unittest.TestCase):
+    router = '_k_thread_stack_kfsw_csp_router_thread'
+    config = {'CONFIG_KFSW_CSP_ROUTER_STACK_SIZE': '2048',
+              'CONFIG_KFSW_HEALTH_SUPERVISOR_STACK_SIZE': '1536'}
+
+    def test_explicit_and_generated_stacks_follow_enabled_services(self):
+        config = {**self.config, 'CONFIG_KFSW_REMEXEC': 'y', 'CONFIG_SHELL_STACK_SIZE': '3072'}
+        objects = [('health_stack', 0x1000, 1600), ('remexec_shell_stack', 0x2000, 3136),
+                   (self.router, 0x3000, 2112), ('z_main_stack', 0x4000, 4096)]
+        report = metrics.stack_reservations(config, objects)
+        self.assertEqual(report['reserved_bytes'], 6848)
+        self.assertEqual(report['coverage']['numerator'], 3)
+        self.assertEqual(report['coverage']['denominator'], 3)
+        self.assertEqual({row['service'] for row in report['stacks']},
+                         {'csp_router', 'health_supervisor', 'remexec_shell'})
+        del config['CONFIG_KFSW_HEALTH_SUPERVISOR_STACK_SIZE']
+        report = metrics.stack_reservations(config, objects[1:])
+        self.assertEqual(report['reserved_bytes'], 5248)
+
+    def test_aliases_count_once_and_partial_overlap_withholds_total(self):
+        router = (self.router, 0x1000, 2112)
+        report = metrics.stack_reservations(self.config, [router, ('health_stack', 0x1000, 2112)])
+        self.assertEqual(report['reserved_bytes'], 2112)
+        report = metrics.stack_reservations(self.config, [router, ('health_stack', 0x1100, 1600)])
+        self.assertIsNone(report['reserved_bytes'])
+        self.assertIn('overlap', report['reason'])
+
+    def test_incomplete_mapping_preserves_good_rows_and_withholds_total(self):
+        good = [(self.router, 0x1000, 2112)]
+        for other in ([], [('health_stack', 0x2000, 0)], [('health_stack', 0x2000, 512)],
+                      [('health_stack', 0x2000, 1600), ('health_stack', 0x3000, 1600)],
+                      [('health_stack', 0x2000, 1600), ('_k_thread_stack_kfsw_new', 0x3000, 64)]):
+            with self.subTest(other=other):
+                report = metrics.stack_reservations(self.config, good + other)
+                self.assertIsNone(report['reserved_bytes'])
+                self.assertLess(report['coverage']['numerator'], report['coverage']['denominator'])
+                by_name = {row['symbol']: row for row in report['stacks']}
+                self.assertEqual(by_name[self.router]['reserved_bytes'], 2112)
+                self.assertTrue(any('reason' in row for row in by_name.values()))
+        self.assertIsNone(metrics.stack_reservations({}, [])['reserved_bytes'])
+
+    def test_can_receiver_array_includes_each_configured_thread(self):
+        config = {'CONFIG_KFSW_CSP_CAN': 'y', 'CONFIG_CSP_CAN_RX_THREAD_NUM': '2',
+                  'CONFIG_CSP_CAN_RX_THREAD_STACK_SIZE': '512'}
+        objects = [('rx_stack', 0x2000, 1152)]
+        report = metrics.stack_reservations(config, objects)
+        self.assertEqual(report['reserved_bytes'], 1152)
+        row, = report['stacks']
+        self.assertEqual((row['service'], row['requested_bytes']), ('csp_can_rx', 1024))
+        for key in ('CONFIG_CSP_CAN_RX_THREAD_NUM', 'CONFIG_CSP_CAN_RX_THREAD_STACK_SIZE'):
+            for value in ('0', '-1', 'n', ''):
+                with self.subTest(key=key, value=value):
+                    report = metrics.stack_reservations({**config, key: value}, objects)
+                    self.assertIsNone(report['reserved_bytes'])
+                    self.assertEqual(report['stacks'][0]['reason'], 'unknown stack request')
+        short = metrics.stack_reservations(config, [('rx_stack', 0x2000, 576)])
+        self.assertIsNone(short['reserved_bytes'])
+
+    def test_can_and_zmq_receiver_symbols_are_not_interchangeable(self):
+        config = {'CONFIG_KFSW_CSP_ZMQ': 'y'}
+        objects = [('rx_stack', 0x1000, 4096)]
+        self.assertEqual(metrics.stack_reservations(config, objects)['reserved_bytes'], 4096)
+        config.update(CONFIG_KFSW_CSP_CAN='y', CONFIG_CSP_CAN_RX_THREAD_NUM='1',
+                      CONFIG_CSP_CAN_RX_THREAD_STACK_SIZE='512')
+        for linked in (objects, objects + [('rx_stack', 0x3000, 576)]):
+            report = metrics.stack_reservations(config, linked)
+            self.assertIsNone(report['reserved_bytes'])
+            self.assertEqual(report['coverage']['denominator'], 2)
+            self.assertTrue(all(row['reason'] == 'ambiguous stack symbol'
+                                for row in report['stacks']))
+
+    def test_two_services_sharing_a_local_name_are_ambiguous(self):
+        config = {'CONFIG_KFSW_TEMP_EXAMPLE_STACK_SIZE': '1536',
+                  'CONFIG_KFSW_SENSOR_WORKQUEUE_STACK_SIZE': '1536'}
+        report = metrics.stack_reservations(config, [('sensor_stack', 0x1000, 1536)])
+        self.assertIsNone(report['reserved_bytes'])
+        self.assertEqual(report['coverage']['numerator'], 0)
+        self.assertEqual(report['coverage']['denominator'], 2)
 
 
 if __name__ == '__main__':

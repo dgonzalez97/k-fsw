@@ -4,6 +4,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import tempfile
@@ -14,7 +15,12 @@ args = parser.parse_args()
 build = args.build.resolve()
 if "CONFIG_KFSW_FWU_RECOVERY=y" not in (build / "zephyr/.config").read_text():
     parser.error("build must enable CONFIG_KFSW_FWU_RECOVERY")
-entries = json.loads((build / "compile_commands.json").read_text())
+commands = build / "compile_commands.json"
+if not commands.is_file() or not (build / "zephyr/zephyr.exe").is_file():
+    parser.error("recovery needs compile_commands.json and zephyr/zephyr.exe. "
+                 "Rerun tools/ci/unit.sh -s kfsw.services.fwu.recovery without "
+                 "--runtime-artifact-cleanup or use tools/ci/compact.sh unit")
+entries = json.loads(commands.read_text())
 entry = next(item for item in entries if item["file"].endswith("/src/fwu/fwu.c"))
 command = shlex.split(entry["command"])
 
@@ -55,14 +61,17 @@ with tempfile.TemporaryDirectory(prefix="kfsw-recovery-") as temporary:
     executable = build / "zephyr/zephyr.exe"
     def run(test, *extra):
         result = subprocess.run([str(executable), f"-flash={flash}", f"-test={test}", *extra],
-                                capture_output=True, text=True, check=False)
+                                capture_output=True, text=True, check=False, timeout=30)
         name = test.split("::")[1]
+        log = result.stdout + "\n" + result.stderr
         if (result.returncode != 0 or "PROJECT EXECUTION SUCCESSFUL" not in result.stdout
-                or f"PASS - {name}" not in result.stdout):
-            raise SystemExit(f"{test}: {result.stdout}\n{result.stderr}")
+                or f"PASS - {name} " not in result.stdout
+                or re.search(r"ERROR: (AddressSanitizer|LeakSanitizer):|runtime error:", log)):
+            raise SystemExit(f"{test}: {log}")
         with flash.open("rb") as stream:
             stream.seek(0xc000)
-            assert stream.read(4096) == bytes((index * 31 + 7) & 255 for index in range(4096))
+            if stream.read(4096) != bytes((index * 31 + 7) & 255 for index in range(4096)):
+                raise SystemExit(f"{test}: partial image differs at offset 0xc000")
         print(f"{test}: PASS, exit 0, 4096 partial bytes persisted")
 
     run("services_fwu::test_interruption_leaves_partial_image")

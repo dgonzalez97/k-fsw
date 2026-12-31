@@ -22,8 +22,9 @@ CSP Benchmark Validates Linux Echo Replies
 
 CSP Benchmark Validates Bench Echo Replies
     [Tags]    physical    diagnostics    csp    iperf    needs-nucleo
-    Skip If    not $IPERF_TOOL or not $IPERF_DEVICE
+    Skip If    not os.path.isfile($IPERF_TOOL) or not os.access($IPERF_TOOL, os.X_OK) or not os.path.exists($IPERF_DEVICE)
     ...    Set KFSW_CSP_IPERF_TEST_BINARY and KFSW_DIAGNOSTICS_KISS explicitly.
+    Remove Directory    ${OUTPUT DIR}/iperf-bench    recursive=True
     ${result}=    Run Process
     ...    ${KFSW_PYTHON}    ${KFSW_REPO_DIR}/tests/csp-iperf-smoke.py
     ...    --device    ${IPERF_DEVICE}    --baud    ${IPERF_BAUD}

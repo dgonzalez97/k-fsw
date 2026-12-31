@@ -52,9 +52,14 @@ expect() {
 
 trap cleanup EXIT
 
-if [[ ! -x "$executable" ]]; then
-	echo "TABLE FILE: building KFSW-Linux"
-	"$KFSW_ROOT/k-fsw/tools/build.sh" linux
+if [[ ! -x "$executable" ]] ||
+	! grep -qx 'CONFIG_KFSW_PARAM_TEST_DEFINITIONS=y' "$KFSW_BUILD_DIR/zephyr/.config"; then
+	# Keep the normal image intact when it lacks the test definitions.
+	export KFSW_BUILD_DIR="$KFSW_BUILD_DIR-table-fixture"
+	executable="$KFSW_BUILD_DIR/zephyr/zephyr.exe"
+	echo "TABLE FILE: building KFSW-Linux with table 24 in $KFSW_BUILD_DIR"
+	KFSW_EXTRA_CONF_FILE="${KFSW_EXTRA_CONF_FILE:+$KFSW_EXTRA_CONF_FILE;}$KFSW_REPO_DIR/tests/config/param-fixtures.conf" \
+		"$KFSW_REPO_DIR/tools/build.sh" linux
 fi
 
 # The file is written from the compiled defaults, then the live value is moved
@@ -110,5 +115,28 @@ expect "$work_dir/refuse.log" 'Table file refused, nothing applied' \
 	"a file that is not a table was not refused"
 expect "$work_dir/refuse.log" 'test_u32 = 1234' \
 	"a refused file changed a value"
+
+# FBO has one writable value. Each of the boot settings needs its own file.
+run_kfsw "$work_dir/callbacks.log" yes \
+	'param set fbo_sched_latency_s 300' \
+	"table dump 34 $table_path" \
+	"table dump 32 $table_path" \
+	"table dump 37 $table_path" \
+	'param set fbo_sched_latency_s 600' \
+	'param get fbo_sched_latency_s' \
+	"table load $table_path" \
+	'param get fbo_sched_latency_s'
+expect "$work_dir/callbacks.log" 'Skipped 3 values that each need a separate file' \
+	"the boot dump did not report all omitted callbacks"
+expect "$work_dir/callbacks.log" 'no writable parameters' \
+	"the read-only table was not reported"
+expect "$work_dir/callbacks.log" 'Table 34 loaded, 1 entries' \
+	"the refused dumps did not preserve the single FBO setting"
+# Both set and get report the scheduler's live value.
+mapfile -t latencies < <(
+	grep -oE 'fbo_sched_latency_s = [0-9]+' "$work_dir/callbacks.log" | cut -d ' ' -f 3
+)
+[[ "${latencies[*]}" == '300 600 600 300' ]] ||
+	fail "the scheduler did not restore the dumped latency on load"
 
 echo "TABLE FILE RESULT: PASS"

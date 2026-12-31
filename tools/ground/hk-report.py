@@ -38,15 +38,42 @@ TYPES = {
 FLOAT_TYPES = {"float": 32, "double": 64}
 
 
-def load(path):
-    report = yaml.safe_load(Path(path).read_text())
-    for key in ("report", "node", "name", "entries"):
-        if key not in report:
-            raise SystemExit(f"{path}: missing '{key}'")
-    for entry in report["entries"]:
+def check_number(path, fields, key, low, high):
+    value = fields.get(key)
+    if type(value) is not int or not low <= value <= high:
+        raise SystemExit(f"{path}: {key} must be an integer in {low}..{high}")
+
+
+def has_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def load(path, csp_version=2):
+    try:
+        report = yaml.safe_load(Path(path).read_text())
+    except (OSError, yaml.YAMLError) as error:
+        raise SystemExit(f"{path}: {error}") from error
+    if not isinstance(report, dict) or not has_text(report.get("name")):
+        raise SystemExit(f"{path}: expected a named report")
+    # A second number after 'hk define' selects the remote command.
+    check_number(path, report, "report", 0, 15)
+    check_number(path, report, "node", 1, 30 if csp_version == 1 else 16382)
+    entries = report.get("entries")
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 64:
+        raise SystemExit(f"{path}: expected 1..64 entries")
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or not has_text(entry.get("parameter")):
+            raise SystemExit(f"{path}: entry {index} needs a parameter")
+        if "as" in entry and not has_text(entry["as"]):
+            raise SystemExit(f"{path}: entry {index} needs a nonempty alias")
+        check_number(path, entry, "table", 0, 255)
+        check_number(path, entry, "offset", 0, 255)
         kind = entry.get("type")
-        if kind not in TYPES and kind not in FLOAT_TYPES:
+        if not isinstance(kind, str) or (kind not in TYPES and kind not in FLOAT_TYPES):
             raise SystemExit(f"{path}: {entry.get('parameter')} has unsupported type {kind!r}")
+    # CONFIG_KFSW_HK_SAMPLE_BYTES includes the ten-byte sample header.
+    if 10 + payload_bytes(report) > 240:
+        raise SystemExit(f"{path}: sample exceeds 240 bytes")
     return report
 
 
@@ -74,7 +101,8 @@ def cmd_check(report, args):
     An entry whose table or offset doesn't match the node would still decode,
     with the wrong values.
     """
-    # `table_name  0xNN  name  type  mode  value`, columns padded with spaces.
+    # `table  0xNN  name  type  mode  value`, columns padded with spaces. The
+    # node's own listing names the table; a listing over CSP gives its number.
     row = re.compile(r"^(\S+)\s+0x([0-9a-f]{2})\s+(\S+)\s+(\S+)\s")
     seen = {}
     for line in Path(args.capture).read_text().splitlines():
@@ -92,7 +120,9 @@ def cmd_check(report, args):
         if not matches:
             problems.append(f"{name}: the node does not register it")
             continue
-        (_, offset), (_, kind) = matches[0]
+        (table, offset), (_, kind) = matches[0]
+        if table.isdigit() and int(table) != entry["table"]:
+            problems.append(f"{name}: file says table {entry['table']}, node says {table}")
         if offset != entry["offset"]:
             problems.append(f"{name}: file says offset 0x{entry['offset']:02x}, node says 0x{offset:02x}")
         if kind != entry["type"]:
@@ -115,6 +145,9 @@ def integer_type(types, name, bits, signed, unit=None, calibration=None, valid=N
         node = sub(types, "FloatParameterType", name=name, sizeInBits=32)
     else:
         node = sub(types, "IntegerParameterType", name=name, signed="true" if signed else "false")
+        if bits > 32:
+            # XTCE takes 32 bits when none are given, and Yamcs cuts the value to that.
+            node.set("sizeInBits", str(bits))
     units = sub(node, "UnitSet")
     if unit:
         sub(units, "Unit").text = unit
@@ -161,10 +194,14 @@ def build_xtce(reports):
     integer_type(types, "hk_u16_type", 16, False)
     integer_type(types, "hk_seconds_type", 32, False, unit="s")
 
-    flags = sub(types, "BooleanParameterType", name="hk_flags_type",
-                zeroStringValue="complete", oneStringValue="incomplete")
+    # KFSW_HK_FLAG_INCOMPLETE is bit 0 and KFSW_HK_FLAG_CLOCK_UNSET bit 1.
+    flags = sub(types, "EnumeratedParameterType", name="hk_flags_type")
     sub(flags, "UnitSet")
     sub(flags, "IntegerDataEncoding", sizeInBits=8, encoding="unsigned")
+    labels = sub(flags, "EnumerationList")
+    for value, label in enumerate(("complete", "incomplete", "complete, clock unset",
+                                   "incomplete, clock unset")):
+        sub(labels, "Enumeration", value=value, label=label)
 
     header = [
         ("gs_time_ms", "gs_time_type",
@@ -181,7 +218,7 @@ def build_xtce(reports):
         ("hk_entry_count", "hk_u8_type", "Values in this sample."),
         ("hk_flags", "hk_flags_type",
          "Incomplete means at least one value could not be read and was zero-filled. "
-         "The frame does not say which one."),
+         "The frame does not say which one. Clock unset means hk_seconds is zero."),
     ]
     for name, type_ref, description in header:
         parameter = sub(parameters, "Parameter", name=name, parameterTypeRef=type_ref)
@@ -260,6 +297,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("definition", help="report definition under ground-station/reports")
+    parser.add_argument("--csp-version", type=int, choices=(1, 2), default=2,
+                        help="validate node addresses for this link version (default 2)")
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("define", help="print the hk define command for a node")
@@ -271,7 +310,7 @@ def main():
     check.add_argument("capture", help="file holding `param listall` output")
 
     args = parser.parse_args()
-    report = load(args.definition)
+    report = load(args.definition, args.csp_version)
     return {"define": cmd_define, "xtce": cmd_xtce, "check": cmd_check}[args.command](report, args)
 
 

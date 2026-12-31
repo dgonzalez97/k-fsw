@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Ground operator requests over hosted PTY KISS; software evidence only."""
 
+import argparse
 from pathlib import Path
 import re
 import sys
@@ -61,12 +62,60 @@ def check(pair):
     print('  [ok] absent report refused with ENOENT; the link still answers')
 
 
+def check_ftp_replacement(pair):
+    ground = pair.ground_command
+    remote = '/build/replace.bin'
+
+    def upload(source):
+        ground(f'ftp put 1 {source} {remote}', f'FTP put 1 {source} -> {remote}: PASS')
+
+    def readback(source, size, copy):
+        stat = ground(f'ftp stat 1 {remote}', f'FTP stat 1 {remote}')
+        pair.response_should_contain(stat, f'bytes: {size}')
+        ground(f'ftp get 1 {remote} {copy}', f'FTP get 1 {remote} -> {copy}: PASS')
+        ground(f'ftp verify {source} {copy}', f'FTP verify {source} {copy}: PASS')
+
+    def mismatch(first, second):
+        # Hosted Picolibc reports -EILSEQ as -138. Reject open and read errors.
+        ground(f'ftp verify {first} {second}', f'FTP verify {first} {second}: FAIL (-138)')
+
+    ground('ftp generate /build/long.bin 4096', 'FTP generate /build/long.bin: PASS')
+    upload('/build/long.bin')
+    readback('/build/long.bin', 4096, '/build/before.bin')
+
+    # Generated data depends only on offset. Check EOF, then fetch a different
+    # 127-byte slice so truncating the old destination cannot pass as a write.
+    ground('ftp generate /build/prefix.bin 127', 'FTP generate /build/prefix.bin: PASS')
+    mismatch('/build/prefix.bin', '/build/before.bin')
+    sliced = ground(f'ftp get 1 {remote} /build/short.bin 0 1 127',
+                    f'FTP get 1 {remote} -> /build/short.bin: PASS')
+    pair.response_should_contain(sliced, 'bytes: 127')
+    mismatch('/build/short.bin', '/build/prefix.bin')
+    upload('/build/short.bin')
+
+    # Keep the operator and its reference files alive across the receiver reset.
+    offset = pair.flight.send('reboot 1234')
+    pair.flight.wait(r'@BOOT ', offset)
+    pair.reconnect_ground_pair(offset)
+    ground('csp ping 1', 'CSP ping 1: success')
+    readback('/build/short.bin', 127, '/build/after.bin')
+    print('  [ok] shorter FTP replacement survived receiver restart with exact length and bytes')
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--only', choices=('param-and-hk', 'ftp-replacement'))
+    args = parser.parse_args()
+    if not __debug__:
+        raise RuntimeError('Ground reply checks require Python assertions')
     with tempfile.TemporaryDirectory(prefix='kfsw-ground-services.') as directory:
         pair = Ground()
         try:
             pair.open_ground_pair(str(Path(directory) / 'pair'))
-            check(pair)
+            if args.only in (None, 'param-and-hk'):
+                check(pair)
+            if args.only in (None, 'ftp-replacement'):
+                check_ftp_replacement(pair)
         except BaseException:
             print('GROUND SERVICES RESULT: FAIL')
             if hasattr(pair, 'output'):

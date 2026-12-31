@@ -96,9 +96,10 @@ static void report_kiss(void)
 #include <kfsw/comms/can.h>
 #if !CONFIG_ZTEST
 #include <csp/drivers/can_zephyr.h>
-BUILD_ASSERT(CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS >
-		     CSP_CAN_RX_IDLE_WAKE_MS + CONFIG_KFSW_CSP_LIVENESS_PERIOD_MS,
-	     "CAN health deadline must cover an idle wake and a liveness period");
+BUILD_ASSERT(CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS > CSP_CAN_RX_IDLE_WAKE_MS +
+							    CONFIG_KFSW_CSP_LIVENESS_PERIOD_MS +
+							    CONFIG_KFSW_CSP_LIVENESS_TIMEOUT_MS,
+	     "CAN health deadline must cover an idle wake and a full probe cycle");
 #endif
 
 static uint8_t can_handle;
@@ -134,21 +135,7 @@ static void report_can(void)
 }
 #endif
 
-/*
- * The application loop reporting to health only proves the scheduler runs. A
- * node whose router or connection pool has stopped serving still reports, and
- * the watchdog keeps being fed while the ground cannot reach it.
- *
- * This asks the router to carry a packet to this node's own address. It needs no
- * wire and no peer, and it fails when the machinery an operator depends on has
- * stopped, including when another thread is holding a connection it will never
- * release.
- */
-
-/* The probe is the only reason this file is compiled, so a composition that
- * enables it without a router has nothing to probe. The unit suite replaces
- * the router instead of bringing it up.
- */
+/* A loopback reply exercises the router and connection pool even on a quiet bus. */
 BUILD_ASSERT(IS_ENABLED(CONFIG_KFSW_CSP) || IS_ENABLED(CONFIG_ZTEST),
 	     "KFSW_CSP_LIVENESS needs KFSW_CSP");
 
@@ -159,16 +146,13 @@ static bool registered;
 static uint32_t probes;
 static uint32_t failures;
 
-static void liveness_work_handler(struct k_work *work);
-static K_WORK_DELAYABLE_DEFINE(liveness_work, liveness_work_handler);
+static struct k_spinlock counters_lock;
 
-static void liveness_work_handler(struct k_work *work)
+static void probe_router(void)
 {
 	struct kfsw_csp_info info;
 	uint32_t round_trip_us;
 	int result;
-
-	ARG_UNUSED(work);
 
 #if CONFIG_KFSW_CSP_KISS_UART && !CONFIG_KFSW_CSP_UART_INTERRUPT_DRIVEN
 	report_kiss();
@@ -180,24 +164,42 @@ static void liveness_work_handler(struct k_work *work)
 	(void)kfsw_csp_get_info(&info);
 	result = kfsw_csp_ping(info.address, CONFIG_KFSW_CSP_LIVENESS_TIMEOUT_MS,
 			       LIVENESS_PAYLOAD_SIZE, &round_trip_us);
+	k_spinlock_key_t key = k_spin_lock(&counters_lock);
+
 	if (probes < UINT32_MAX) {
 		probes++;
 	}
+	if ((result != 0) && (failures < UINT32_MAX)) {
+		failures++;
+	}
+	k_spin_unlock(&counters_lock, key);
 
 	if (result == 0) {
 		(void)kfsw_health_report(liveness_handle);
 	} else {
-		if (failures < UINT32_MAX) {
-			failures++;
-		}
-		/* Not reporting is the point: health stops feeding the watchdog
-		 * when the deadline passes.
-		 */
 		kfsw_log_warning("CSP liveness probe failed (%d)", result);
 	}
-
-	(void)k_work_reschedule(&liveness_work, K_MSEC(CONFIG_KFSW_CSP_LIVENESS_PERIOD_MS));
 }
+
+/* UART RX and the queue heartbeat must run while the ping waits for a reply. */
+static void liveness_thread(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	for (;;) {
+		k_sleep(K_MSEC(CONFIG_KFSW_CSP_LIVENESS_PERIOD_MS));
+		probe_router();
+	}
+}
+
+BUILD_ASSERT(CONFIG_KFSW_CSP_LIVENESS_PRIORITY <= K_LOWEST_APPLICATION_THREAD_PRIO,
+	     "CSP liveness needs an application priority");
+BUILD_ASSERT(CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS >
+		     CONFIG_KFSW_CSP_LIVENESS_PERIOD_MS + CONFIG_KFSW_CSP_LIVENESS_TIMEOUT_MS,
+	     "CSP liveness deadline must allow a full probe cycle");
+K_THREAD_DEFINE(kfsw_liveness_thread, CONFIG_KFSW_CSP_LIVENESS_STACK_SIZE, liveness_thread, NULL,
+		NULL, NULL, CONFIG_KFSW_CSP_LIVENESS_PRIORITY, 0, SYS_FOREVER_MS);
 
 int kfsw_csp_liveness_start(void)
 {
@@ -256,16 +258,19 @@ int kfsw_csp_liveness_start(void)
 
 	/* Reported once up front, so the first period cannot miss the deadline. */
 	(void)kfsw_health_report(liveness_handle);
-	(void)k_work_reschedule(&liveness_work, K_MSEC(CONFIG_KFSW_CSP_LIVENESS_PERIOD_MS));
+	k_thread_start(kfsw_liveness_thread);
 	return 0;
 }
 
 void kfsw_csp_liveness_get_counters(uint32_t *probe_count, uint32_t *failure_count)
 {
+	k_spinlock_key_t key = k_spin_lock(&counters_lock);
+
 	if (probe_count != NULL) {
 		*probe_count = probes;
 	}
 	if (failure_count != NULL) {
 		*failure_count = failures;
 	}
+	k_spin_unlock(&counters_lock, key);
 }

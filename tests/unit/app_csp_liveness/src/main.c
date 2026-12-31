@@ -17,6 +17,19 @@
 	(CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS + (2U * CONFIG_KFSW_CSP_LIVENESS_PERIOD_MS))
 
 /* What the router answers with, and what it was asked. */
+static K_SEM_DEFINE(ping_entered, 0, 1);
+static K_SEM_DEFINE(release_ping, 0, 1);
+static K_SEM_DEFINE(work_ran, 0, 1);
+static bool hold_first_ping = true;
+static atomic_t ping_released;
+
+static void signal_progress(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	k_sem_give(&work_ran);
+}
+
+static K_WORK_DEFINE(progress, signal_progress);
 static int ping_result;
 static uint16_t ping_node;
 static uint32_t ping_timeout_ms;
@@ -36,6 +49,11 @@ int kfsw_csp_ping(uint16_t node, uint32_t timeout_ms, size_t payload_size, uint3
 {
 	ARG_UNUSED(payload_size);
 
+	if (hold_first_ping) {
+		hold_first_ping = false;
+		k_sem_give(&ping_entered);
+		atomic_set(&ping_released, k_sem_take(&release_ping, K_SECONDS(1)) == 0);
+	}
 	ping_node = node;
 	ping_timeout_ms = timeout_ms;
 	if (ping_result == 0 && round_trip_us != NULL) {
@@ -59,11 +77,7 @@ static void read_probe_component(struct kfsw_health_component *component)
 	zassert_unreachable("the probe did not register with health");
 }
 
-/*
- * The module keeps its registration and its counters for the lifetime of the
- * image, so the states are walked in one ordered test rather than in separate
- * ones that would each inherit the last one's work item.
- */
+/* Health registration lasts for the image lifetime. Exercise failure and recovery in order. */
 ZTEST(app_csp_liveness, test_the_probe_reports_only_while_the_router_answers)
 {
 	struct kfsw_health_component component;
@@ -85,9 +99,16 @@ ZTEST(app_csp_liveness, test_the_probe_reports_only_while_the_router_answers)
 	zassert_true(component.reports > 0U, "the probe did not report at start");
 	zassert_false(component.overdue);
 
+	zassert_ok(k_sem_take(&ping_entered, K_MSEC(PROBE_WAIT_MS)));
+	zassert_true(k_work_submit(&progress) >= 0);
+	int progress_status = k_sem_take(&work_ran, K_MSEC(PROBE_WAIT_MS));
+
+	k_sem_give(&release_ping);
+	zassert_ok(progress_status, "a blocked ping stalled the system workqueue");
 	k_sleep(K_MSEC(PROBE_WAIT_MS));
 
 	kfsw_csp_liveness_get_counters(&probes, &failures);
+	zassert_true(atomic_get(&ping_released), "the first ping timed out in the test stub");
 	zassert_true(probes > 0U, "the probe never ran");
 	zassert_equal(failures, 0U, "a probe the router answered was counted as a failure");
 	zassert_equal(ping_node, NODE_ADDRESS, "the probe was not aimed at this node");

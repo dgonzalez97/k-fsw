@@ -746,7 +746,8 @@ static void check_authority_push(uint16_t source, const char *ingress, uint8_t r
 	zassert_equal(writable, ordinary);
 	zassert_equal(protected_cached, 777);
 	zassert_equal(changes, before);
-	zassert_equal(kfsw_param_take_persistent_accepted(), accepted);
+	/* The owner saves this parameter. Its write must not trigger a snapshot. */
+	zassert_false(kfsw_param_take_persistent_accepted());
 }
 
 /* A refused value is answered only for a sender that knows the answer. */

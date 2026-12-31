@@ -1,5 +1,64 @@
 #!/usr/bin/env bash
 
+hil_probe_console() {
+	[[ -n "$2" && "$1" == /dev/serial/by-id/*_"$2"-if* && -c "$1" ]]
+}
+
+hil_console_for_probe() {
+	local probe="$1" console="$2"
+	if [[ -z "${KFSW_HIL_SHAPE:-}" ]]; then
+		local ports=(/dev/serial/by-id/*_"$probe"-if02)
+		[[ ${#ports[@]} == 1 ]] || return 1
+		console="${ports[0]}"
+	fi
+	hil_probe_console "$console" "$probe" || return 1
+	printf '%s' "$console"
+}
+
+# A named run has already paired the console with its probe. Standalone
+# measurements also support the older console setting and target default.
+hil_l496_console() {
+	if [[ -n "${KFSW_HIL_SHAPE:-}" ]]; then
+		printf '%s' "${KFSW_DEBUG_SERIAL:?missing preflight console}"
+		return
+	fi
+	local console="${KFSW_NUCLEO_CONSOLE:-${KFSW_DEBUG_SERIAL:-${KFSW_SERIAL:-}}}"
+	if [[ -z "$console" ]]; then
+		# shellcheck source=/dev/null
+		source "$1/config/targets/nucleo_l496zg.env"
+		console="${KFSW_SERIAL:-}"
+	fi
+	printf '%s' "$console"
+}
+
+# Keep private bus settings, but stop before using a different device from
+# the one selected by the caller.
+hil_load_can_bench() {
+	local name
+	local -A selected=()
+	for name in KFSW_HIL_SHAPE KFSW_CAN_INTERFACE KFSW_STLINK_SERIAL KFSW_L496_STLINK \
+		KFSW_F746_STLINK KFSW_DEBUG_SERIAL KFSW_F746_DEBUG_SERIAL; do
+		[[ -z "${!name:-}" ]] || selected[$name]="${!name}"
+	done
+	set -a
+	# shellcheck source=/dev/null
+	source "$1"
+	set +a
+	for name in "${!selected[@]}"; do
+		if [[ "${!name:-}" != "${selected[$name]}" ]]; then
+			echo "ERROR: $1 changes the selected $name" >&2
+			return 1
+		fi
+	done
+}
+
+# Erase and install must address the same probe, including on a multi-board bench.
+hil_l496_openocd() {
+	openocd -f "$KFSW_ROOT/zephyr/boards/st/nucleo_l496zg/support/openocd.cfg" \
+		-c "adapter serial ${KFSW_STLINK_SERIAL:?missing ST-LINK serial}" \
+		-c "init" -c "reset halt" "$@" -c "shutdown"
+}
+
 # Callers consume the board settings, flash layout and failure reason.
 # shellcheck disable=SC2034
 hil_board() {

@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 source "$(dirname "$0")/../_common.sh" linux
 KFSW_CI_DIR="$KFSW_TOOLS_DIR/ci"
-out_dir="${KFSW_METRICS_OUT_DIR:-$KFSW_ROOT/build/metrics}"
+out_dir="${KFSW_METRICS_OUT_DIR:-${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/metrics}"
 mkdir -p "$out_dir"
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/kfsw-metrics.XXXXXX")"
 trap 'rm -rf -- "$work_dir"' EXIT
@@ -16,5 +16,5 @@ printf '%s\n' 'status' 'resmon sample' |
 cp "$KFSW_BUILD_DIR/zephyr/.config" "$out_dir/native.config"
 sha256sum "$executable" "$out_dir/native.config" >"$out_dir/image.sha256"
 python3 "$KFSW_CI_DIR/metrics.py" --native-log "$out_dir/native.log" \
-    --output "$out_dir/metrics.json"
+    --stack-image "$executable" --output "$out_dir/metrics.json"
 echo "METRICS RESULT: PASS (report generated; inspect not measured fields)"

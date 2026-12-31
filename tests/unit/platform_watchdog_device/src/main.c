@@ -79,6 +79,7 @@ K_WORK_DEFINE(release_work, release_in_work);
 /* One test: the module state is a single global and never walks back. */
 ZTEST(platform_watchdog_device, test_handover_drains_the_preempted_keepalive)
 {
+	const bool starve = IS_ENABLED(KFSW_TEST_DIRECT_STARVATION);
 	struct kfsw_platform_watchdog_info info;
 	atomic_val_t feeds_after;
 	uint32_t counted;
@@ -112,16 +113,27 @@ ZTEST(platform_watchdog_device, test_handover_drains_the_preempted_keepalive)
 	zassert_true(info.keepalive_owned);
 
 	/* The workqueue wakes this higher-priority thread from the driver's
-	 * feed call. Release therefore races the handler's reschedule.
+	 * feed call. Stopping the keep-alive races the handler's reschedule.
 	 */
 	atomic_set(&wake_on_feed, 1);
 	zassert_ok(k_sem_take(&feed_seen, K_SECONDS(1)));
-	zassert_ok(kfsw_platform_watchdog_release());
+	if (starve) {
+		/* A startup failure can stop feeding before health takes over. */
+		zassert_ok(kfsw_platform_watchdog_stop_feeding());
+	} else {
+		zassert_ok(kfsw_platform_watchdog_release());
+	}
 	zassert_ok(kfsw_platform_watchdog_get_info(&info));
 	zassert_false(info.keepalive_owned);
 	feeds_after = atomic_get(&feeds);
 	k_sleep(K_MSEC(350));
 	zassert_equal(atomic_get(&feeds), feeds_after);
+	if (starve) {
+		zassert_equal(info.state, KFSW_PLATFORM_WATCHDOG_STARVED);
+		zassert_equal(kfsw_platform_watchdog_feed(), -EPERM);
+		return;
+	}
+	zassert_equal(info.state, KFSW_PLATFORM_WATCHDOG_RUNNING);
 	zassert_ok(kfsw_platform_watchdog_feed());
 	zassert_equal(atomic_get(&feeds), feeds_after + 1);
 

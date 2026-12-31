@@ -53,4 +53,20 @@ ZTEST(services_param_float, test_the_option_decides_whether_a_float_registers)
 #endif
 }
 
+#if CONFIG_KFSW_PARAM_FLOAT
+ZTEST(services_param_float, test_failed_parse_preserves_the_scalar)
+{
+	struct kfsw_param_value value = {.type = KFSW_PARAM_FLOAT};
+
+	zassert_ok(kfsw_param_parse_text("1.5", &value));
+	zassert_equal(kfsw_param_parse_text("2.0x", &value), -EINVAL);
+	zassert_equal(value.scalar.f32, 1.5f);
+
+	value.type = KFSW_PARAM_DOUBLE;
+	zassert_ok(kfsw_param_parse_text("3.5", &value));
+	zassert_equal(kfsw_param_parse_text("4.0x", &value), -EINVAL);
+	zassert_equal(value.scalar.f64, 3.5);
+}
+#endif
+
 ZTEST_SUITE(services_param_float, NULL, NULL, NULL, NULL, NULL);

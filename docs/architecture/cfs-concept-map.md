@@ -135,8 +135,7 @@ the file system and with the Critical Data Store.
 
 cFS runs each application as a task and uses SCH to wake them on a schedule.
 K-FSW has no central scheduler. Each service that needs its own thread
-defines it with a Kconfig priority, and the periodic monitors run as work
-items on Zephyr's system workqueue:
+defines its priority in Kconfig. The table shows the default assignments.
 
 | Priority | Runs there |
 | --- | --- |
@@ -144,7 +143,7 @@ items on Zephyr's system workqueue:
 | 0 | CSP router (`KFSW_CSP_ROUTER_PRIORITY`) |
 | 1 | Health supervisor (`KFSW_HEALTH_SUPERVISOR_PRIORITY`), PARAM descriptor server |
 | 2 | Command server, FTP |
-| 3 | The `main()` loop when health is on (0 otherwise), PARAM value server, HK server, remote execution, FWU lite, radio codec |
+| 3 | The `main()` loop when health is on (0 otherwise), CSP liveness probe, PARAM value server, HK server, remote execution, FWU lite, radio codec |
 | 4 | HK collector, limits (own workqueue) |
 | 5 and below | Shared sensor workqueue (private temperature queue when opted in), file based operations, journal, remote log server |
 

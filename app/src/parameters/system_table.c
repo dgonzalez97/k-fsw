@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
 #include <kfsw/services/parameter.h>
@@ -9,19 +10,25 @@
 #include "tables.h"
 
 #if CONFIG_KFSW_HEALTH
-#define KFSW_APP_REPORT_MS_DEFAULT (CONFIG_KFSW_APP_HEALTH_DEADLINE_MS / 4U)
-/* The report period must be below half the health deadline, or one late cycle
- * would look like a stopped thread and reset the board.
- */
+/* Leave at least half the health deadline for a late cycle. */
 #define KFSW_APP_REPORT_MS_MAX (CONFIG_KFSW_APP_HEALTH_DEADLINE_MS / 2U)
 #else
-#define KFSW_APP_REPORT_MS_DEFAULT 1000U
 #define KFSW_APP_REPORT_MS_MAX UINT16_MAX
 #endif
 
 /* Read once at start-up, before any service runs. Takes effect at the next boot. */
 static uint16_t system_boot_delay_ms;
-static uint16_t system_app_report_ms = KFSW_APP_REPORT_MS_DEFAULT;
+static uint16_t system_app_report_ms;
+
+/* The health loop must be able to report even when the parameter lock is held
+ * or the registry failed to initialize.
+ */
+static atomic_t live_report_ms = ATOMIC_INIT(KFSW_APP_REPORT_MS_DEFAULT);
+
+static void publish_report_ms(const union kfsw_param_scalar *value)
+{
+	atomic_set(&live_report_ms, value->u16);
+}
 
 static int validate_app_report_ms(const union kfsw_param_scalar *value)
 {
@@ -50,7 +57,6 @@ static const struct kfsw_param_definition system_param_definitions[] = {
 	{
 		.offset = 0x02U,
 		.type = KFSW_PARAM_U16,
-		/* Live without a callback: the application reads it every cycle. */
 		.flags = KFSW_PARAM_FLAG_CONFIGURATION | KFSW_PARAM_FLAG_PERSISTENT |
 			 KFSW_PARAM_FLAG_LIVE,
 		.name = "app_report_ms",
@@ -59,6 +65,7 @@ static const struct kfsw_param_definition system_param_definitions[] = {
 		.value = &system_app_report_ms,
 		.default_value = {.u16 = KFSW_APP_REPORT_MS_DEFAULT},
 		.validate = validate_app_report_ms,
+		.changed = publish_report_ms,
 	},
 };
 
@@ -79,5 +86,5 @@ uint16_t kfsw_system_boot_delay_ms(void)
 
 uint16_t kfsw_system_app_report_ms(void)
 {
-	return system_app_report_ms;
+	return (uint16_t)atomic_get(&live_report_ms);
 }
