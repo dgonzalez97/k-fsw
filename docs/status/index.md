@@ -91,6 +91,7 @@ Levers, each measured on its own against the `716e8b5` image:
 | --- | --- | --- |
 | Format the UTC clock directly instead of through `strftime` | 6,528 | taken |
 | `CONFIG_KFSW_PARAM_FLOAT=n`, which drops float `printf` and the shell's own conversions | 6,688 | taken on both reference profiles; a table that declares a float is refused while it is off |
+| `CONFIG_ASSERT_NO_COND_INFO=y`, which drops the text of the condition and keeps the file and line | 8,092 of a flight image | taken on the MCUboot images: the OBC flight image with CAN and update went from 98.93 % to 96.66 % of its slot |
 | `CONFIG_ASSERT_VERBOSE=n` | 7,748 | available; kept on while bench work is ahead, because it drops the file and line behind every assertion |
 | `CONFIG_LTO=y` | not measurable | unavailable: it needs `ISR_TABLES_LOCAL_DECLARATION`, which conflicts with shared interrupts in this composition |
 | Log identifiers instead of format strings | 4,160 | design change; also reduces downlink bytes now that logs are read remotely |
