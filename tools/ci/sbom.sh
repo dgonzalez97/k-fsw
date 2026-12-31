@@ -12,7 +12,7 @@ target="${KFSW_SBOM_TARGET:-nucleo_l496zg}"
 
 source "$KFSW_TOOLS_DIR/_common.sh" "$target"
 
-out_dir="$KFSW_ROOT/build/sbom"
+out_dir="${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/sbom"
 build_dir="$out_dir/build"
 rm -rf "$out_dir"
 mkdir -p "$out_dir"

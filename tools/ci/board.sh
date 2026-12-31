@@ -7,25 +7,20 @@ KFSW_REPO_DIR="$(dirname "$(dirname "$KFSW_CI_DIR")")"
 source "$KFSW_REPO_DIR/tools/_common.sh" linux
 unset KFSW_BUILD_DIR
 
-if ! command -v flock >/dev/null 2>&1; then
-	echo 'BOARD: flock is required to lock the fixture' >&2
+hil="$KFSW_REPO_DIR/tests/hil"
+# shellcheck source=tests/hil/shapes.sh
+source "$hil/shapes.sh"
+unset KFSW_HIL_LOCK_FD
+kfsw_lock_fixture BOARD
+
+# Cleaning a shape's output must never unlink the file that other runs lock.
+board_out="$(readlink -m -- "${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/robot/board")"
+lock_path="$(readlink -f "/dev/fd/$KFSW_HIL_LOCK_FD")"
+if [[ "$lock_path" == "${board_out%/}/"* ]]; then
+	echo "BOARD: keep the fixture lock outside the Robot output directory ($board_out)" >&2
 	exit 1
 fi
-fixture_lock_file="${KFSW_HIL_LOCK_FILE:-${XDG_CACHE_HOME:-$HOME/.cache}/kfsw/hil.lock}"
-mkdir -p -- "$(dirname -- "$fixture_lock_file")"
-# Keep the file and hold its descriptor until the board process exits.
-exec {fixture_lock}>>"$fixture_lock_file"
-flock -n -E 75 "$fixture_lock" || {
-	status=$?
-	if [[ "$status" -eq 75 ]]; then
-		echo "BOARD: fixture busy ($fixture_lock_file)" >&2
-	else
-		echo "BOARD: cannot lock fixture ($fixture_lock_file)" >&2
-	fi
-	exit "$status"
-}
 
-hil="$KFSW_REPO_DIR/tests/hil"
 python="$KFSW_ROOT/.venv/bin/python"
 [[ -x "$python" ]] || python=python3
 out="$(mktemp -d "${TMPDIR:-/tmp}/kfsw-board.XXXXXX")"
@@ -106,11 +101,13 @@ key_gate() {
 }
 
 "$hil/preflight.sh"
+devices="$("$hil/preflight.sh" --export)"
 while IFS='=' read -r variable value; do
-	[[ "$variable" == KFSW_MCUBOOT_KEY ]] && continue
-	[[ -n "$variable" && -z "${!variable:-}" ]] && export "$variable=$value"
-done < <("$hil/preflight.sh" --export)
-export KGROUND_HOLYBRO_DEVICE="${KGROUND_HOLYBRO_DEVICE:-${KFSW_RADIO_SERIAL:-}}"
+	[[ -z "$variable" || "$variable" == KFSW_MCUBOOT_KEY ]] && continue
+	if [[ "$variable" == KFSW_STLINK_SERIAL || -z "${!variable:-}" ]]; then
+		export "$variable=$value"
+	fi
+done <<<"$devices"
 
 if gate can-acceptance board-can && need can-acceptance "$hil/fwu/can-acceptance.py" "$python"; then
 	if [[ "${KFSW_FWU_CAN_ACCEPTANCE_READY:-0}" != 1 ]]; then
@@ -143,11 +140,12 @@ fi
 for shape in board board-uart board-can radio; do
 	gate "$shape" "$shape" || continue
 	need "$shape" "$hil/run.sh" openocd "$python" || continue
-	shape_out="${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/robot/board/$shape"
+	shape_out="$board_out/$shape"
 	rm -rf -- "$shape_out"
 	echo "BOARD: $shape reflashes the selected boards and may rewrite firmware slots, Golden and test storage"
 	status=0
-	KFSW_ROBOT_OUT_DIR="$shape_out" "$hil/run.sh" "$shape" || status=$?
+	KFSW_HIL_LOCK_FD="$KFSW_HIL_LOCK_FD" KFSW_ROBOT_OUT_DIR="$shape_out" \
+		"$hil/run.sh" "$shape" || status=$?
 	counts_status=0
 	if [[ -f "$shape_out/output.xml" ]]; then
 		"$python" "$KFSW_CI_DIR/robot-counts.py" "$shape_out/output.xml" --board >"$out/counts" 2>&1 || counts_status=$?
@@ -213,7 +211,7 @@ for case_name in watchdog health mcuboot golden-auto golden-hang-trial \
 			echo "BOARD: $case_name: the saved parameters were not cleared"
 	fi
 	need "$case_name" "$script" "${tools[@]}" || continue
-	run_case "$case_name" 'reflashes L496 firmware; MCUboot and Golden cases rewrite bootloader or recovery slots' \
+	KFSW_HIL_SHAPE="$shape" run_case "$case_name" 'reflashes L496 firmware; MCUboot and Golden cases rewrite bootloader or recovery slots' \
 		"$script" ${args[@]+"${args[@]}"}
 done
 

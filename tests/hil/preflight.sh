@@ -13,6 +13,8 @@ KFSW_WORKSPACE_ROOT="$(dirname "$KFSW_REPO_DIR")"
 
 # shellcheck source=tests/hil/shapes.sh
 source "$KFSW_HIL_DIR/shapes.sh"
+# shellcheck source=tests/hil/resources/board.sh
+source "$KFSW_HIL_DIR/resources/board.sh"
 
 # The ST-LINK's USB identity, from the target profile.
 STLINK_USB_ID="${KFSW_STLINK_USB_ID:-$(sed -n 's/^KFSW_STLINK_USB_ID=//p' \
@@ -23,8 +25,8 @@ STLINK_USB_ID="${KFSW_STLINK_USB_ID:-$(sed -n 's/^KFSW_STLINK_USB_ID=//p' \
 STLINK_SERIAL="${KFSW_L496_STLINK:-${KFSW_STLINK_SERIAL:-$(sed -n 's/^KFSW_STLINK_SERIAL=//p' \
 	"$KFSW_REPO_DIR/config/targets/nucleo_l496zg.env" 2>/dev/null || true)}}"
 
-F746_STLINK_SERIAL="$(sed -n 's/^KFSW_STLINK_SERIAL=//p' \
-	"$KFSW_REPO_DIR/config/targets/nucleo_f746zg.env")"
+F746_STLINK_SERIAL="${KFSW_F746_STLINK:-$(sed -n 's/^KFSW_STLINK_SERIAL=//p' \
+	"$KFSW_REPO_DIR/config/targets/nucleo_f746zg.env")}"
 found_f746_debug=""
 found_ftdi=""
 found_debug=""
@@ -32,6 +34,7 @@ found_other_debug=""
 debug_is_reference=""
 found_second_serial=""
 found_radio=""
+uart_error=""
 found_can=""
 can_txqueuelen=0
 MIN_CAN_TXQUEUELEN=1000
@@ -71,6 +74,14 @@ validate_override() {
 	local name="$1" device="${!1}"
 	if [[ ! -c "$device" ]]; then
 		echo "ERROR: $name=$device must resolve to a live character device; check the USB connection and device path." >&2
+		return 1
+	fi
+	if [[ $# == 2 ]] && ! hil_probe_console "$device" "$2"; then
+		echo "ERROR: $name must be the /dev/serial/by-id console for ST-LINK $2." >&2
+		return 1
+	fi
+	if [[ $# == 1 && ( "$device" -ef "$found_debug" || "$device" -ef "$found_f746_debug" ) ]]; then
+		echo "ERROR: $name cannot share a board's debug console." >&2
 		return 1
 	fi
 }
@@ -130,10 +141,10 @@ discover_serial() {
 	# else is attached.
 	local link
 	for link in "${stlinks[@]}"; do
-		if [[ -n "$F746_STLINK_SERIAL" && "$link" == /dev/serial/by-id/*"$F746_STLINK_SERIAL"* ]]; then
+		if hil_probe_console "$link" "$F746_STLINK_SERIAL"; then
 			found_f746_debug="$link"
 		fi
-		if [[ -n "$STLINK_SERIAL" && "$link" == *"$STLINK_SERIAL"* ]]; then
+		if hil_probe_console "$link" "$STLINK_SERIAL"; then
 			found_debug="$link"
 			debug_is_reference="yes"
 		else
@@ -151,10 +162,19 @@ discover_serial() {
 	if [[ -n "${KFSW_DEBUG_SERIAL:-}" ]]; then
 		found_debug=""
 		debug_is_reference=""
-		if validate_override KFSW_DEBUG_SERIAL; then
+		if validate_override KFSW_DEBUG_SERIAL "$STLINK_SERIAL"; then
 			found_debug="$KFSW_DEBUG_SERIAL"
 			debug_is_reference="yes"
 		fi
+	fi
+	if [[ -n "${KFSW_F746_DEBUG_SERIAL:-}" ]]; then
+		found_f746_debug=""
+		if validate_override KFSW_F746_DEBUG_SERIAL "$F746_STLINK_SERIAL"; then
+			found_f746_debug="$KFSW_F746_DEBUG_SERIAL"
+		fi
+	fi
+	if [[ -n "$found_f746_debug" && "$found_f746_debug" -ef "$found_debug" ]]; then
+		found_f746_debug=""
 	fi
 	if [[ -n "${KFSW_FTDI_DEVICE:-}" ]]; then
 		found_second_serial=""
@@ -164,17 +184,24 @@ discover_serial() {
 			found_ftdi="$KFSW_FTDI_DEVICE"
 		fi
 	fi
-	if [[ -n "${KFSW_F746_DEBUG_SERIAL:-}" ]]; then
-		found_f746_debug=""
-		if validate_override KFSW_F746_DEBUG_SERIAL; then
-			found_f746_debug="$KFSW_F746_DEBUG_SERIAL"
-		fi
-	fi
 	if [[ -n "${KFSW_RADIO_SERIAL:-}" ]]; then
 		found_radio=""
 		if validate_override KFSW_RADIO_SERIAL; then
 			found_radio="$KFSW_RADIO_SERIAL"
 		fi
+	fi
+	local target="${KFSW_FTDI_BOARD:-nucleo_l496zg}" console
+	case "$target" in
+	nucleo_l496zg) console="$found_debug" ;;
+	nucleo_f746zg) console="$found_f746_debug" ;;
+	*) uart_error="KFSW_FTDI_BOARD must be nucleo_l496zg or nucleo_f746zg"; return 0 ;;
+	esac
+	if [[ -z "$found_f746_debug" && ( "$target" == nucleo_f746zg || -n "${KFSW_F746_DEBUG_SERIAL:-}" ) ]]; then
+		uart_error="a live KFSW_F746_DEBUG_SERIAL character device"
+	elif [[ -n "${KFSW_DIAGNOSTICS_KISS:-}" && ! "$KFSW_DIAGNOSTICS_KISS" -ef "$found_ftdi" ]]; then
+		uart_error="KFSW_DIAGNOSTICS_KISS must match the selected FTDI adapter"
+	elif [[ -n "${KFSW_DIAGNOSTICS_SHELL:-}" && ! "$KFSW_DIAGNOSTICS_SHELL" -ef "$console" ]]; then
+		uart_error="KFSW_DIAGNOSTICS_SHELL must match the debug console of the board wired to the FTDI"
 	fi
 	return 0
 }
@@ -182,22 +209,17 @@ discover_serial() {
 discover_can() {
 	local iface="${KFSW_CAN_INTERFACE:-}"
 
-	if [[ -n "$iface" ]]; then
-		if ip link show "$iface" 2>/dev/null | grep -q 'state UP'; then
-			found_can="$iface"
-		fi
-		return 0
-	fi
-	# A real bus first, and one that is down is worth naming as down.
+	# Explicit overrides must also name a physical CAN interface.
 	while read -r name; do
 		[[ -z "$name" ]] && continue
+		[[ -z "$iface" || "$iface" == "$name" ]] || continue
 		if ip link show "$name" 2>/dev/null | grep -q 'state UP'; then
 			found_can="$name"
 			return 0
 		fi
 		can_down="${can_down}${can_down:+, }$name"
 	done < <(ip -brief link show type can 2>/dev/null | awk '{print $1}')
-	if [[ -n "$can_down" ]]; then
+	if [[ -n "$can_down" || -n "$iface" ]]; then
 		return 0
 	fi
 	while read -r name; do
@@ -230,11 +252,12 @@ shape_is_possible() {
 	software) [[ -n "$have_robot" ]] ;;
 	terminal) [[ -n "$have_robot" && -n "$have_terminal" ]] ;;
 	board) [[ -n "$have_robot" && -n "$found_debug" && -n "$debug_is_reference" ]] ;;
-	# The F746 scenario skips itself when that board is absent, so the shape
-	# only needs the adapter the link runs on.
-	board-uart) [[ -n "$have_robot" && -n "$found_debug" && -n "$debug_is_reference" && -n "$found_ftdi" && ( -z "${KFSW_F746_DEBUG_SERIAL:-}" || -n "$found_f746_debug" ) ]] ;;
+	# The F746 console is optional unless selected as the FTDI target or explicitly supplied.
+	board-uart) [[ -n "$have_robot" && -n "$found_debug" && -n "$debug_is_reference" && -n "$found_ftdi" &&
+		-z "$uart_error" ]] ;;
 	board-can) [[ -n "$have_robot" && -n "$found_debug" && -n "$debug_is_reference" && -n "$found_can" && "$found_can" != *virtual* && "$can_txqueuelen" -ge "$MIN_CAN_TXQUEUELEN" ]] ;;
-	radio) [[ -n "$have_robot" && -n "$found_debug" && -n "$debug_is_reference" && -n "$found_radio" ]] ;;
+	radio) [[ -n "$have_robot" && -n "$found_debug" && -n "$debug_is_reference" && -n "$found_radio" &&
+		"${KGROUND_HOLYBRO_DEVICE:-}" == /dev/serial/by-id/* && "$found_radio" -ef "$KGROUND_HOLYBRO_DEVICE" ]] ;;
 	*) return 1 ;;
 	esac
 }
@@ -259,9 +282,7 @@ missing_for() {
 	case "$shape" in
 	board-uart)
 		[[ -z "$found_ftdi" ]] && missing+=("an FTDI UART adapter")
-		if [[ -n "${KFSW_F746_DEBUG_SERIAL:-}" && -z "$found_f746_debug" ]]; then
-			missing+=("a live KFSW_F746_DEBUG_SERIAL character device")
-		fi
+		[[ -z "$uart_error" ]] || missing+=("$uart_error")
 		;;
 	board-can)
 		if [[ -n "$can_down" ]]; then
@@ -272,7 +293,13 @@ missing_for() {
 			missing+=("$found_can txqueuelen of at least $MIN_CAN_TXQUEUELEN: sudo bash k-fsw/tests/hil/stm32/nucleo-l496zg/can-up.sh 500000 normal (can0); for $found_can: sudo ip link set dev $found_can txqueuelen $MIN_CAN_TXQUEUELEN")
 		fi
 		;;
-	radio) [[ -z "$found_radio" ]] && missing+=("a live KFSW_RADIO_SERIAL character device assigned to a confirmed radio") ;;
+	radio)
+		if [[ -z "$found_radio" ]]; then
+			missing+=("a live KFSW_RADIO_SERIAL character device assigned to a confirmed radio")
+		elif [[ "${KGROUND_HOLYBRO_DEVICE:-}" != /dev/serial/by-id/* || ! "$found_radio" -ef "$KGROUND_HOLYBRO_DEVICE" ]]; then
+			missing+=("set KGROUND_HOLYBRO_DEVICE to the /dev/serial/by-id path for the same radio as KFSW_RADIO_SERIAL")
+		fi
+		;;
 	esac
 
 	for item in ${missing[@]+"${missing[@]}"}; do
@@ -327,7 +354,7 @@ report() {
 		echo "  The board these cases are written for ($STLINK_SERIAL) is not"
 		echo "  attached. What is attached is not the same composition, so a"
 		echo "  number read from it would be reported as this board's. Set"
-		echo "  KFSW_DEBUG_SERIAL to use one of them anyway."
+		echo "  KFSW_L496_STLINK and its matching KFSW_DEBUG_SERIAL together."
 		echo
 	fi
 
@@ -356,9 +383,14 @@ signing_key="${KFSW_MCUBOOT_KEY:-$HOME/.config/kfsw/mcuboot-signing-key.pem}"
 host_tools_dir="${CARGO_TARGET_DIR:-${KFSW_CSP_TOOLS_DIR:-$KFSW_WORKSPACE_ROOT/tools/kfsw-csp-tools}/target}/release"
 iperf_tool="${KFSW_CSP_IPERF_TEST_BINARY:-$host_tools_dir/csp-iperf}"
 
-discover_serial
-discover_probe
-discover_can
+case "${1:-}:${2:-}" in
+software:|terminal:|--export:software|--export:terminal) ;;
+*)
+	discover_serial
+	discover_probe
+	discover_can
+	;;
+esac
 if [[ -n "$found_can" && "$found_can" != *virtual* ]]; then
 	can_txqueuelen="$(ip -details link show "$found_can" 2>/dev/null |
 		sed -n 's/.* qlen \([0-9][0-9]*\)\([[:space:]].*\)\?$/\1/p' || true)"
@@ -368,14 +400,26 @@ discover_host
 
 # What a caller should export, so a fixture reaches the device that was found.
 if [[ "${1:-}" == "--export" ]]; then
+	if [[ -n "${2:-}" ]] && ! shape_is_possible "$2"; then
+		echo "PREFLIGHT: $2 cannot run; needs $(missing_for "$2")" >&2
+		exit 1
+	fi
+	[[ -x "$iperf_tool" ]] && printf 'KFSW_CSP_IPERF_TEST_BINARY=%s\n' "$iperf_tool"
+	case "${2:-}" in
+	software | terminal) exit 0 ;;
+	esac
 	[[ -n "$found_debug" ]] && printf 'KFSW_DEBUG_SERIAL=%s\n' "$found_debug"
 	# The probe to flash through. A case that flashes without naming it gets
 	# whichever of the attached boards openocd happens to open first.
-	[[ -n "$STLINK_SERIAL" && -n "$debug_is_reference" ]] &&
+	if [[ -n "$STLINK_SERIAL" && -n "$debug_is_reference" ]]; then
 		printf 'KFSW_STLINK_SERIAL=%s\n' "$STLINK_SERIAL"
-	[[ -n "$found_f746_debug" ]] && printf 'KFSW_F746_DEBUG_SERIAL=%s\n' "$found_f746_debug"
-	[[ -n "$found_ftdi" ]] && found_second_serial="$found_ftdi"
-	[[ -n "$found_second_serial" ]] && printf 'KFSW_FTDI_DEVICE=%s\n' "$found_second_serial"
+		printf 'KFSW_L496_STLINK=%s\n' "$STLINK_SERIAL"
+	fi
+	if [[ -n "$found_f746_debug" ]]; then
+		printf 'KFSW_F746_STLINK=%s\n' "$F746_STLINK_SERIAL"
+		printf 'KFSW_F746_DEBUG_SERIAL=%s\n' "$found_f746_debug"
+	fi
+	[[ -n "$found_ftdi" ]] && printf 'KFSW_FTDI_DEVICE=%s\n' "$found_ftdi"
 	[[ -n "$found_radio" ]] && printf 'KFSW_RADIO_SERIAL=%s\n' "$found_radio"
 	[[ -n "$found_can" && "$found_can" != *virtual* ]] &&
 		printf 'KFSW_CAN_INTERFACE=%s\n' "$found_can"
@@ -391,9 +435,8 @@ if [[ "${1:-}" == "--export" ]]; then
 	# benchmark is named here: the diagnostics and firmware-batch cases also
 	# want a console variable, and they need a composition carrying the
 	# command service, which this shape does not flash.
-	[[ -n "$found_second_serial" ]] &&
-		printf 'KFSW_DIAGNOSTICS_KISS=%s\n' "$found_second_serial"
-	[[ -x "$iperf_tool" ]] && printf 'KFSW_CSP_IPERF_TEST_BINARY=%s\n' "$iperf_tool"
+	[[ -n "$found_ftdi" ]] &&
+		printf 'KFSW_DIAGNOSTICS_KISS=%s\n' "$found_ftdi"
 	exit 0
 fi
 

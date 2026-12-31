@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-node=""
+node=1
 
 if [[ "${1:-}" == "--node" ]]; then
     if [[ $# -lt 2 ]]; then
@@ -13,14 +13,17 @@ if [[ "${1:-}" == "--node" ]]; then
     shift 2
 fi
 
-case "${node:-1}" in
+build_dir="${KFSW_BUILD_DIR:-}"
+source "$(dirname "$0")/_common.sh" linux
+# shellcheck source=tests/csp-version.sh
+source "$KFSW_REPO_DIR/tests/csp-version.sh"
+case "$node" in
 	1)
-		source "$(dirname "$0")/_common.sh" linux
-		build_command=("$KFSW_REPO_DIR/tools/build.sh" linux)
+		image=linux
+		build_command=("$KFSW_REPO_DIR/tools/kfsw-linux" build)
 		;;
 	2)
-		KFSW_BUILD_DIR="$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")/build/tests/linux-node2"
-		source "$(dirname "$0")/_common.sh" linux
+		image=tests/linux-node2
 		build_command=("$KFSW_REPO_DIR/tests/build-linux-node2.sh")
 		;;
 	*)
@@ -29,11 +32,16 @@ case "${node:-1}" in
 		;;
 esac
 
+KFSW_BUILD_DIR="${build_dir:-${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/$image$csp_suffix}"
 executable="$KFSW_BUILD_DIR/zephyr/zephyr.exe"
 
 if [[ ! -x "$executable" ]]; then
-    echo "ERROR: KFSW-Linux has not been built."
-    printf 'Run:'
+    echo "ERROR: KFSW-Linux executable missing: $executable"
+    if [[ -n "$build_dir" ]]; then
+        echo "Check KFSW_BUILD_DIR or rebuild the requested profile in that directory."
+        exit 1
+    fi
+    printf 'Run: KFSW_BUILD_DIR=%q KFSW_CSP_VERSION=%s' "$KFSW_BUILD_DIR" "$csp_version"
     printf ' %q' "${build_command[@]}"
     printf '\n'
     exit 1

@@ -78,8 +78,9 @@ the workspace root:
 ```bash
 cd /path/to/K-FSW
 . .venv/bin/activate
-west update
 west manifest --validate
+west update
+./k-fsw/tools/zephyr-patch.sh
 west list kfsw-modules -f '{name} {revision} {sha}'
 ls -l /dev/serial/by-id/
 . ./ground-station/holybro-bench.env

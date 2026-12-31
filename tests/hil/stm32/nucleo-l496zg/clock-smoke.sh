@@ -74,7 +74,7 @@ if [[ "$build_image" == yes ]]; then
 		>"$work_dir/build.log" 2>&1 || { cat "$work_dir/build.log" >&2; exit 1; }
 fi
 
-grep -q '^CONFIG_RTC=y$' "$KFSW_ROOT/build/nucleo_l496zg/zephyr/.config" ||
+grep -q '^CONFIG_RTC=y$' "$KFSW_BUILD_DIR/zephyr/.config" ||
 	{ echo "ERROR: this image has no RTC; the clock cannot outlive a reset" >&2; exit 2; }
 
 serial_stty="$(stty -F "$debug_serial" -g)"
@@ -82,7 +82,7 @@ stty -F "$debug_serial" "$KFSW_SERIAL_BAUD" cs8 -cstopb -parenb -crtscts raw -ec
 timeout 240s cat "$debug_serial" >"$work_dir/node.log" &
 capture_pid=$!
 
-kfsw_west_flash -d "$KFSW_ROOT/build/nucleo_l496zg" --runner openocd >"$work_dir/flash.log" 2>&1 ||
+kfsw_west_flash -d "$KFSW_BUILD_DIR" --runner openocd >"$work_dir/flash.log" 2>&1 ||
 	{ cat "$work_dir/flash.log" >&2; exit 1; }
 wait_for "@READY " 60 || { echo "ERROR: the board never reported readiness" >&2; exit 1; }
 

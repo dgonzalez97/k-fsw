@@ -38,22 +38,16 @@ fail()
 	exit 1
 }
 
-validate_node()
-{
-	local value="$1"
-	local label="$2"
-
-	[[ "$value" =~ ^[1-9][0-9]*$ ]] || \
-		fail "$label must be a positive integer without leading zeros"
-	# The broadcast address (31 in CSP 1, 16383 in CSP 2) is not a node.
-	(( value >= 1 && value <= csp_max_node )) || \
-		fail "$label must be in the CSP $csp_version range 1..$csp_max_node"
-}
-
 validate_ground_node()
 {
-	validate_node "$1" "ground node"
-	(( $1 >= 16 )) || fail "ground node addresses start at 16"
+	local value="$1"
+
+	[[ "$value" =~ ^[1-9][0-9]*$ ]] || \
+		fail "ground node must be a positive integer without leading zeros"
+	# Check the digit count before Bash arithmetic can wrap a large address.
+	(( ${#value} <= ${#csp_max_node} && value <= csp_max_node )) || \
+		fail "ground node must be in the CSP $csp_version range 16..$csp_max_node"
+	(( value >= 16 )) || fail "ground node addresses start at 16"
 }
 
 validate_role()
@@ -113,10 +107,8 @@ load_role_config()
 		;;
 	esac
 
-	validate_role "$ground_role"
 	[[ "$ground_role" == "$role_key" ]] || \
 		fail "$config_file sets KFSW_ROLE=$ground_role but was selected as $role_key"
-	validate_role "$ground_role"
 	[[ -n "$ground_node" ]] || fail "$config_file does not set KFSW_CSP_NODE"
 	[[ -z "$ground_radio_uhf" || "$ground_radio_uhf" == "holybro" ]] || \
 		fail "$config_file selects unsupported KFSW_RADIO_UHF=$ground_radio_uhf"
@@ -133,7 +125,6 @@ parse_role_options()
 	shift
 	load_role_config
 
-	node_override=""
 	link_name=""
 	link_mode=""
 	local_link=true
@@ -143,7 +134,7 @@ parse_role_options()
 		case "$1" in
 		--node)
 			[[ $# -ge 2 ]] || fail "--node requires an address"
-			node_override="$2"
+			ground_node="$2"
 			shift 2
 			;;
 		--link-listen|--link-connect)
@@ -173,7 +164,6 @@ parse_role_options()
 		esac
 	done
 
-	[[ -z "$node_override" ]] || ground_node="$node_override"
 	validate_ground_node "$ground_node"
 	if [[ -n "$link_mode" ]]; then
 		$local_link || \
@@ -286,6 +276,7 @@ run_ground_node()
 	local bridge_pid=""
 	local monitor_pid=""
 	local link_socket=""
+	local listener_lock
 	local ground_pty
 	local exit_code
 	local character read_status
@@ -293,15 +284,23 @@ run_ground_node()
 	local argument
 	local -a flash_arguments=()
 
-	if $local_link && [[ -n "$link_mode" ]]; then
+	if [[ -n "$link_mode" ]]; then
+		command -v socat >/dev/null 2>&1 || fail "socat is required"
 		link_socket="$KGROUND_BUILD_ROOT/runtime/${link_name}.sock"
 		# Linux sockaddr_un reserves one of its 108 bytes for the terminator.
 		[[ $(LC_ALL=C printf '%s' "$link_socket" | wc -c) -le 107 ]] || \
 			fail "local link socket path exceeds 107 bytes: $link_socket"
+		mkdir -p "$KGROUND_BUILD_ROOT/runtime"
+		if [[ "$link_mode" == "listen" ]]; then
+			# One listener owns the name until its socket has been cleaned up.
+			exec {listener_lock}>>"$link_socket.lock"
+			flock -n "$listener_lock" || fail "cannot lock local link: $link_name"
+			[[ ! -e "$link_socket" && ! -L "$link_socket" ]] || \
+				fail "local link path already exists: $link_socket"
+		fi
 	fi
 	build_ground_node
 	[[ -x "$executable" ]] || fail "ground executable was not produced"
-	command -v socat >/dev/null 2>&1 || fail "socat is required"
 
 	for argument in "${native_arguments[@]}"; do
 		if [[ "$argument" == -flash=* ]]; then
@@ -327,7 +326,7 @@ run_ground_node()
 		[[ -n "$node_pid" ]] && kill "$node_pid" 2>/dev/null || true
 		wait 2>/dev/null || true
 		exec 3>&- 2>/dev/null || true
-		if [[ "$link_mode" == "listen" && -n "$link_socket" ]]; then
+		if [[ "$link_mode" == "listen" && -n "$bridge_pid" && -S "$link_socket" ]]; then
 			rm -f -- "$link_socket"
 		fi
 		rm -rf -- "$work_dir"
@@ -350,11 +349,8 @@ run_ground_node()
 	ground_pty="$(sed -n 's/^uart_1 connected to pseudotty: //p' \
 		"$output_log" | head -1)"
 
-	if $local_link && [[ -n "$link_mode" ]]; then
-		mkdir -p "$KGROUND_BUILD_ROOT/runtime"
-		link_socket="$KGROUND_BUILD_ROOT/runtime/${link_name}.sock"
+	if [[ -n "$link_mode" ]]; then
 		if [[ "$link_mode" == "listen" ]]; then
-			rm -f -- "$link_socket"
 			socat "$ground_pty,raw,echo=0" \
 				"UNIX-LISTEN:$link_socket" &
 			bridge_pid=$!
@@ -392,7 +388,8 @@ run_ground_node()
 	# Keep the terminal relay in the foreground.  A background process that
 	# reads from an interactive terminal can be stopped by SIGTTIN, leaving a
 	# prompt that echoes input without delivering it to the Zephyr shell.
-	while true; do
+	# A node can exit while the operator still has the terminal open.
+	while kill -0 "$node_pid" 2>/dev/null; do
 		if IFS= read -r -N 1 -t 0.1 character; then
 			printf '%s' "$character" >&3
 		else
@@ -403,6 +400,7 @@ run_ground_node()
 	set +e
 	wait "$node_pid"
 	exit_code=$?
+	node_pid=""
 	set -e
 	cleanup_run
 	trap - EXIT INT TERM

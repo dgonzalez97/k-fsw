@@ -32,6 +32,8 @@ marker = ("N" + node + "\\n").encode()
 seen = b""
 deadline = time.time() + 8
 while time.time() < deadline:
+    if seen_dir and os.path.exists(os.path.join(seen_dir, "exit")):
+        sys.exit(29)
     os.write(master, marker)
     ready, _, _ = select.select([master], [], [], 0.05)
     if ready:
@@ -112,6 +114,8 @@ class GroundLinkTest(unittest.TestCase):
         for arguments, message in (
             (["build", "kfsw-ops", "--peer", "21"], "unknown argument: --peer"),
             (["build", "kfsw-ops", "--link", "21"], "unknown argument: --link"),
+            (["build", "kfsw-ops", "--node", ""], "positive integer"),
+            (["build", "kfsw-ops", "--node", str(2**64 + 19)], "CSP 2 range"),
             (["build", "kfsw-ops", "--link-listen", "uhf-ops", "--link-connect", "ops"],
              "mutually exclusive"),
             (["build", "kfsw-ops", "--link-listen", "../sock"], "link name must match"),
@@ -132,6 +136,21 @@ class GroundLinkTest(unittest.TestCase):
         self.assertIn("socket path exceeds 107 bytes", result.stderr)
         self.assertFalse(self.stamp.exists())
 
+    def test_listener_preserves_existing_paths(self):
+        path = self.root / "build/runtime/test.sock"
+        path.parent.mkdir(parents=True)
+        socat = self.root / "socat"
+        socat.write_text("#!/bin/bash\nexit 1\n")
+        socat.chmod(0o755)
+        for mode in (stat.S_IFREG, stat.S_IFSOCK):
+            with self.subTest(mode=mode):
+                os.mknod(path, mode | 0o600)
+                result = self.run_ground("run", "kfsw-ops", "--link-listen", "test")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(path.exists())
+                self.assertIn("already exists", result.stderr)
+                path.unlink()
+
     def test_failed_listener_is_reported(self):
         socat = self.root / "socat"
         socat.write_text("#!/bin/bash\nexit 1\n")
@@ -139,6 +158,25 @@ class GroundLinkTest(unittest.TestCase):
         result = self.run_ground("run", "kfsw-ops", "--link-listen", "test")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("local link listener failed", result.stderr)
+
+    def test_node_exit_releases_listener_with_stdin_open(self):
+        # A stopped native node must not leave the operator holding a dead link.
+        socat = self.root / "socat"
+        socat.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, stat, sys, time\n"
+            "os.mknod(sys.argv[2].split(':', 1)[1], stat.S_IFSOCK | 0o600)\n"
+            "time.sleep(30)\n")
+        socat.chmod(0o755)
+        log = self.root / "node-exit.log"
+        process = self._spawn(["run", "kfsw-ops", "--link-listen", "test"], log)
+        try:
+            self._wait_log(process, log, "listening on test")
+            (self.root / "seen/exit").touch()
+            self.assertEqual(process.wait(timeout=5), 29, log.read_text())
+            self.assertFalse((self.root / "build/runtime/test.sock").exists())
+        finally:
+            self._stop(process)
 
     def test_stale_connector_failure_stops_node(self):
         socket = self.root / "build/runtime/stale.sock"
@@ -193,6 +231,9 @@ class GroundLinkTest(unittest.TestCase):
                 self.assertIsNone(listener.poll(), listener_log.read_text())
                 time.sleep(0.05)
             self.assertTrue(socket.is_socket())
+            duplicate = self.run_ground("run", "kfsw-ops", "--link-listen", "uhf-ops")
+            self.assertNotEqual(duplicate.returncode, 0)
+            self.assertIn("cannot lock local link", duplicate.stderr)
             connector = self._spawn(
                 ["run", "kfsw-ops", "--link-connect", "uhf-ops"], connector_log)
             try:

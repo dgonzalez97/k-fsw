@@ -17,7 +17,7 @@ python -c 'import plotly' 2>/dev/null || {
 	exit 1
 }
 
-out_dir="$KFSW_ROOT/build/footprint"
+out_dir="${KFSW_OUTPUT_ROOT:-$KFSW_ROOT/build}/footprint"
 rm -rf "$out_dir"
 mkdir -p "$out_dir"
 

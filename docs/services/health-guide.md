@@ -114,8 +114,8 @@ publishes it as health slot 4 in `app/include/kfsw/app/health_slots.h`.
 
 The period is `CONFIG_KFSW_HEALTH_QUEUE_PERIOD_MS` (default 250 ms) and the
 deadline is `CONFIG_KFSW_HEALTH_QUEUE_DEADLINE_MS` (default 3000 ms). Both
-are provisional. Every work item on that queue, including the CSP liveness
-probe and its reply wait, has to finish well inside the deadline.
+are provisional. The CSP probe has its own thread so that a slow reply
+does not delay the heartbeat or UART receive work.
 
 `health block-workqueue confirm` blocks the system workqueue until the
 board resets. The command exists when the queue heartbeat is on. Without
@@ -132,14 +132,14 @@ faulted_by: sys_workq
 ### Stage budgets
 
 Every value below is a provisional implementation default, not a measured
-limit. The symbols are in `app/Kconfig`. Each budget is 10 to 600000 ms,
+limit. The symbols are in `app/Kconfig.startup`. Each budget is 10 to 600000 ms,
 except the boot-delay allowance, which is 10 to 60000 ms.
 
 | ID | Name | What the budget covers | Symbol | Default |
 | --- | --- | --- | --- | --- |
 | 1 | `identity` | Takeover wait, identity and composition inspection | `CONFIG_KFSW_APP_STAGE_IDENTITY_MS` | 2000 ms (above the 1000 ms takeover limit) |
 | 2 | `storage` | Persistent storage initialization and mount | `CONFIG_KFSW_APP_STAGE_STORAGE_MS` | 30000 ms |
-| 3 | `boot` | Boot diagnostics and image confirmation | `CONFIG_KFSW_APP_STAGE_BOOT_MS` | 5000 ms |
+| 3 | `boot` | Boot diagnostics and firmware slot mount | `CONFIG_KFSW_APP_STAGE_BOOT_MS` | 5000 ms |
 | 4 | `tmp` | Temporary filesystem mount | `CONFIG_KFSW_APP_STAGE_TMP_MS` | 5000 ms |
 | 5 | `param_init` | Parameter table initialization | `CONFIG_KFSW_APP_STAGE_PARAM_INIT_MS` | 10000 ms |
 | 6 | `param_restore` | Parameter restore and restart-count save | `CONFIG_KFSW_APP_STAGE_PARAM_RESTORE_MS` | 10000 ms |
@@ -153,12 +153,13 @@ except the boot-delay allowance, which is 10 to 60000 ms.
 `identity` starts in `kfsw_health_startup_begin()`. Each following row starts
 in `kfsw_health_startup_next()`. `kfsw_health_start()` ends `ready` and
 enters runtime. That `ready` budget covers the shell settings, the supply
-watch, the native host clock and the journal. `param_init`, `param_restore`
-and `boot_delay` exist only when parameters are on, and `param_restore` and
-`boot_delay` run only after parameter init succeeds. The boot-delay budget
-is the restored delay, at most 65535 ms, plus the allowance. The other stage
-calls still run when their feature is compiled out; the stage is then only
-the advance to the next ID.
+watch, the native host clock and the journal. `CONFIG_KFSW_PARAM` enables
+stages 5–7 and their budget settings. `param_restore` and `boot_delay` run
+only after parameter initialization succeeds. The boot-delay budget
+uses the same restored value as the sleep, at most 65535 ms, plus the
+allowance. Without CSP, startup skips both `csp` and `remote`. IDs remain
+fixed even when a stage is skipped. Automatic trial confirmation, when
+enabled, requires runtime health and zero startup failures.
 
 The NUCLEO Golden composition runs health, startup supervision and the queue
 heartbeat. `config/profiles/nucleo-golden.conf` sets the check interval to
@@ -353,9 +354,9 @@ watchdog timeout.
 The unit suites cover the service and the slots on `native_sim`:
 
 ```bash
-./k-fsw/tools/ci/unit.sh --test kfsw.services.health
-./k-fsw/tools/ci/unit.sh --test kfsw.services.health.parameters
-./k-fsw/tools/ci/unit.sh --test kfsw.services.startup_supervision
+./k-fsw/tools/ci/unit.sh -s kfsw.services.health -s kfsw.services.health.parameters
+./k-fsw/tools/ci/unit.sh -s kfsw.services.startup_supervision.stage_expiry
+./k-fsw/tools/ci/unit.sh -s kfsw.app.startup.staged -s kfsw.app.startup.parameter_failure
 ```
 
 `tests/unit/services_startup_supervision` is allowed only on
@@ -363,7 +364,7 @@ The unit suites cover the service and the slots on `native_sim`:
 queue, a busy queue, a failed takeover, a refused feed, a full or duplicate
 registration, a failed heartbeat start and a build without the heartbeat.
 
-The second covers the slots: ok, overdue and absent states, the age
+The `health.parameters` suite covers the slots, including ok, overdue and absent states, the age
 advancing, slots independent of registration order, and fixed offsets.
 
 On hardware, with a NUCLEO L496 on its ST-LINK:
@@ -401,16 +402,17 @@ is not a health fault: an external bus fault is not repaired by resetting the
 node, and resets consume boot attempts. Starvation that stops a receiver from
 running does count as a stall.
 
-The receiver sampling delay is the configured liveness period plus the
-self-ping wait and system workqueue scheduling delay. The liveness work item
-still runs on the system workqueue. The `health` thread evaluates deadlines
-every `health_interval_ms` on its own, and it can preempt that queue. Feed suppression occurs after the last progress report exceeds its
-deadline, within one further health check interval plus the supervisor's
-lateness. This is a deadline plus one health sampling period from the last
-report, not a strict deadline from the suspend command. A final sample can
-still report progress made immediately before suspension. A blocked or busy
-system workqueue is watched as `sys_workq`, so it cannot hide the check that
-diagnoses it. The bound is Dq + P + J, under Startup supervision.
+The probe sleeps for `CONFIG_KFSW_CSP_LIVENESS_PERIOD_MS` before each
+sample. Budget for the previous ping and thread scheduling delay as well.
+The probe thread defaults to priority 3 with a 2048-byte stack. Adjust
+`CONFIG_KFSW_CSP_LIVENESS_PRIORITY` and `CONFIG_KFSW_CSP_LIVENESS_STACK_SIZE`
+only after measuring scheduling latency and stack use on the target.
+
+The health supervisor checks deadlines every `health_interval_ms`. When a
+report expires, it withholds the next feed within one check interval plus
+scheduling delay. A final sample may reflect progress before suspension.
+Measure from the last report. The separate `sys_workq` heartbeat detects a
+blocked system queue.
 
 Interrupt-driven KISS on NUCLEO and Pico has no polling loop and no registered
 `kiss` component: its table slot reads absent. A silently disabled RX interrupt

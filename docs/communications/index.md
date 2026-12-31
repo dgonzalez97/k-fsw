@@ -74,13 +74,16 @@ an address and counters. Each KISS interface has its own UART, name, address
 and framing state.
 
 **Route.** Maps an address prefix to an interface and, optionally, a next hop.
-The longest matching prefix wins. The router delivers packets for the local
-node and forwards the rest.
+The router checks local destinations and connected subnets before looking
+for the longest matching static prefix. A default interface is the last
+resort. Use `kfsw_csp_route_lookup()` to inspect the effective route and
+check whether more than one interface can carry the packet.
 
 A composition names its routes with `CONFIG_KFSW_CSP_ROUTE_TABLE`. The Linux,
-NUCLEO and Pico W images use `0/0 KISS`: every other node is reached over the
-serial link. Without a table the node loads `0/0 LOOP` and reaches only
-itself, so a link is never picked by whichever interface came up first.
+NUCLEO and Pico W images use `0/0 KISS` to send other traffic over the
+serial link. An empty table loads `0/0 LOOP`. Nodes on a connected subnet
+can still exchange traffic. Check interface counters and ping in both
+directions before accepting a link.
 
 More detail is in the libcsp
 [basic architecture](https://github.com/libcsp/libcsp/blob/develop/doc/basic.md),
@@ -147,7 +150,7 @@ flowchart LR
     PEERS["Other nodes"]
 
     SERVICES <--> ROUTER
-    ROUTER -- "longest prefix" --> TABLE
+    ROUTER -- "no connected subnet" --> TABLE
     ROUTER <--> LOOP
     ROUTER <-.-> CODEC
     CODEC <-.-> KISS
@@ -167,13 +170,16 @@ chosen by `kfsw,csp-can` as a CAN interface (`src/can.c`), gives the loopback
 interface the node's address, then checks and loads the route table, and
 binds the ping handler. Services bind their ports after it returns. The router
 thread (`kfsw_csp_router_thread`, calling `csp_route_work()`) starts in
-`kfsw_csp_start()`, which `main()` calls after the PARAM server binds and
-before the other servers start.
+`kfsw_csp_start()`. The application first tries to apply stored routes and
+start the PARAM server. If the stored table is rejected, the node logs an
+error and restores the compiled routes. A failed restore or PARAM startup
+counts against readiness. The node still tries to start the router.
 
-A packet for the node's own address goes to `LOOP` and comes back in as if it
-had arrived. Any other destination is looked up in the route table, and the
-longest matching prefix names the interface. The table is fixed once the
-router starts: there is no route discovery and no failover.
+Packets for the node's own address use `LOOP`. For other destinations the
+router checks connected subnets, then the longest matching static prefix,
+then default interfaces. Equal static matches can both carry traffic.
+The static table is fixed once the router starts. There is no route
+discovery or automatic failover.
 
 The radio codec is only there with `CONFIG_KFSW_RADIO_UHF_CRYPTO`. It sits
 between the router and one named KISS interface: received packets go through
@@ -520,9 +526,9 @@ destination[/prefix-length] interface [via], next-entry
 10 KISS_1,11 KISS_2 11
 ```
 
-The prefix length counts address bits: 14 in CSP 2, 5 in CSP 1. No prefix
-matches one node and `/0` every node, so a table written without prefixes or
-with `/0` builds for either version; CSP 1 rejects a prefix above `/5`. Under
+CSP 2 uses 14 address bits and CSP 1 uses 5. Omitting the prefix matches
+a single node. `/0` matches every node. Both forms work in either version.
+CSP 1 rejects prefixes longer than `/5`. Under
 CSP 1 the multi-KISS test router uses
 `tests/config/multi-kiss-router-csp1.overlay` for the interfaces' own `/5`
 prefixes. Two entries with the same destination and prefix are both used, not
@@ -532,7 +538,7 @@ routes` still shows it.
 Ground node files can set the factory default with `KFSW_CSP_ROUTES`. A saved,
 nonempty `csp_route_table` takes precedence; changing it takes effect at the next boot.
 Use `param get csp_route_table` to inspect the configured value and `csp routes`
-to inspect the active routes. At startup the table is checked with
+to inspect the active static routes. At startup the table is checked with
 `csp_rtable_check()`, the interface names, the parser's 99-character limit and
 the table size, and only then loaded. A bad compiled table fails initialization;
 a rejected saved table logs an error and restores the compiled routes. An empty
@@ -618,20 +624,24 @@ they use CFP1 and its 5-bit addresses, and the default is 5. The fields are the 
 and `CFP_*` definitions in
 [csp_if_can.h](https://github.com/dgonzalez97/kfsw-libcsp/blob/kfsw/include/csp/interfaces/csp_if_can.h).
 The NUCLEO uses CAN1 on PD0/PD1 with an external transceiver, and a Linux node
-uses a SocketCAN interface. Both ends of the bus need the same bitrate; the
-profiles use 500 kbit/s.
+uses a SocketCAN interface. Set `CONFIG_KFSW_CSP_CAN_BITRATE` before building
+the normal application, which starts the router during boot. The default is
+500000 bit/s. All nodes on the bus must use the same rate.
 
-`board_can_speed` in table 1 accepts 125000, 250000, 500000, 800000 or 1000000
-before the CSP router starts. While the router runs, parameter writes are
-refused and the active bitrate stays unchanged. The `kfsw_can_set_bitrate()`
-API returns `-EBUSY` for a change to an open interface while routing. Setting
-the API to the active bitrate succeeds without restarting the controller.
+Before routing, `board_can_speed` in table 1 accepts 125000, 250000, 500000,
+800000 or 1000000 bit/s. The driver keeps the rate for the next open or
+stops and restarts the open controller in place. The CSP interface, filters
+and routes stay registered. Router startup waits for the change. A change
+returns `-EBUSY` while libcsp retries the initial start or the router runs.
+While routing, writes to `board_can_speed` are refused even for the current rate.
+Calling `kfsw_can_set_bitrate()` directly with the current rate succeeds
+without restarting.
 
-Before routing, changing an open interface stops it and opens it again at the
-new rate. If stopping fails, the driver retains its resources and the bitrate
-stays unchanged. Every node on the bus must use the same bitrate. The normal
-application starts the router during boot, so select its bitrate through
-`CONFIG_KFSW_CSP_CAN_BITRATE` before building.
+If stopping fails, the rate stays unchanged. If setting the rate or starting
+fails, the driver reports the error and tries to restart at the previous
+rate. If that also fails, `comms can info` shows `ready: yes`, `started: no`
+and `bitrate: 0`. Retry a supported rate before routing or restart the node.
+Other interfaces can still carry traffic on their own routes.
 
 Bring up a real SocketCAN adapter with:
 
@@ -693,23 +703,35 @@ remote parameter and checks the KISS counters.
 
 ## Security
 
-Only the encrypted radio link is authenticated by default. libcsp HMAC is
-available as `CONFIG_KFSW_CSP_HMAC`: it signs what the node sends, and
-`CONFIG_KFSW_CSP_HMAC_REQUIRE` then refuses unsigned packets for commands,
-remote execution, file transfer and firmware update. It does not cover remote
-parameter writes. `config/profiles/radio-crypto.conf` enables signing; the
-reference compositions leave it off. CRC32 only detects accidental corruption.
+CSP HMAC signing and enforcement are off by default. Enable
+`CONFIG_KFSW_CSP_HMAC` on peers with the same 16-byte key and verify signed
+requests before enabling `CONFIG_KFSW_CSP_HMAC_REQUIRE` on the receiver.
+`config/profiles/radio-crypto.conf` enables CSP signing and leaves enforcement
+off. A peer built without HMAC support drops tagged packets.
+
+With enforcement enabled, commands, remote execution, file transfer,
+firmware updates and remote parameter changes require a valid tag. Before
+upgrading a receiver that already requires HMAC, update any PARAM clients
+that still send unsigned writes. Unsigned parameter reads and descriptor
+requests remain available.
+The tag covers the payload. The CSP header, including the source node, is
+outside the tag. CRC32 only detects accidental corruption.
 
 Reboots, image activations and Golden entry need the PIN of the node
 (`CONFIG_KFSW_NODE_PIN`), which travels in clear text. The `KFSW_AUTHORITY_*`
 allowlists admit other protected actions by source node and link. Other
 commands have no per-node authorization. On port 0, a node drops CMP memory
 reads and writes and route changes, and takes a clock write only from an
-allowed source.
+allowed source. Clock values must fit the signed 32-bit seconds field and
+use fewer than one billion nanoseconds. A failed clock write requires a
+readback to establish what the peer actually stored.
 
-The optional host binaries can be fetched and built with `tools/host-tools.sh`
-(Rust required). `KFSW_HOST_TOOLS=1 tools/ci/robot.sh` opts into building them;
-prebuilt binaries are detected automatically. Set `KFSW_OUTPUT_ROOT=/tmp/kfsw-ci`
+Run `tools/host-tools.sh` with Rust installed to build `csp-kiss`, `csp-iperf`
+and `csp-ping-server`. The CSP 1 benchmark tests need the server next to
+`csp-iperf` when pyzmq is installed. Rebuild all three after changing
+`CARGO_TARGET_DIR`. Robot detects prebuilt tools automatically. Use
+`KFSW_HOST_TOOLS=1 tools/ci/robot.sh` to build them before a run.
+Set `KFSW_OUTPUT_ROOT=/tmp/kfsw-ci`
 to keep generated CI builds and reports outside the workspace.
 
 ## Linux ZMQ interface

@@ -20,6 +20,28 @@ Zephyr APIs they use.
 [Shell commands](docs/commands/index.md) |
 [Project status](docs/status/index.md)
 
+## First run without a board
+
+[Create a west workspace](docs/getting-started/index.md) and apply the Zephyr
+patches. Run the following from the directory containing `k-fsw/` and `.west/`.
+
+```bash
+./k-fsw/tools/kfsw-linux build
+./k-fsw/tools/kfsw-linux run
+```
+
+Look for `@SERVICES ok failures=0` and `@READY`. At the prompt, try `status`,
+`param whichtables` and `csp routes`. If startup reports `degraded`, check the
+preceding errors before using the node.
+
+| Task | Where to start |
+| --- | --- |
+| Choose a board or feature | [Targets](docs/targets/index.md) and [Kconfig menus](docs/zephyr/index.md) |
+| Try a feature in a separate build | `./k-fsw/tools/build.sh linux --profile linux-temperature` |
+| Run one test suite | `./k-fsw/tools/ci/unit.sh -s kfsw.app.startup.staged` |
+| Connect two local nodes | [Linux demo](#kfsw-on-linux) |
+| Check a service or command | [Services](docs/services/index.md) and [shell reference](docs/commands/index.md) |
+
 ## Repository layout
 
 ![K-FSW repositories](docs/media/layout.svg)
@@ -61,8 +83,6 @@ The local demo connects Linux nodes using CSP/KISS.
 ![Building a node and bringing up a link](docs/media/getting-started.gif)
 
 ```bash
-west manifest --validate
-./k-fsw/tools/kfsw-linux build
 ./k-fsw/tools/k-ground init
 ```
 
@@ -74,15 +94,16 @@ west manifest --validate
 ./k-fsw/tools/k-ground run kfsw-ops --link-connect uhf-ops
 ```
 
-Run `csp ping 16` from the operator node. The
+Run the listener and connector in separate terminals, in that order.
+Enter `csp ping 16` at the operator prompt. The
 [ground guide](docs/ground/index.md) covers the configuration and the
 other ground roles.
 
 ### Parameters
 
-`param whichtables` lists the tables, `param table <id>` prints one with its values
-and `param listall` prints every parameter. Put a node number first to ask
-another node: `param whichtables 2`.
+`param whichtables` lists the local tables, `param table <id>` prints one with
+its values and `param listall` prints every parameter. In the demo above, run
+`param whichtables 16` at the operator prompt to list the gateway's tables.
 
 Remote access uses [Space Inventor's libparam](https://github.com/spaceinventor/libparam).
 
@@ -145,7 +166,7 @@ over a UHF radio.
 submodule under `ground-station/yamcs`:
 
 ```bash
-cd ground-station/yamcs
+cd k-fsw/ground-station/yamcs
 ./mvnw yamcs:run
 ```
 
@@ -157,15 +178,20 @@ The [ground guide](docs/ground/index.md) has a working demo.
 
 ## Testing
 
-CI builds Linux and NUCLEO and runs unit, integration, Robot, memory, quality,
-and documentation checks. From the workspace root:
+Preview software checks or a bench selection from the workspace root.
+The second command reads the Robot catalog and prints a YAML plan offline.
 
 ```bash
-./k-fsw/tools/ci/all.sh
+./k-fsw/tools/ci/all.sh --plan
+./k-fsw/tests/hil/run.sh --plan board-can --exclude destructive
 ```
 
-Bench tests cover CAN, radio, parameters and firmware updates. Robot drives
-the console and records the results; hardware cases are excluded from CI.
+Running this CAN selection interrupts traffic on the bench adapter during
+the unacknowledged-frame test. The preview leaves the adapter untouched.
+
+Run selected stages with `./k-fsw/tools/ci/all.sh --stage quality --stage docs`.
+Run `./k-fsw/tools/ci/all.sh` for the whole software suite. Physical tests
+require a confirmed fixture and can replace firmware and stored settings.
 
 [Test commands and bench setup](docs/testing/index.md) |
 [Coverage](https://dgonzalez97.github.io/k-fsw/main/coverage/)

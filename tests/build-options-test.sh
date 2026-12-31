@@ -51,7 +51,7 @@ export KFSW_OUTPUT_ROOT="$work_dir/output with spaces"
 export BUILD_OPTIONS_CAPTURE="$work_dir/args"
 unset KFSW_EXTRA_CONF_FILE KFSW_MCUBOOT_KEY KFSW_BUILD_DIR KFSW_CMAKE_ARGS
 unset KFSW_SYSBUILD KFSW_CONF_FILE KFSW_EXTRA_DTC_OVERLAY_FILE
-unset KFSW_MCUBOOT_DTC_OVERLAY_FILE
+unset KFSW_MCUBOOT_DTC_OVERLAY_FILE KFSW_CSP_VERSION
 export KFSW_PRISTINE=auto
 
 run_build() {
@@ -66,7 +66,7 @@ import sys
 capture, repo, output, target, board, *profile = sys.argv[1:]
 actual = Path(capture).read_bytes().split(b'\0')[:-1]
 expected = ['build', '-p', 'auto', '-b', board, f'{repo}/app',
-            '-d', f'{output}/{target}']
+            '-d', f'{output}/{target}', '--no-sysbuild']
 if profile:
     expected += ['--extra-conf', profile[0]]
 expected += ['--', f'-DUSER_CACHE_DIR={output}/cache']
@@ -85,6 +85,8 @@ run_build nucleo_l496zg --semihost
 check_args nucleo_l496zg nucleo_l496zg "$profile"
 run_build --semihost
 check_args nucleo_l496zg nucleo_l496zg "$profile"
+run_build --profile log-semihost
+check_args nucleo_l496zg+log-semihost nucleo_l496zg "$profile"
 export KFSW_EXTRA_CONF_FILE="$work_dir/first profile.conf;$work_dir/second.conf"
 run_build nucleo_l496zg
 check_args nucleo_l496zg nucleo_l496zg "$KFSW_EXTRA_CONF_FILE"
@@ -97,6 +99,20 @@ for target in nucleo_f746zg frdm_k64f; do
 	[[ "$target" != frdm_k64f ]] || board=frdm_k64f/mk64f12
 	check_args "$target" "$board" "$profile"
 done
+run_build --list-profiles
+[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
+grep -q '^nucleo-can .*overlay' "$work_dir/log"
+grep -q '^linux-temperature$' "$work_dir/log"
+run_build linux --profile linux-temperature
+check_args linux+linux-temperature native_sim/native/64 "$repo_dir/config/profiles/linux-temperature.conf"
+run_build --profile nucleo-can nucleo_l496zg --profile csp-v1
+mapfile -d '' -t args < "$BUILD_OPTIONS_CAPTURE"
+[[ "${args[7]}" == "$KFSW_OUTPUT_ROOT/nucleo_l496zg+nucleo-can+csp-v1" ]]
+[[ "${args[8]}" == --no-sysbuild ]]
+[[ "${args[9]}" == --extra-conf ]]
+[[ "${args[10]}" == "$repo_dir/config/profiles/nucleo-can.conf;$repo_dir/config/profiles/csp-v1.conf" ]]
+[[ "${args[11]}" == --extra-dtc-overlay ]]
+[[ "${args[12]}" == "$repo_dir/config/profiles/nucleo-can.overlay" ]]
 run_build --help
 [[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
 grep -q -- '--semihost' "$work_dir/log"
@@ -109,7 +125,19 @@ expect_error() {
 	[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
 	grep -F -- "$message" "$work_dir/log" > /dev/null
 }
+for jobs in -1 1.5 auto; do
+	KFSW_JOBS="$jobs" expect_error 2 'KFSW_JOBS must be' linux
+done
+KFSW_JOBS=0 run_build linux
+check_args linux native_sim/native/64
 expect_error 2 'unknown option' --bogus
+expect_error 2 'unknown profile' linux --profile missing
+expect_error 2 'profile name' linux --profile
+expect_error 2 'profile name' linux --profile ../foo
+expect_error 2 'duplicate profile' linux --profile csp-v1 --profile linux-temperature --profile csp-v1
+expect_error 2 'duplicate' --profile log-semihost --semihost
+expect_error 2 'duplicate' --semihost --profile log-semihost
+expect_error 2 'must be used alone' linux --list-profiles
 expect_error 2 'expected one target name' nucleo_l496zg linux
 expect_error 2 'expected one target name' ''
 expect_error 2 'expected one target name' ../linux
@@ -118,12 +146,100 @@ expect_error 2 '--help must be used alone' --help linux
 expect_error 1 'unsupported K-FSW target' nonexistent
 for target in linux rpi_pico_w; do
 	expect_error 2 '--semihost is unsupported' "$target" --semihost
+	expect_error 2 'unsupported' "$target" --profile log-semihost
 done
 KFSW_PRISTINE=invalid expect_error 1 'KFSW_PRISTINE must be' nucleo_l496zg
+KFSW_SYSBUILD=0 run_build nucleo_l496zg
+check_args nucleo_l496zg nucleo_l496zg
+KFSW_SYSBUILD=typo expect_error 2 'KFSW_SYSBUILD must be 0 or 1' nucleo_l496zg
 KFSW_SYSBUILD=1 expect_error 1 'KFSW_SYSBUILD needs KFSW_MCUBOOT_KEY' nucleo_l496zg
+key="$work_dir/test key.pem"
+touch "$key"
+KFSW_SYSBUILD=1 KFSW_MCUBOOT_KEY="$key" run_build nucleo_l496zg
+mapfile -d '' -t args < "$BUILD_OPTIONS_CAPTURE"
+[[ "${args[8]}" == --sysbuild ]]
+[[ "${args[-1]}" == "-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"$key\"" ]]
 status=0
 BUILD_OPTIONS_WEST_STATUS=7 run_build nucleo_l496zg --semihost || status=$?
 [[ "$status" == 7 ]]
+
+# Runners must use the requested image and its own flash, even when a
+# default image exists elsewhere in the workspace.
+for image in linux linux-csp1 tests/linux-node2 tests/linux-node2-csp1 custom; do
+	dir="$KFSW_OUTPUT_ROOT/$image"
+	mkdir -p "$dir/zephyr"
+	cat > "$dir/zephyr/zephyr.exe" <<'SH'
+#!/bin/sh
+printf "%s\n" "$0" "$@"
+SH
+	chmod +x "$dir/zephyr/zephyr.exe"
+done
+rm -f "$BUILD_OPTIONS_CAPTURE"
+"$repo_dir/tools/kfsw-linux" run > "$work_dir/log"
+[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
+grep -Fxq -- "-flash=$KFSW_OUTPUT_ROOT/linux/kfsw-storage.bin" "$work_dir/log"
+for version in 1 2; do
+	suffix=""
+	[[ "$version" != 1 ]] || suffix="-csp1"
+	for node in 1 2; do
+		expected="$KFSW_OUTPUT_ROOT/linux$suffix"
+		[[ "$node" != 2 ]] || expected="$KFSW_OUTPUT_ROOT/tests/linux-node2$suffix"
+		KFSW_CSP_VERSION="$version" "$repo_dir/tools/run-linux.sh" --node "$node" > "$work_dir/log"
+		grep -Fxq -- "$expected/zephyr/zephyr.exe" "$work_dir/log"
+		grep -Fxq -- "-flash=$expected/kfsw-storage.bin" "$work_dir/log"
+	done
+	KFSW_CSP_VERSION="$version" "$repo_dir/tools/kfsw-linux" run > "$work_dir/log"
+	grep -Fxq -- "$KFSW_OUTPUT_ROOT/linux$suffix/zephyr/zephyr.exe" "$work_dir/log"
+	[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
+done
+for node in 1 2; do
+	KFSW_BUILD_DIR="$KFSW_OUTPUT_ROOT/custom" KFSW_CSP_VERSION=1 \
+		"$repo_dir/tools/run-linux.sh" --node "$node" -flash=own > "$work_dir/log"
+	grep -Fxq -- "$KFSW_OUTPUT_ROOT/custom/zephyr/zephyr.exe" "$work_dir/log"
+	[[ "$(grep -c '^-flash=' "$work_dir/log")" == 1 ]]
+	status=0
+	KFSW_CSP_VERSION=3 "$repo_dir/tools/run-linux.sh" --node "$node" > "$work_dir/log" 2>&1 || status=$?
+	[[ "$status" == 1 ]]
+	grep -Fq 'KFSW_CSP_VERSION must be' "$work_dir/log"
+done
+KFSW_BUILD_DIR="$KFSW_OUTPUT_ROOT/custom" KFSW_CSP_VERSION=1 "$repo_dir/tools/kfsw-linux" run > "$work_dir/log"
+grep -Fxq -- "$KFSW_OUTPUT_ROOT/custom/zephyr/zephyr.exe" "$work_dir/log"
+[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
+missing="$KFSW_OUTPUT_ROOT/linux+linux-temperature"
+status=0
+KFSW_BUILD_DIR="$missing" "$repo_dir/tools/kfsw-linux" run > "$work_dir/log" 2>&1 || status=$?
+[[ "$status" == 1 && ! -e "$BUILD_OPTIONS_CAPTURE" ]]
+grep -Fq "$missing/zephyr/zephyr.exe" "$work_dir/log"
+grep -Fq 'requested profile' "$work_dir/log"
+# An implicit directory can still be built on demand.
+status=0
+KFSW_OUTPUT_ROOT="$work_dir/missing" BUILD_OPTIONS_WEST_STATUS=7 \
+	"$repo_dir/tools/kfsw-linux" run > "$work_dir/log" 2>&1 || status=$?
+[[ "$status" == 7 && -e "$BUILD_OPTIONS_CAPTURE" ]]
+status=0
+KFSW_OUTPUT_ROOT="$work_dir/missing" KFSW_CSP_VERSION=1 "$repo_dir/tools/run-linux.sh" --node 1 \
+	> "$work_dir/log" 2>&1 || status=$?
+[[ "$status" == 1 ]]
+grep -Fq 'linux-csp1/zephyr/zephyr.exe' "$work_dir/log"
+grep -Fq 'KFSW_CSP_VERSION=1' "$work_dir/log"
+grep -Fq 'tools/kfsw-linux build' "$work_dir/log"
+KFSW_CSP_VERSION=1 "$repo_dir/tools/kfsw-linux" build > "$work_dir/log"
+check_args linux-csp1 native_sim/native/64 "$repo_dir/config/profiles/csp-v1.conf"
+
+# A normal build after a debug build must drop cached extras, even when
+# west keeps the target directory under its default pristine policy.
+mkdir -p "$KFSW_OUTPUT_ROOT/nucleo_l496zg"
+printf 'EXTRA_CONF_FILE:UNINITIALIZED=%s\nEXTRA_DTC_OVERLAY_FILE:UNINITIALIZED=demo.overlay\n' \
+	"$profile" > "$KFSW_OUTPUT_ROOT/nucleo_l496zg/CMakeCache.txt"
+run_build nucleo_l496zg
+mapfile -d '' -t args < "$BUILD_OPTIONS_CAPTURE"
+[[ "${args[*]}" == *" -UEXTRA_CONF_FILE"* ]]
+[[ "${args[*]}" == *" -UEXTRA_DTC_OVERLAY_FILE"* ]]
+run_build nucleo_l496zg --semihost
+mapfile -d '' -t args < "$BUILD_OPTIONS_CAPTURE"
+[[ "${args[*]}" == *" --extra-conf $profile "* ]]
+[[ "${args[*]}" != *" -UEXTRA_CONF_FILE"* ]]
+[[ "${args[*]}" == *" -UEXTRA_DTC_OVERLAY_FILE"* ]]
 
 # Reusing a ground role must not make its Kconfig input newer on every run.
 # Otherwise each Robot pair regenerates CMake even when the role is unchanged.
@@ -151,12 +267,18 @@ sed -i 's/16 KISS/21 KISS/' "$KGROUND_STATION_DIR/nodes/kfsw-ops.env"
 run_ground
 grep -q '^CONFIG_KFSW_CSP_ROUTE_TABLE="21 KISS"$' "$ground_config"
 [[ "$(stat -c %Y "$ground_config")" != "$ground_stamp" ]]
+key="$work_dir/test key.pem"
+touch "$key"
+KFSW_SYSBUILD=1 KFSW_MCUBOOT_KEY="$key" run_build nucleo_l496zg
+mapfile -d '' -t args < "$BUILD_OPTIONS_CAPTURE"
+[[ "${args[8]}" == --sysbuild ]]
+[[ "${args[-1]}" == "-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"$key\"" ]]
 status=0
 BUILD_OPTIONS_WEST_STATUS=7 run_ground || status=$?
 [[ "$status" == 7 ]]
 
 cp "$ground_config" "$work_dir/ground.conf"
-! grep -q 'CONFIG_KFSW_CSP_UART_PEER_ADDRESS' "$ground_config"
+grep -q 'CONFIG_KFSW_CSP_UART_PEER_ADDRESS' "$ground_config" && exit 1
 rm -f "$BUILD_OPTIONS_CAPTURE"
 status=0
 run_ground --link 21 || status=$?
@@ -167,7 +289,7 @@ cmp "$ground_config" "$work_dir/ground.conf"
 rm -f "$BUILD_OPTIONS_CAPTURE"
 run_ground --link-listen kiss
 cmp "$ground_config" "$work_dir/ground.conf"
-! grep -q 'kiss' "$ground_config"
+grep -q 'kiss' "$ground_config" && exit 1
 rm -f "$BUILD_OPTIONS_CAPTURE"
 status=0
 run_ground --peer 21 || status=$?
@@ -194,4 +316,33 @@ SH
 	fi
 	rm "$work_dir/bin/$tool"
 done
+# Cargo can put host tools outside the checkout. Do not select binaries
+# left by a previous build in the default target directory.
+export CARGO_TARGET_DIR="$work_dir/rust output"
+export KFSW_CSP_TOOLS_DIR="$work_dir/host-tools"
+mkdir -p "$CARGO_TARGET_DIR/release" "$KFSW_CSP_TOOLS_DIR/target/release"
+# The opt-in iperf suite starts its companion server from the same directory.
+touch "$KFSW_CSP_TOOLS_DIR/Cargo.toml"
+cat > "$work_dir/bin/cargo" <<'SH'
+#!/usr/bin/env bash
+printf '%s\0' "$@" > "$BUILD_OPTIONS_CAPTURE"
+SH
+chmod +x "$work_dir/bin/cargo"
+"$repo_dir/tools/host-tools.sh" > "$work_dir/host-tools.log"
+mapfile -d '' -t args < "$BUILD_OPTIONS_CAPTURE"
+for tool in csp-kiss csp-iperf csp-ping-server; do
+	[[ " ${args[*]} " == *" --bin $tool "* ]]
+done
+
+for tool in csp-kiss csp-iperf; do
+	printf '%s\n' '#!/bin/sh' 'echo wrong-directory' > "$KFSW_CSP_TOOLS_DIR/target/release/$tool"
+	cat > "$CARGO_TARGET_DIR/release/$tool" <<'SH'
+#!/bin/sh
+echo "${0##*/} $*"
+SH
+	chmod +x "$CARGO_TARGET_DIR/release/$tool" "$KFSW_CSP_TOOLS_DIR/target/release/$tool"
+done
+[[ "$("$repo_dir/tools/kfsw-linux" csp --help)" == "csp-kiss --help" ]]
+[[ "$("$repo_dir/tools/kfsw-linux" csp perf --help)" == "csp-iperf --help" ]]
+
 echo 'BUILD OPTIONS RESULT: PASS'

@@ -116,22 +116,25 @@ jobs:
           cache-part: ${{ matrix.part }}
 
       - name: Run unit tests
+        env:
+          KFSW_RESTART_RECEIPT: ${{ github.workspace }}/build/unit-parts/unit-restart.rev
         run: ./k-fsw/tools/ci/unit.sh --subset ${{ matrix.part }}/4
 
-      - name: List every suite the parts must cover
+      - name: Plan the full native matrix
         if: matrix.part == 1
         env:
           KFSW_TWISTER_OUT_DIR: ${{ github.workspace }}/build/unit-plan
         run: |
           ./k-fsw/tools/ci/unit.sh --dry-run
-          python3 k-fsw/tools/ci/unit-parts.py list build/unit-plan/testplan.json build/unit-parts/plan.txt
+          mkdir -p build/unit-parts
+          cp build/unit-plan/testplan.json build/unit-parts/plan.json
 
-      - name: Record the suites this part ran
-        run: >-
-          python3 k-fsw/tools/ci/unit-parts.py list
-          build/twister/twister.json build/unit-parts/unit-${{ matrix.part }}.txt
+      - name: Record the suites and cases this part ran
+        run: |
+          mkdir -p build/unit-parts
+          cp build/twister/twister.json build/unit-parts/unit-${{ matrix.part }}.json
 
-      - name: Upload the list of suites
+      - name: Upload the case reports
         uses: actions/upload-artifact@v7
         with:
           name: unit-parts-unit-${{ matrix.part }}
@@ -184,7 +187,17 @@ jobs:
           requirements: k-fsw/tests/requirements.txt
 
       - name: Run shell, CSP, PARAM, storage, and FTP integration tests
+        env:
+          KFSW_BOOT_BUDGET_RECEIPT: ${{ github.workspace }}/build/boot-budget.rev
         run: ./k-fsw/tools/ci/integration.sh
+
+      - name: Record the hosted boot budget check for the case audit
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-parts-boot-budget
+          path: build/boot-budget.rev
+          if-no-files-found: error
+          retention-days: 1
 
   # Run the full suite on both published branches and manual runs.
   # Only pull requests to other branches use the shorter job set.
@@ -298,14 +311,16 @@ jobs:
           cache-part: ${{ matrix.part }}
 
       - name: Run the suites under UBSan
+        env:
+          KFSW_RESTART_RECEIPT: ${{ github.workspace }}/build/unit-parts/ubsan-restart.rev
         run: ./k-fsw/tools/ci/ubsan.sh --subset ${{ matrix.part }}/4
 
-      - name: Record the suites this part ran
-        run: >-
-          python3 k-fsw/tools/ci/unit-parts.py list
-          build/ubsan/twister.json build/unit-parts/ubsan-${{ matrix.part }}.txt
+      - name: Record the suites and cases this part ran
+        run: |
+          mkdir -p build/unit-parts
+          cp build/ubsan/twister.json build/unit-parts/ubsan-${{ matrix.part }}.json
 
-      - name: Upload the list of suites
+      - name: Upload the case reports
         uses: actions/upload-artifact@v7
         with:
           name: unit-parts-ubsan-${{ matrix.part }}
@@ -319,13 +334,15 @@ jobs:
           name: ubsan-diagnostics-${{ matrix.part }}
           path: |
             build/ubsan/twister.log
+            build/ubsan/twister.json
+            build/ubsan/testplan.json
             build/ubsan/**/handler.log
           if-no-files-found: ignore
 
   # The parts are only as good as their sum: every suite in the plan must have
   # run in exactly one part of each job.
   unit-total:
-    needs: [unit, ubsan]
+    needs: [unit, ubsan, integration]
     if: ${{ !cancelled() && needs.unit.result == 'success' }}
     name: UNIT / every suite ran once
     runs-on: ubuntu-24.04
@@ -336,7 +353,7 @@ jobs:
         with:
           path: k-fsw
 
-      - name: Collect the lists
+      - name: Collect reports and hosted checks
         uses: actions/download-artifact@v7
         with:
           pattern: unit-parts-*
@@ -344,11 +361,15 @@ jobs:
           merge-multiple: true
 
       - name: Compare the unit parts with the plan
-        run: python3 k-fsw/tools/ci/unit-parts.py check parts/plan.txt parts/unit-*.txt
+        run: |
+          python3 k-fsw/tools/ci/unit-cases.py --plan parts/plan.json --boot-budget parts/boot-budget.rev \
+            --restart parts/unit-restart.rev parts/unit-*.json
 
       - name: Compare the UBSan parts with the plan
         if: needs.ubsan.result != 'skipped'
-        run: python3 k-fsw/tools/ci/unit-parts.py check parts/plan.txt parts/ubsan-*.txt
+        run: |
+          python3 k-fsw/tools/ci/unit-cases.py --plan parts/plan.json --boot-budget parts/boot-budget.rev \
+            --restart parts/ubsan-restart.rev parts/ubsan-*.json
 
   robot:
     if: >-

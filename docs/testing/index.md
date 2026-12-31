@@ -1,27 +1,31 @@
 # Tests {#testing}
 
-Run the checks that cover the change. From the workspace root:
+From the west workspace root, preview the suite or run selected stages.
 
 ```bash
-./k-fsw/tools/ci/quality.sh
-./k-fsw/tools/ci/unit.sh
-./k-fsw/tools/ci/integration.sh
+./k-fsw/tools/ci/all.sh --plan
+./k-fsw/tools/ci/all.sh --stage quality --stage docs
+./k-fsw/tools/ci/all.sh --stage unit --stage integration
 ```
 
-Before a commit, run `./k-fsw/tools/ci/all.sh`. It defaults to
-`--suite software`: the Zephyr patch check, the manifest, the CI builds, the
-metrics report, the ICD check, the golden recovery builds (`golden.py`), then `quality.sh`,
-`unit.sh`, `coverage.sh`, `integration.sh`, `csp-v1.sh`, `valgrind.sh`,
-`robot.sh` and `docs.sh`.
+A plan lists the stages without building, probing devices or running tests.
+A repeated stage runs once, in suite order. Use `--help` for names.
+Set `KFSW_OUTPUT_ROOT` to an absolute, separate directory for each concurrent
+run. Leave `KFSW_BUILD_DIR` unset for multi-target runs.
+
+Before a commit, run `./k-fsw/tools/ci/all.sh` for the whole software suite.
+This includes the workspace patch and manifest checks, builds, metrics, ICD,
+Golden recovery builds, quality, unit, coverage, integration, CSP 1, Valgrind,
+Robot and documentation. Only `--suite board` adds physical checks. It cannot
+be combined with individual stages. Use `--plan --suite board` to preview it.
 
 | Stage | Also runs |
 | --- | --- |
 | `quality.sh` | `tests/build-options-test.sh` and `tests/ci-suite-test.py` (the build and CI scripts against stubs), the synthetic F746 proof tests, the release evidence and manifest fixture tests, requirement schema/reference and generated-page checks, ruff, clang-format, the description and health slot checks, cppcheck, ShellCheck |
 | `unit.sh` | Twister on both native widths over `tests/unit` and `kfsw-modules/tests`, then the FWU recovery guard and restart check |
 
-The exit status of `all.sh` is the verdict. Every stage prints
-`<STAGE> RESULT: PASS`, and `set -Eeuo pipefail` stops the run at the first
-failure, so a log that ends mid-stage failed there. Doxygen writes its
+Check the exit status and the number of completed stages. The first failure
+stops the run and preserves its exit status. Doxygen writes its
 warnings to `build/docs/doxygen-warnings.log`, not the console, with
 `WARN_AS_ERROR` set: a failing documentation build stops before its result
 line with nothing unusual on screen.
@@ -31,6 +35,68 @@ For a focused native suite:
 ```bash
 ./k-fsw/tools/ci/unit.sh -s kfsw.services.fwu
 ```
+
+Twister runs both native widths by default. Use `-p native_sim/native/64`
+or `-p native_sim/native` to select one. A dry run writes a plan without
+running any tests. Use a separate output directory to keep the last results.
+A passing run requires a fresh JSON report with at least one executed suite.
+If a focused selection is empty, check the platforms in its `testcase.yaml`.
+Use `--no-update` only for debugging. It cannot provide a pass verdict.
+
+```bash
+KFSW_TWISTER_OUT_DIR="$PWD/build/plan" ./k-fsw/tools/ci/unit.sh --dry-run
+KFSW_JOBS=4 ./k-fsw/tools/ci/asan.sh -s kfsw.services.fwu
+```
+
+Builds use half the available CPUs by default, with a minimum of one worker.
+Local runs cap that default at two workers. This cap applies when `CI` is
+unset, empty, `0` or `false`. For example, a 16-CPU host defaults to two
+workers locally and eight with `CI=true`.
+Set `KFSW_JOBS` to a positive worker count to override the default or `0` for
+automatic scheduling. With a positive count, Twister runs one compiler per
+worker. ASan selects the 64-bit platform. Unit, ASan and UBSan write under
+`KFSW_OUTPUT_ROOT` (default `build`) in `twister`, `asan` and `ubsan` respectively.
+
+#### Keep repeated runs small
+
+Twister normally rotates the previous output into `.1`, `.2` and so on.
+For quick iterations, reserve a disposable folder for one suite.
+This command **deletes that folder's previous contents** before running.
+It keeps reports, logs and failed builds and removes most build files after
+a pass. Existing numbered directories remain untouched.
+
+```bash
+KFSW_TWISTER_OUT_DIR="$PWD/build/twister-local" \
+  ./k-fsw/tools/ci/unit.sh -s kfsw.app.startup.staged \
+  --clobber-output --runtime-artifact-cleanup=pass
+```
+
+Use the normal full run for CI, recovery tests, coverage and CodeChecker.
+The recovery check and source analysis need files that cleanup removes.
+Keep the output separate from any other run in progress.
+
+#### Complete local runs with less disk use
+
+From the west workspace root, choose one mode. The default is `unit`.
+
+```bash
+./k-fsw/tools/ci/compact.sh
+./k-fsw/tools/ci/compact.sh ubsan
+./k-fsw/tools/ci/compact.sh asan
+```
+
+Each run creates a fresh directory under `KFSW_OUTPUT_ROOT` (default
+`build`) and prints its path. Compact runs use their own build directory
+even if `KFSW_BUILD_DIR` is set. Twister cleans passing bulk builds as it
+runs. The runner keeps the FWU recovery build for the restart check and
+runs the hosted boot budget check. Once it verifies both reports and
+revision receipts against the full plan, it removes object files and static
+libraries from those two builds. It also removes generated Ninja rules
+from the bulk runs. Logs, reports, receipts and the two hosted executables
+remain available. Failed checks skip this final cleanup.
+Look for `COMPACT RESULT: PASS`. Earlier runs remain on disk until you remove
+their directories. Use the regular runners for focused selections, coverage
+and CodeChecker.
 
 ### Release manifest
 
@@ -180,9 +246,30 @@ The clean `tests/k-ground-fwu-lite-smoke.sh` run uses `kfsw-ops` built by
 `tools/k-ground` with no extra Kconfig or overlay. It checks the resolved
 FWU lite and host-file defaults, rejects a missing host image, then sends,
 validates and activates an image on a native receiver with only the lite
-front end enabled. Slot readback must match the source bytes. Loss and contact
-resume runs use shorter reply timeouts and fewer retries. These are hosted
-UART/KISS checks; Golden recovery over physical CAN still requires HIL.
+front end enabled. Slot readback must match the source bytes.
+
+The hosted loss and contact cases keep the 200 ms reply timeout
+through the last block. After upload the sender allows 2,000 ms for each control
+reply. A new connection can then outlast the receiver's 200 ms wait on
+the previous connection. The premature activation probe requires an
+explicit invalid-state refusal and an unchanged receiver snapshot.
+A lookup timeout fails that check. After validation, activation is sent
+once. An unknown outcome requires reconciliation against the receiver.
+
+The reset cases set the lite sender's timeout to 2,000 ms before the
+first upload. The receiver still uses 200 ms. If the sender stops before
+the selected reset point, the case fails without waiting ten minutes for
+a marker. A successful reset still requires the exact flash offset and
+readback of the interrupted and recovered slot.
+
+Check `stats.json` in the printed evidence directory. `activation_requests`
+must count exactly two requests, one premature and one after a successful
+VERIFY. The bridge counts retries even if it drops them. `control_trace`
+retains up to 32 recent control requests and replies. Match the request
+ID, port and transfer generation. Check elapsed time and dropped bytes.
+`control_trace_omitted` counts older events. The trace describes what
+crossed the bridge. Use the node logs and flash readback for the result.
+Golden recovery on physical CAN still requires HIL.
 
 ### CSP 1
 
@@ -205,26 +292,39 @@ MCUboot parents to local requirements, exact unit/Robot cases, deviations and
 verification gaps. Coverage describes available tests; it does not report
 physical execution.
 
+Without arguments, `tests/hil/run.sh` only reports bench availability.
+Robot can mark a valid dry run as PASS. The root suite starts with
+`KFSW execution` set to `preview`. The counter requires both `executed` and a passing
+`BuiltIn.Set Suite Metadata` setup on the root suite. A command-line metadata
+override cannot turn a dry run into a passing result. Keep historical XML
+and collect a fresh report for the current check.
+
 `tests/requirements/` maps a few requirements to named test cases.
 `software.json` selects twelve hosted Robot cases (boot and ready, parameters
 across a restart, watchdog recovery, corrupt LittleFS and eight interrupted
 uploads); `l496.json` selects
 two physical ones on the NUCLEO (boot and ready, the reset reason and log across
 a reset).
-`tools/ci/robot-counts.py` checks a Robot report against a selection: each
-selected case must appear exactly once, with PASS. The Robot CI job checks
-`software.json` after its scenarios run:
+`tools/ci/robot-counts.py` requires each selected case to appear exactly once
+with PASS. With `KFSW_ROBOT_ACCEPTANCE=1`, the Robot stage checks software
+prerequisites, ignores `ROBOT_OPTIONS` so filters cannot narrow the run,
+rejects skips and checks `software.json`. Default runs keep developer filters
+and allow skips. CI repeats the manifest check after the stage succeeds.
+To reproduce both checks from the workspace root, use the commands below.
+Save any prior reports first. The stage replaces `robot/dry-run` and
+`robot/software` under the output root.
 
 ```bash
-python3 k-fsw/tools/ci/robot-counts.py build/robot/software/output.xml \
-  --required k-fsw/tests/requirements/software.json
+KFSW_ROBOT_ACCEPTANCE=1 ./k-fsw/tools/ci/all.sh --stage robot &&
+  python3 k-fsw/tools/ci/robot-counts.py "${KFSW_OUTPUT_ROOT:-build}/robot/software/output.xml" \
+    --required k-fsw/tests/requirements/software.json
 ```
 
 The board stage does not apply `l496.json`; check it by hand on the board
 report:
 
 ```bash
-python3 k-fsw/tools/ci/robot-counts.py build/robot/board/board/output.xml \
+python3 k-fsw/tools/ci/robot-counts.py "${KFSW_OUTPUT_ROOT:-build}/robot/board/board/output.xml" \
   --board --required k-fsw/tests/requirements/l496.json
 ```
 
@@ -325,9 +425,22 @@ vendor prefixes become errors on the pinned Zephyr. Devicetree parsing, binding
 validation and Kconfig checks run during builds. This does not make every dtc
 warning fatal or check every possible Kconfig composition.
 
-CI splits UNIT and UBSAN into four parts each with Twister's `--subset`, and
-`tools/ci/unit-parts.py` then checks that every suite in the plan ran in exactly
-one part. Compiled objects are shared between build folders and kept between
+CI splits UNIT and UBSAN into four parts each with Twister's `--subset`.
+Each worker runs `tools/ci/unit-parts.py passed` to check its report.
+The aggregate job runs `tools/ci/unit-cases.py` on the full plan and each
+set of four reports. A planned configuration must pass exactly once.
+A missing part, a duplicate or a suite with no passing cases fails the job.
+
+Twister discovers tests that some variants compile out. The audit checks
+the combined cases for each source directory and platform, so a 64-bit run
+cannot cover a missing 32-bit test. It prints the matching build for each
+runtime skip. Only the documented alternatives in `unit-cases.py` count.
+Two multi-boot tests need separate evidence. The boot budget and FWU
+restart scripts each write a revision file after success, and the aggregate
+job checks both against the checkout. Focused local runs need no artifacts
+from other jobs.
+
+Compiled objects are shared between build folders and kept between
 runs; the release manifest job does not share them, because its two builds must
 be independent.
 
@@ -349,8 +462,8 @@ application analysis retains its MEDIUM-or-worse gate for the application and
 the four K-FSW dependency repositories, resolved by path rather than checkout
 name. Dependency findings must be reported to their owner.
 
-Empty or malformed databases, analyzer failures, incomplete test analysis and
-report-export failures fail the stage. Test reports and analyzer logs are in
+An empty merged selection, malformed input, analyzer failures, incomplete test
+analysis or failed report exports fail the stage. Test reports and analyzer logs are in
 `build/codechecker-tests/`; CI uploads them separately from the application
 reports. `KFSW_OUTPUT_ROOT` changes both analysis output locations. Test C files
 outside the UNIT build selection, including HIL and standalone testbench
@@ -382,10 +495,17 @@ are `tests/ground/` and the Twister suite `kfsw.comms.ifstats`. Robot's
 
 ## Bench tests
 
-Physical tests are opt-in, and some flash or reboot the target. Check the
-board, wiring, bitrate and power first.
+Physical tests can flash or reboot the target and clear saved parameters.
+Start from the west workspace root.
 
-1. Ask the bench what it can serve:
+1. Preview the cases offline. Check the equipment, preconditions and
+   `destructive` flags in the YAML plan.
+
+   ```bash
+   ./k-fsw/tests/hil/run.sh --plan board
+   ```
+
+2. Check which devices the bench can use.
 
    ```bash
    ./k-fsw/tests/hil/preflight.sh
@@ -393,15 +513,124 @@ board, wiring, bitrate and power first.
 
    It reports the debug UART, a second serial adapter, a radio port, a CAN
    interface that is up, and which of the six bench shapes can run.
-2. Run one shape:
+
+3. Confirm the probe serial and console belong to the intended board.
+   Check wiring, bitrate and power. Back up the current image and settings
+   and confirm how to restore them before running the selected cases.
 
    ```bash
    ./k-fsw/tests/hil/run.sh board
    ```
 
 The shapes are `software`, `terminal`, `board`, `board-uart`, `board-can` and
-`radio`; `tests/README.md` says what each needs and covers. A shape the bench
-cannot serve is refused with the reason before it starts.
+`radio`. Named runs check the base inventory once and export those devices to
+Robot. Hosted selections skip USB and physical CAN discovery. For `radio`, set
+`KFSW_RADIO_SERIAL` and `KGROUND_HOLYBRO_DEVICE` explicitly to the same
+confirmed host radio. The firmware test erases the selected board and
+installs two images. Confirm the probe, console and radio before starting it.
+
+Every `board-uart` run needs the L496 ST-LINK debug console and a separate
+FTDI adapter for preflight, even with a single `--id`. Keep the L496 console
+connected when testing the F746. Confirm the probe for each connected
+board and the FTDI wiring. Both UART smoke cases flash their targets.
+
+| Case ID | Connect the FTDI adapter to | Set for this run |
+| --- | --- | --- |
+| `uart.debug-shell-csp` | L496 USART3 | `KFSW_FTDI_BOARD=nucleo_l496zg` (default) |
+| `uart.f746-csp` | F746 USART6 | `KFSW_FTDI_BOARD=nucleo_f746zg` |
+
+Run the cases separately. Export `KFSW_FTDI_BOARD` to match the physical
+connection. The runner skips cases for the other board. Diagnostics and
+firmware batches require the L496. If set, `KFSW_DIAGNOSTICS_SHELL`
+must match the debug console of the board wired to the adapter and
+`KFSW_DIAGNOSTICS_KISS` must match `KFSW_FTDI_DEVICE`. A named bench run compares Robot's
+effective port variables with the preflight settings before touching a
+board. Change the environment and rerun preflight to select another port.
+
+For another L496 probe, set `KFSW_L496_STLINK` and the matching
+`KFSW_DEBUG_SERIAL` path under `/dev/serial/by-id/`. The board-specific probe
+takes precedence over `KFSW_STLINK_SERIAL`. For the F746, use
+`KFSW_F746_STLINK` and `KFSW_F746_DEBUG_SERIAL`. A console cannot double
+as an FTDI or radio port.
+
+The `board-can` shape checks the L496 and a physical CAN adapter. Mesh cases
+also need the F746 on the same bus. Two-link limits need a separate FTDI wired
+to the L496. The CAN smoke, accounting and mesh scripts read the private
+`tests/hil/stm32/nucleo-l496zg/can-bench.env`. Confirm that file agrees with
+the selected bus. Run `fwu.can-interrupted` alone on its prepared baseline.
+The standard CAN update installs a different image. Its readbacks need a
+new directory. To repeat the case, set `KFSW_FWU_CAN_OUTPUT` to a fresh path.
+
+### Plan a Robot run offline
+
+Put `--plan` before the shape to print YAML without probing a bench, starting
+tmux or a test, or changing the output directory. Planning needs Robot
+Framework and PyYAML. It checks the catalog and its requirement links, then
+uses Robot's tag filters on the same suites as a run.
+
+```bash
+./k-fsw/tests/hil/run.sh --plan terminal
+./k-fsw/tests/hil/run.sh --plan terminal --id terminal.storage --id terminal.ftp
+./k-fsw/tests/hil/run.sh --plan board-uart --id uart.f746-csp
+./k-fsw/tests/hil/run.sh --plan board-can --exclude destructive
+```
+
+The CAN preview still includes `can.unacked-frame-not-sent`. When run, this
+test takes the adapter down and attempts to restore it on exit. Reserve the
+adapter before running the selection.
+
+Each batch groups consecutive tests with the same hardware, destructive
+status and terminal runner requirement. The `tmux` flag identifies tests using
+the pinned terminal library. It drives subprocesses over pipes. Each case lists
+its catalog preconditions. The plan keeps Robot's order because one test
+can change the image the next test finds. `measured_seconds` sums recorded
+durations and stays `null` if none were measured. Check `unknown_durations`
+before reserving bench time.
+The plan cannot predict runtime skips or confirm that equipment is available.
+
+Use the same exact `--id` arguments to plan and run cases. Duplicate IDs or
+IDs outside the filtered shape fail before device discovery. Standalone
+scripts have separate catalog entries and are outside the Robot plan. You
+can also quote the full `selector` with `--test`.
+
+```bash
+./k-fsw/tests/hil/run.sh terminal --id terminal.storage --id terminal.ftp
+```
+
+The planner accepts Robot's `--suite`, `--test`, `--include` and `--exclude`
+filters. Multiple includes are alternatives within the shape. For example,
+`terminal --include can` selects no cases and cannot run a physical CAN test.
+Named physical shapes reject `--settag` because changing tags after selection
+could remove a required fixture check. Direct Robot options without a shape
+bypass bench preflight.
+
+### Sharing a bench
+
+`tests/hil/run.sh` and `tools/ci/board.sh` use the same exclusive `flock`.
+A physical shape takes the lock before preflight and holds it through Robot
+teardown. The board suite holds it across all cases, including nested shapes.
+A competing run exits with status 75 and names the busy lock file.
+
+The default is `$XDG_CACHE_HOME/kfsw/hil.lock` or `$HOME/.cache/kfsw/hil.lock`.
+The lock path must be absolute because the runners can use different working
+directories. When accounts share a fixture, set `KFSW_HIL_LOCK_FILE` to the
+same writable regular file in a trusted directory outside the build and test
+output directories. Keep the file in place between runs. Symlinks are
+rejected. Standalone scripts and direct `python -m robot` commands bypass
+the lock. Coordinate them with the bench operator.
+
+Plans, dry runs, `software` and `terminal` normally need no lock. A named
+physical dry run still checks the bench inventory. Without a shape, the
+runner locks when Robot selects any physical case or reads a previous report
+to rerun failures. Custom parsers, listeners or additional pre-run modifiers
+can change the selection, so the runner takes the lock for those executions too.
+
+Back up the bench before a physical run. Neither runner restores the
+original image, saved parameters or radio settings automatically. After
+success, failure or interruption, follow the scenario's restoration procedure
+and verify the expected image and settings before handing the bench back.
+
+### Bench procedures
 
 | Check | Procedure |
 | --- | --- |
@@ -429,13 +658,7 @@ Before a tag, prepare and back up the bench, then run:
 ```
 
 This runs the software sequence, then `tools/ci/board.sh`, which can also run
-on its own. The wrapper requires `flock` and holds an exclusive lock from
-before preflight until it exits. A concurrent run using the same lock file
-exits with status 75. The default file is `$XDG_CACHE_HOME/kfsw/hil.lock`,
-or `$HOME/.cache/kfsw/hil.lock` if `XDG_CACHE_HOME` is unset. Set
-`KFSW_HIL_LOCK_FILE` to a shared writable path when accounts with different
-cache directories use the same fixture. Coordinate standalone HIL scripts
-with the bench operator, as they do not acquire this lock.
+on its own.
 
 The board suite runs the following cases in order.
 
@@ -536,6 +759,13 @@ For a bench run that excludes those Robot cases:
 ```bash
 ./k-fsw/tests/hil/run.sh board --exclude destructive
 ```
+
+The `board` and `board-can` shapes check optional fixture tags before
+attempting to clear the saved parameter snapshot for the first selected
+destructive test. An interruption test uses its prepared baseline and skips
+if an earlier test may have overwritten it. `--exclude destructive` and
+Robot's `--dryrun` skip the clear. Only the bench echo benchmark clears its
+old `iperf-bench` directory after checking the required inputs.
 
 Remaining cases can still change clocks, parameters, files or interface state.
 Script entries describe scripts; the modifier neither executes them nor filters

@@ -10,16 +10,16 @@ work="${1:-$(mktemp -d /tmp/kfsw-golden-auto.XXXXXX)}"
 mkdir -p "$work"
 trap 'echo "GOLDEN AUTO: evidence in $work"' EXIT
 
-# shellcheck source=/dev/null
-set -a; . "$here/stm32/nucleo-l496zg/can-bench.env"; set +a
+# shellcheck source=tests/hil/resources/board.sh
+source "$here/resources/board.sh"
+hil_load_can_bench "$here/stm32/nucleo-l496zg/can-bench.env"
 
 fail() { echo "GOLDEN AUTO RESULT: FAIL - $*"; exit 1; }
 skip() { echo "GOLDEN AUTO RESULT: NOT RUN - $*"; exit 0; }
 
 probe="${KFSW_STLINK_SERIAL:-${KFSW_L496_STLINK:-}}"
 [[ -n "$probe" ]] || skip "set KFSW_STLINK_SERIAL from the bench environment"
-console="$(ls "/dev/serial/by-id/"*"$probe"*-if02 2>/dev/null | head -1 || true)"
-[[ -n "$console" ]] || skip "no L496 console; is it plugged in?"
+console="$(hil_console_for_probe "$probe" "${KFSW_DEBUG_SERIAL:-}")" || skip "no matching L496 console"
 [[ -f "$HOME/.config/kfsw/mcuboot-signing-key.pem" ]] || skip "no MCUboot signing key"
 
 cd "$root"

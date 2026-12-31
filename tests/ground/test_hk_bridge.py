@@ -3,6 +3,9 @@ import io
 import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 
@@ -135,6 +138,41 @@ class BridgeTests(unittest.TestCase):
 class CspVersionTests(unittest.TestCase):
     def tearDown(self):
         hk.csp_version = 2
+
+    def test_only_unicast_nodes_in_captures(self):
+        for version, last in ((1, 30), (2, 16382)):
+            hk.csp_version = version
+            for node in (0, 1, last, last + 1):
+                with self.subTest(version=version, node=node):
+                    record = hk.capture_record(node, sample(), 123)
+                    rows = hk.read_capture(io.StringIO(json.dumps(record) + '\n'))
+                    if node in (1, last):
+                        self.assertEqual(list(rows), [(node, sample(), 123)])
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'invalid source node'):
+                            list(rows)
+
+    def test_blank_source_fails_before_opening_capture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            capture = Path(folder) / "new.jsonl"
+            for source in ("--device", "--replay"):
+                result = subprocess.run([sys.executable, hk.__file__, source, "",
+                                         "--capture", str(capture), "--yamcs", "none"],
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(capture.exists())
+
+    def test_invalid_poll_fails_before_serial_open(self):
+        for version, broadcast in ((1, 31), (2, 16383)):
+            command = [sys.executable, hk.__file__, '--device', '/missing-device',
+                       '--csp-version', str(version), '--once', '--yamcs', 'none']
+            for args in (['--node', '0'], ['--node', str(broadcast)],
+                         ['--node', '1', '--source', '0'],
+                         ['--node', '1', '--source', str(broadcast)],
+                         ['--node', '16'], ['--node', '1', '--port', '0']):
+                with self.subTest(version=version, args=args):
+                    result = subprocess.run(command + args, capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 2, result.stderr)
 
     def test_csp1_header_is_four_bytes_with_the_source_first(self):
         hk.csp_version = 1

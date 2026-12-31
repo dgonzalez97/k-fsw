@@ -143,7 +143,10 @@ a node can report why it went down. `param get last_reason`, `last_detail` and
 
 ### MCUboot
 
-The bootloader is not in the default image. Build it with sysbuild:
+The default image runs without a bootloader. The build script passes
+`--no-sysbuild` even when the user's west configuration enables sysbuild.
+Leave `KFSW_SYSBUILD` unset or set it to `0` for this image. To include
+MCUboot, use `1` and name the signing key explicitly.
 
 ```bash
 P="$PWD/k-fsw/config/profiles"

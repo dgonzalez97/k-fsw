@@ -7,16 +7,20 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import shlex
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
+ROOT_SETUP = ('<kw name="Set Suite Metadata" owner="BuiltIn" type="SETUP">'
+              '<status status="PASS"/></kw>')
 
 
 class Suites(unittest.TestCase):
@@ -37,7 +41,7 @@ class Suites(unittest.TestCase):
         self.binary.mkdir()
         for command in ('bash', 'env', 'python3', 'readlink', 'dirname', 'mktemp',
                         'rm', 'tr', 'cat', 'grep', 'sed', 'mkdir', 'date', 'find',
-                        'flock'):
+                        'flock', 'sort', 'stat'):
             (self.binary / command).symlink_to(shutil.which(command))
         self.env['PATH'] = str(self.binary)
         self.stub_paths = set()
@@ -45,7 +49,7 @@ class Suites(unittest.TestCase):
                         'JLinkExe', 'candump', 'cansend', 'stty', 'picocom'):
             self.script(self.binary / command,
                         f'echo "FORBIDDEN {command} $*" >> "$TRACE"; exit 99')
-        for name in ('all.sh', 'board.sh', 'unit.sh', 'robot-counts.py'):
+        for name in ('all.sh', 'board.sh', 'unit.sh', 'unit-parts.py', 'asan.sh', 'ubsan.sh', 'robot-counts.py'):
             shutil.copy2(REPO / 'tools/ci' / name, self.ci / name)
 
     def script(self, path, body):
@@ -105,24 +109,404 @@ class Suites(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn(message, result.stdout)
         self.assertEqual(run('check', none, none).returncode, 1)
+        plan.write_text('a p\na p\n')
+        self.assertIn('duplicate in plan', run('check', plan, one).stdout)
+
+    def test_split_results_require_executed_suites(self):
+        tool = REPO / 'tools/ci/unit-parts.py'
+        report = self.root / 'twister.json'
+        part = self.root / 'part.txt'
+        suite = dict(name='example', platform='native_sim/native')
+        for status in ('None', 'failed', 'error', 'not run', 'blocked', None, 'passed'):
+            report.write_text(json.dumps({'testsuites': [
+                suite | {'status': status},
+                dict(name='other', platform='another', status='filtered')]}))
+            result = subprocess.run([sys.executable, tool, 'passed', report, part],
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            with self.subTest(status=status):
+                if status == 'passed':
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                    self.assertEqual(part.read_text(), 'example native_sim/native\n')
+                else:
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn('example', result.stdout)
+                    self.assertFalse(part.exists())
+
+    def twister_success(self, directory):
+        report = {"testsuites": [dict(name="example", platform="native", status="passed")]}
+        return f"""mkdir -p "{directory}"
+echo '{json.dumps(report)}' > "{directory}/twister.json"
+"""
+
+    def test_unit_requires_a_fresh_nonempty_report(self):
+        self.script(self.repo / 'tools/_common.sh', 'KFSW_ROOT="$(dirname "$KFSW_REPO_DIR")"')
+        out = self.root / 'build/twister'
+        out.mkdir(parents=True)
+        self.script(self.binary / 'west', 'exit 0')
+        args = ('-s', 'example')
+        for stale in (False, True):
+            with self.subTest(stale=stale):
+                if stale:
+                    (out / 'twister.json').write_text(json.dumps({'testsuites': [
+                        dict(name='example', platform='native', status='passed')]}))
+                result = self.run_script('unit.sh', *args)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertNotIn('RESULT: PASS', result.stdout)
+        for entries in ([], [{'status': 'filtered'}], [{'status': 'skipped'}]):
+            with self.subTest(entries=entries):
+                content = json.dumps(dict(testsuites=entries))
+                self.script(self.binary / 'west', f"""echo '{content}' > "{out}/twister.json" """)
+                result = self.run_script('unit.sh', *args)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn('no suites', result.stdout)
+        custom = self.root / 'custom output'
+        self.script(self.binary / 'west', self.twister_success(custom).replace(
+            '/twister.json', '/custom_run.json'))
+        result = self.run_script('unit.sh', '-vo', str(custom), '--report-name=custom',
+                                 '--report-suffix', 'run', *args)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('RESULT: PASS', result.stdout)
+        for flag in ('-vu', '--no-update'):
+            result = self.run_script('unit.sh', flag, *args)
+            self.assertNotIn('RESULT: PASS', result.stdout)
+
+    def test_twister_selection_and_limits(self):
+        self.script(self.repo / 'tools/_common.sh', 'KFSW_ROOT="$(dirname "$KFSW_REPO_DIR")"')
+        self.script(self.binary / 'west', """
+echo "$CMAKE_BUILD_PARALLEL_LEVEL" >> "$TRACE"
+printf '%s\\n' "$@" >> "$TRACE"
+while [[ "$1" != --outdir ]]; do shift; done
+""" + self.twister_success('$2') + """
+exit "${WEST_STATUS:-0}"
+""")
+        self.env.update(KFSW_JOBS='3', KFSW_OUTPUT_ROOT=str(self.root / 'out one'))
+        for script, mode in [('unit', 'twister'), ('asan', 'asan'), ('ubsan', 'ubsan')]:
+            result = self.run_script(script + '.sh', '--dry-run')
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertNotIn('RESULT: PASS', result.stdout)
+            args = self.trace()
+            self.assertEqual(args[0], '1')
+            self.assertEqual(args[args.index('--jobs') + 1], '3')
+            self.assertEqual(args[args.index('--outdir') + 1], self.env['KFSW_OUTPUT_ROOT'] + '/' + mode)
+            self.assertIn('native_sim/native/64', args)
+            self.assertEqual('native_sim/native' in args, script != 'asan')
+            if script != 'unit':
+                self.assertIn('--enable-' + script, args)
+        result = self.run_script('unit.sh', '-p', 'native_sim/native', '--build-only')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn('native_sim/native/64', self.trace())
+        self.assertNotIn('RESULT: PASS', result.stdout)
+        result = self.run_script('unit.sh', '-vvpnative_sim/native', '-y')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn('native_sim/native/64', self.trace())
+        result = self.run_script('unit.sh', '-vspyO', '-p', 'native_sim/native')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('RESULT: PASS', result.stdout)
+        for mode, error in [('asan', 'ERROR: AddressSanitizer: bad write'),
+                            ('ubsan', 'runtime error: overflow')]:
+            log = Path(self.env['KFSW_OUTPUT_ROOT']) / mode / 'handler.log'
+            log.write_text(error)
+            result = self.run_script(mode + '.sh', '-s', 'a')
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(error, result.stdout)
+            log.unlink()
+        self.env['WEST_STATUS'] = '7'
+        for script in ('asan.sh', 'ubsan.sh', 'unit.sh'):
+            result = self.run_script(script, '-s', 'a')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('RESULT: PASS', result.stdout)
+
+    def test_sanitizer_scans_logs_only(self):
+        self.script(self.repo / 'tools/_common.sh', 'KFSW_ROOT="$(dirname "$KFSW_REPO_DIR")"')
+        out = self.root / 'build/asan'
+        self.script(self.binary / 'west', self.twister_success(out))
+        suite = out / 'native sim/host_gnu/example'
+        (suite / 'CMakeFiles').mkdir(parents=True)
+        error = 'ERROR: LeakSanitizer: detected memory leaks'
+        (suite / 'build.ninja').write_text(error)
+        (suite / 'CMakeFiles/CMakeOutput.log').write_text(error)
+        result = self.run_script('asan.sh', '-s', 'example')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('ASAN RESULT: PASS', result.stdout)
+
+        for log in (suite / 'handler_stderr.log', suite / 'simulator.log', out / 'twister.log'):
+            with self.subTest(log=log):
+                log.write_text(error)
+                result = self.run_script('asan.sh', '-s', 'example')
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn('ASAN RESULT: FAIL', result.stdout)
+                self.assertIn(error, result.stdout)
+                log.unlink()
+        (suite / 'handler.log').write_text(error)
+        (suite / 'handler_stderr.log').write_text(error)
+        result = self.run_script('asan.sh', '-s', 'example')
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.stdout.count(error), 1, result.stdout)
+
+    def test_sanitizer_scan_error_fails_run(self):
+        self.script(self.repo / 'tools/_common.sh', 'KFSW_ROOT="$(dirname "$KFSW_REPO_DIR")"')
+        self.script(self.binary / 'west', self.twister_success(self.root / 'build/ubsan'))
+        (self.binary / 'grep').unlink()
+        self.script(self.binary / 'grep', 'echo "cannot read logs" >&2; exit 2')
+        result = self.run_script('ubsan.sh', '-s', 'example')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('cannot read logs', result.stdout)
+        self.assertNotIn('RESULT: PASS', result.stdout)
+
+    def test_twister_inspection_ignores_stale_results(self):
+        self.script(self.repo / 'tools/_common.sh', 'KFSW_ROOT="$(dirname "$KFSW_REPO_DIR")"')
+        self.stub('tests/unit/services_fwu/check_recovery.py')
+        self.script(self.binary / 'west', 'exit 0')
+        out = self.root / 'build/asan'
+        stale = out / 'native/kfsw.services.fwu.recovery/zephyr'
+        stale.mkdir(parents=True)
+        (stale / '.config').touch()
+        (stale / 'handler.log').write_text('ERROR: AddressSanitizer: old run')
+        for flags in [('-vy',), ('-vvb',), ('-iyv',), ('-vEout.json',), ('-czimage.elf',),
+                      ('--list-tests',), ('--list-tags',), ('--test-tree',), ('--cmake-only',),
+                      ('--report-summary', '3'), ('-E', 'out.json'), ('--save-tests=out.json',),
+                      ('-z', 'image.elf'), ('-zimage.elf',), ('--size', 'image.elf'),
+                      ('--size=image.elf',), ('--generate-hardware-map', 'map.yml'),
+                      ('--generate-hardware-map=map.yml',)]:
+            result = self.run_script('asan.sh', *flags)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual(self.trace(), [])
+            self.assertNotIn('RESULT: PASS', result.stdout)
+        for flags in [('-O', 'other'), ('-vOother',), ('-ybO', 'other'), ('--outdir=other',)]:
+            result = self.run_script('unit.sh', *flags)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('KFSW_TWISTER_OUT_DIR', result.stdout)
 
     def test_recovery_check_runs_only_where_its_build_is(self):
         self.script(self.repo / 'tools/_common.sh', 'KFSW_ROOT="$(dirname "$KFSW_REPO_DIR")"')
         self.stub('tests/unit/services_fwu/check_recovery.py')
         suite = self.root / 'build/twister/native/kfsw.services.fwu.recovery'
-        self.script(self.binary / 'west', f'mkdir -p {suite}')
+        west = self.twister_success(self.root / 'build/twister')
+        self.script(self.binary / 'west', west + f'mkdir -p {suite}')
         result = self.run_script('unit.sh', '--subset', '1/4')
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('NOT RUN', result.stdout)
         self.assertEqual(self.trace(), [])
         self.assertEqual(self.run_script('unit.sh').returncode, 1)
 
-        self.script(self.binary / 'west', f'mkdir -p {suite}/zephyr; echo > {suite}/zephyr/.config')
+        self.script(self.binary / 'west', west + f'mkdir -p {suite}/zephyr; echo > {suite}/zephyr/.config')
         for args in ((), ('--subset', '2/4')):
             result = self.run_script('unit.sh', *args)
             self.assertEqual(result.returncode, 0, result.stdout)
             self.assertEqual(self.trace(),
                              [f'tests/unit/services_fwu/check_recovery.py {suite}'])
+
+    def common_fixture(self):
+        for name in ('tools/_common.sh', 'config/targets/linux.env'):
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / name, self.repo / name)
+
+    def test_build_job_defaults_and_overrides(self):
+        self.common_fixture()
+        self.script(self.binary / 'nproc', 'echo "$CPUS"')
+        self.script(self.ci / 'jobs.sh', """
+source "$(dirname "$0")/../_common.sh" linux
+echo "$KFSW_JOBS ${CMAKE_BUILD_PARALLEL_LEVEL:-unset}"
+""")
+        for cpus, ci, jobs, expected in (
+                ('1', '', '', '1 1'), ('3', '', '', '1 1'), ('16', '', '', '2 2'),
+                ('16', 'false', '', '2 2'), ('16', 'true', '', '8 8'), ('16', '1', '', '8 8'),
+                ('16', '', '5', '5 5'), ('16', 'true', '3', '3 3'), ('16', '', '0', '0 unset')):
+            with self.subTest(cpus=cpus, ci=ci, jobs=jobs):
+                self.env.update(CPUS=cpus, CI=ci, KFSW_JOBS=jobs)
+                result = self.run_script('jobs.sh')
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(result.stdout.strip(), expected)
+        self.env['KFSW_JOBS'] = '-1'
+        self.assertEqual(self.run_script('jobs.sh').returncode, 2)
+
+    def compact_fixture(self):
+        self.common_fixture()
+        for name in ('tools/ci/compact.sh', 'tools/ci/unit-cases.py'):
+            shutil.copy2(REPO / name, self.repo / name)
+        self.env.update(KFSW_JOBS='2', KFSW_TWISTER_OUT_DIR=str(self.root / 'old'),
+                        KFSW_RESTART_RECEIPT=str(self.root / 'old.rev'))
+        self.script(self.binary / 'git', 'echo fake-head')
+        self.stub('tests/unit/services_fwu/check_recovery.py')
+        self.stub('tests/boot-budget-smoke.sh', 'echo "${BOOT_HEAD:-fake-head}" > "$KFSW_BOOT_BUDGET_RECEIPT"')
+
+        def suite(name, source, skip):
+            return dict(name=name, path='k-fsw/tests/unit/' + source, platform='native_sim/native/64',
+                        status='passed', testcases=[dict(identifier=name + '.ok', status='passed'),
+                                                   dict(identifier=name + '.' + skip, status='skipped')])
+
+        recovery = suite('kfsw.services.fwu.recovery', 'services_fwu',
+                         'services_fwu_restart.restart_is_idle_with_partial_image')
+        boot = suite('kfsw.services.boot_budget', 'services_boot_budget', 'boot_budget.hosted_prepare')
+        plan = [dict(entry, status='None') for entry in (recovery, boot)]
+        for name, entries in [('plan', plan), ('recovery', [recovery]), ('bulk', [boot])]:
+            entries += [dict(status='filtered'), dict(status='skipped')]
+            (self.root / 'home' / name).write_text(json.dumps(dict(testsuites=entries)))
+        self.script(self.binary / 'west', """
+echo "$*" >> "$TRACE"
+while [[ "$1" != --outdir ]]; do shift; done
+out="$2"
+mkdir -p "$out"
+case "$out" in
+    */plan)
+        if [[ -z "${NO_PLAN:-}" ]]; then cat "$HOME/plan" > "$out/testplan.json"; fi ;;
+    */recovery)
+        cat "$HOME/recovery" > "$out/twister.json"
+        if [[ -z "${NO_RESTART:-}" ]]; then
+            dir="$out/native/kfsw.services.fwu.recovery/zephyr"
+            mkdir -p "$dir"
+            echo > "$dir/.config"
+            echo > "$dir/recovery.obj"
+        fi ;;
+    */bulk)
+        cat "$HOME/bulk" > "$out/twister.json"
+        echo "${SANITIZER_ERROR:-}" > "$out/handler_stderr.log" ;;
+    *) exit 99 ;;
+esac
+""")
+
+    def test_compact_runs_each_part_once(self):
+        self.compact_fixture()
+        self.assertFalse((self.root / 'build').exists())
+        for args in ((), ('unit',), ('ubsan',), ('asan',)):
+            mode = args[0] if args else 'unit'
+            result = self.run_script('compact.sh', *args)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn('UNIT CASES: 2 configurations', result.stdout)
+            self.assertIn('COMPACT RESULT: PASS', result.stdout)
+            plan, recovery, check, bulk, boot = self.trace()
+            self.assertIn('--dry-run', plan)
+            self.assertIn('-s kfsw.services.fwu.recovery', recovery)
+            self.assertIn('check_recovery.py', check)
+            self.assertIn('boot-budget-smoke.sh', boot)
+            for command in (plan, recovery, bulk):
+                self.assertNotIn('--clobber-output', command)
+                self.assertEqual('--runtime-artifact-cleanup=pass' in command, command == bulk)
+                if mode != 'unit':
+                    self.assertIn('--enable-' + mode, command)
+            pattern = bulk.split('--test-pattern ')[1].split()[0]
+            self.assertIsNone(re.search(pattern, 'kfsw.services.fwu.recovery'))
+            self.assertIsNotNone(re.search(pattern, 'kfsw.services.fwu.recovery.other'))
+        self.assertEqual(len(list((self.root / 'build').glob('compact-unit.*'))), 2)
+        self.assertFalse((self.root / 'old.rev').exists())
+
+    def test_compact_prunes_private_objects_only_after_verification(self):
+        self.compact_fixture()
+        root = self.root / 'out one'
+        previous = root / 'compact-unit.abcdef/recovery'
+        previous.mkdir(parents=True)
+        (previous / 'old.o').write_text('keep')
+        self.env.update(KFSW_OUTPUT_ROOT=str(root), KFSW_BUILD_DIR=str(previous))
+        (self.binary / 'ln').symlink_to(shutil.which('ln'))
+        self.stub('tests/boot-budget-smoke.sh', """
+[[ "$KFSW_BUILD_DIR" == "$KFSW_OUTPUT_ROOT/linux" ]]
+dir="$KFSW_OUTPUT_ROOT/tests/boot-budget"
+mkdir -p "$dir"
+ln -s "$KFSW_OUTPUT_ROOT/../compact-unit.abcdef/recovery" "$dir/previous"
+echo > "$KFSW_OUTPUT_ROOT/bulk/keep.o"
+mkdir -p "$KFSW_OUTPUT_ROOT/bulk/native/suite/CMakeFiles"
+echo > "$KFSW_OUTPUT_ROOT/bulk/native/suite/build.ninja"
+echo > "$KFSW_OUTPUT_ROOT/bulk/native/suite/CMakeFiles/rules.ninja"
+echo > "$KFSW_OUTPUT_ROOT/bulk/native/suite/CMakeFiles/keep.ninja"
+echo > "$dir/build.ninja"
+echo > "$dir/boot.o"
+echo > "$dir/libboot.a"
+echo > "$dir/zephyr.exe"
+echo > "$dir/build.log"
+echo "${BOOT_HEAD:-fake-head}" > "$KFSW_BOOT_BUDGET_RECEIPT"
+""")
+        for passed in (False, True):
+            self.env['BOOT_HEAD'] = 'fake-head' if passed else 'stale'
+            result = self.run_script('compact.sh')
+            self.assertEqual(result.returncode, 0 if passed else 1, result.stdout)
+            out = Path(result.stdout.splitlines()[0].removeprefix('COMPACT: '))
+            self.assertEqual(out.parent, root)
+            for name in ('recovery/native/kfsw.services.fwu.recovery/zephyr/recovery.obj',
+                         'tests/boot-budget/boot.o', 'tests/boot-budget/libboot.a',
+                         'bulk/native/suite/build.ninja', 'bulk/native/suite/CMakeFiles/rules.ninja'):
+                self.assertEqual((out / name).exists(), not passed, name)
+            for name in ('plan/testplan.json', 'recovery/twister.json', 'bulk/twister.json',
+                         'restart.rev', 'boot-budget.rev', 'bulk/handler_stderr.log', 'bulk/keep.o',
+                         'tests/boot-budget/zephyr.exe', 'tests/boot-budget/build.log',
+                         'tests/boot-budget/build.ninja', 'bulk/native/suite/CMakeFiles/keep.ninja'):
+                self.assertTrue((out / name).is_file(), name)
+            self.assertEqual((previous / 'old.o').read_text(), 'keep')
+
+    def test_compact_rejects_bad_options_and_missing_evidence(self):
+        self.compact_fixture()
+        for args in (('',), ('../board',), ('unit', '--clobber-output')):
+            self.assertEqual(self.run_script('compact.sh', *args).returncode, 2)
+            self.assertEqual(self.trace(), [])
+        root = self.root / 'out one'
+        self.assertFalse(root.exists())
+        self.env['KFSW_OUTPUT_ROOT'] = str(root)
+        for key, value, error in [('NO_PLAN', '1', 'missing Twister plan'),
+                                  ('NO_RESTART', '1', 'missing FWU restart receipt'),
+                                  ('BOOT_HEAD', 'stale', 'stale boot budget receipt'),
+                                  ('SANITIZER_ERROR', 'runtime error: bad shift', 'bad shift')]:
+            self.env[key] = value
+            result = self.run_script('compact.sh', 'ubsan')
+            del self.env[key]
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(error, result.stdout)
+            self.assertNotIn('COMPACT RESULT: PASS', result.stdout)
+        self.assertTrue(any('bad shift' in p.read_text() for p in root.glob('*/bulk/handler_stderr.log')))
+        plan = self.root / 'home/plan'
+        report = json.loads(plan.read_text())
+        report['testsuites'][1]['testcases'].append(dict(identifier='kfsw.services.boot_budget.missing'))
+        plan.write_text(json.dumps(report))
+        result = self.run_script('compact.sh')
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('missing pass:', result.stdout)
+        shutil.copy2(self.root / 'home/recovery', self.root / 'home/bulk')
+        result = self.run_script('compact.sh')
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('duplicate suite', result.stdout)
+
+    def test_optimized_python_cannot_issue_a_false_boot_receipt(self):
+        wrapper = self.repo / 'tests/boot-budget-smoke.sh'
+        wrapper.parent.mkdir()
+        shutil.copy2(REPO / 'tests/boot-budget-smoke.sh', wrapper)
+        self.script(self.repo / 'tools/_common.sh', f'KFSW_REPO_DIR="{self.repo}"')
+        self.script(self.binary / 'west', 'exit 0')
+        self.script(self.binary / 'git', 'echo fake-head')
+        receipt = self.root / 'boot.rev'
+        self.env.update(KFSW_OUTPUT_ROOT=str(self.root), PYTHONOPTIMIZE='1',
+                        KFSW_BOOT_BUDGET_RECEIPT=str(receipt))
+        for marker, code, error in [('MODEL: prepared', 5, 'exit 5'),
+                                    ('MODEL: prepared_extra', 0, 'expected'),
+                                    ('MODEL: prepared', 0, '2 MiB native flash')]:
+            with self.subTest(marker=marker, code=code):
+                self.script(self.root / 'tests/boot-budget/zephyr/zephyr.exe',
+                            f': > "${{2#-flash=}}"; echo "{marker}"; exit {code}')
+                result = self.run_script(wrapper)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn('RESULT: PASS', result.stdout)
+                self.assertIn(error, result.stdout)
+                self.assertFalse(receipt.exists())
+
+    def test_recovery_rejects_bad_flash_and_sanitizer_output_under_optimization(self):
+        build = self.root / 'recovery'
+        zephyr = build / 'zephyr'
+        zephyr.mkdir(parents=True)
+        (zephyr / '.config').write_text('CONFIG_KFSW_FWU_RECOVERY=y\n')
+        self.script(self.binary / 'cc', 'echo "swap offset updater mode secondary-slot services '
+                    'target primary A execute from permanent Golden must not overlap '
+                    'requires MCUboot outside native tests" >&2; exit 1')
+        (build / 'compile_commands.json').write_text(json.dumps([
+            dict(file='/src/fwu/fwu.c', directory=str(build), command='cc -o fwu.o')]))
+        self.env['PYTHONOPTIMIZE'] = '1'
+        for data, error in [('0', ''), ('(i * 31 + 7) & 255', 'runtime error: overflow')]:
+            with self.subTest(error=error):
+                self.script(zephyr / 'zephyr.exe', f"""
+python3 -c 'import sys; open(sys.argv[1], "wb").write(bytes(0xc000) + bytes({data} for i in range(4096)))' "${{1#-flash=}}"
+echo " PASS - ${{2##*::}} in 0.000 seconds"
+echo "PROJECT EXECUTION SUCCESSFUL"
+echo "{error}" >&2
+""")
+                result = self.run_script(Path(sys.executable), REPO / 'tests/unit/services_fwu/check_recovery.py', build)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(error or 'partial image', result.stdout)
 
     def test_selection(self):
         stages = ('build', 'metrics', 'quality', 'unit', 'coverage', 'integration', 'csp-v1',
@@ -147,6 +531,85 @@ class Suites(unittest.TestCase):
             self.assertEqual(Path(self.env['TRACE']).read_text().splitlines(), list(expected))
             Path(self.env['TRACE']).unlink()
 
+    def test_stages_ignore_inherited_profile_directory(self):
+        self.env.update(KFSW_BUILD_DIR=str(self.root / 'saved profile'),
+                        KFSW_OUTPUT_ROOT=str(self.root / 'ci outputs'))
+        check = '[[ -z "${KFSW_BUILD_DIR:-}" && "$KFSW_OUTPUT_ROOT" == */"ci outputs" ]]'
+        self.stub('tools/ci/quality.sh', check)
+        self.stub('tools/build.sh', check)
+        shutil.copy2(REPO / 'tools/ci/build.sh', self.ci / 'build.sh')
+        for script, args in [('all.sh', ('--stage', 'quality')), ('build.sh', ())]:
+            with self.subTest(script=script):
+                result = self.run_script(script, *args)
+                self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.trace(), ['tools/build.sh linux', 'tools/build.sh nucleo_l496zg'])
+
+    def test_standalone_stages_keep_linux_images_separate(self):
+        output = self.root / 'ci outputs'
+        self.env.update(KFSW_BUILD_DIR=str(self.root / 'saved profile'), KFSW_OUTPUT_ROOT=str(output))
+        # Stop integration after its two builds, before the first ground test.
+        self.script(self.binary / 'socat', 'exit 99')
+        self.script(self.binary / 'python3-checks', 'exit 73')
+        self.env['KFSW_PYTHON'] = str(self.binary / 'python3-checks')
+        for path in ('tools/hil/test_descriptions.py', 'tests/hil-scenarios-test.py',
+                     'tests/hil/run.sh', 'tools/ci/robot-counts.py'):
+            self.stub(path)
+        for script in ('integration.sh', 'robot.sh', 'build.sh'):
+            shutil.copy2(REPO / 'tools/ci' / script, self.ci)
+        for script in ('build-linux-node2.sh', 'csp-version.sh'):
+            shutil.copy2(REPO / 'tests' / script, self.repo / 'tests')
+        self.script(self.repo / 'tools/build.sh', '''
+[[ "$KFSW_PRISTINE" == always && "$1" == linux ]]
+dir="${KFSW_BUILD_DIR:-$KFSW_OUTPUT_ROOT/$1}"
+echo "image $dir|$KFSW_EXTRA_CONF_FILE|${KFSW_EXTRA_DTC_OVERLAY_FILE:-}" >> "$TRACE"''')
+        config = self.repo / 'tests/config'
+        images = [
+            f'image {output}/linux|{config}/param-fixtures.conf;{config}/uart-link-test.conf;'
+            f'{self.repo}/config/profiles/linux-temperature.conf|',
+            f'image {output}/tests/linux-node2|{config}/linux-node2.conf;{config}/uart-link-test.conf|',
+            f'image {output}/tests/linux-recovery|{config}/linux-rx-stall.conf|{config}/linux-watchdog.overlay',
+        ]
+        for script, status, expected in [('integration.sh', 73, images[:2]), ('robot.sh', 0, images)]:
+            with self.subTest(script=script):
+                result = self.run_script(script)
+                self.assertEqual(result.returncode, status, result.stdout)
+                self.assertEqual([line for line in self.trace() if line.startswith('image ')], expected)
+
+    def test_preview_and_selected_stages(self):
+        for args in [(), ('--suite', 'board')]:
+            result = self.run_script('all.sh', '--plan', *args)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn('quality', result.stdout)
+            self.assertEqual('board' in result.stdout, bool(args))
+            self.assertNotIn('RESULT: PASS', result.stdout)
+            self.assertEqual(self.trace(), [])
+        for stage in ('quality', 'docs', 'unit'):
+            self.stub(f'tools/ci/{stage}.sh')
+        for args in [('--stage',), ('--stage', 'board'), ('--stage', '../build'),
+                     ('--stage', 'quality', '--stage', 'unknown'),
+                     ('--stage', 'quality', '--suite', 'board'),
+                     ('--suite', 'board', '--stage', 'quality'),
+                     ('--suite', 'board', '--suite', 'software')]:
+            result = self.run_script('all.sh', *args)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertEqual(self.trace(), [])
+        stages = ('--stage', 'docs', '--stage', 'quality', '--stage', 'docs')
+        result = self.run_script('all.sh', *stages, '--plan')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.trace(), [])
+        self.assertLess(result.stdout.index('quality'), result.stdout.index('docs'))
+        self.assertNotIn('unit', result.stdout)
+        result = self.run_script('all.sh', *stages)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.trace(), ['tools/ci/quality.sh ', 'tools/ci/docs.sh '])
+        self.assertIn('2/2', result.stdout)
+        self.stub('tools/ci/quality.sh', 'exit 9')
+        result = self.run_script('all.sh', *stages)
+        self.assertEqual(result.returncode, 9, result.stdout)
+        self.assertEqual(self.trace(), ['tools/ci/quality.sh '])
+        self.assertIn('quality', result.stdout)
+        self.assertNotIn('RESULT: PASS', result.stdout)
+
     def board_fixture(self):
         self.script(self.repo / 'tools/_common.sh',
                     'KFSW_ROOT="$(dirname "$KFSW_REPO_DIR")"\nexport KFSW_BUILD_DIR=wrong-target')
@@ -160,9 +623,14 @@ class Suites(unittest.TestCase):
                          'tests/hil/mcuboot/rollback.sh', 'tools/f746-proof.sh'} <= paths)
         for relative in paths - {'tools/_common.sh'}:
             self.stub(relative)
+        shutil.copy2(REPO / 'tests/hil/shapes.sh', self.repo / 'tests/hil/shapes.sh')
         self.stub('tests/hil/preflight.sh', '''
 case "${1:-}" in
-  ''|--export) exit 0 ;;
+  '') exit 0 ;;
+  --export)
+    echo KFSW_STLINK_SERIAL=selected
+    echo KFSW_L496_STLINK=selected
+    exit 0 ;;
   board) [[ "${ATTACHED:-0}" == 1 ]] && exit 0 ;;
   *) [[ "${ALL_ATTACHED:-0}" == 1 ]] && exit 0 ;;
 esac
@@ -170,9 +638,11 @@ echo "needs absent $1 device" >&2
 exit 1''')
         self.stub('tests/hil/run.sh', '''
 [[ -z "${KFSW_BUILD_DIR:-}" ]]
+source "$(dirname "$0")/shapes.sh"
+kfsw_lock_fixture ROBOT
 mkdir -p "$KFSW_ROBOT_OUT_DIR"
-printf '<robot><suite><test name="case"><status status="%s">fixture reason</status></test><test name="absent F746"><status status="SKIP">F746 not attached</status></test></suite></robot>' "${ROBOT_STATUS:-PASS}" > "$KFSW_ROBOT_OUT_DIR/output.xml"
-[[ "${ROBOT_STATUS:-PASS}" != FAIL ]]''')
+printf '<robot><suite name="Board">ROOT_SETUP<meta name="KFSW execution">executed</meta><test name="case"><status status="%s">fixture reason</status></test><test name="absent F746"><status status="SKIP">F746 not attached</status></test><status status="PASS"/></suite></robot>' "${ROBOT_STATUS:-PASS}" > "$KFSW_ROBOT_OUT_DIR/output.xml"
+[[ "${ROBOT_STATUS:-PASS}" != FAIL ]]'''.replace('ROOT_SETUP', ROOT_SETUP))
         for name in ('watchdog/watchdog-reset.sh', 'health/health-reset.sh'):
             self.stub('tests/hil/' + name, 'echo "NOT RUN: fixture baseline unavailable"')
         binary = self.root / 'bin'
@@ -213,6 +683,31 @@ printf '<robot><suite><test name="case"><status status="%s">fixture reason</stat
         self.assertIn('BOARD RESULT: NOT RUN', result.stdout)
         self.assertTrue(self.trace())
 
+    def test_relative_fixture_lock_stops_before_preflight(self):
+        self.board_fixture()
+        self.env['KFSW_HIL_LOCK_FILE'] = 'fixture.lock'
+        result = subprocess.run([self.ci / 'board.sh'], cwd=self.root, env=self.env,
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('absolute fixture lock path', result.stderr)
+        self.assertFalse(self.lock_file.exists())
+        self.assertEqual(self.trace(), [])
+
+    def test_board_cannot_delete_its_own_lock(self):
+        self.board_fixture()
+        output = self.root / 'build/robot/board'
+        output.parent.mkdir(parents=True)
+        output.symlink_to(self.root / 'reports', target_is_directory=True)
+        lock = self.root / 'reports/board/fixture.lock'
+        lock.parent.mkdir(parents=True)
+        lock.write_text('keep\n')
+        self.env.update(ATTACHED='1', KFSW_HIL_LOCK_FILE=str(lock))
+        result = self.run_script('board.sh')
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('outside the Robot output directory', result.stdout)
+        self.assertEqual(self.trace(), [])
+        self.assertEqual(lock.read_text(), 'keep\n')
+
     def test_robot_results(self):
         self.board_fixture()
         self.env['ATTACHED'] = '1'
@@ -237,6 +732,9 @@ printf '<robot><suite><test name="case"><status status="%s">fixture reason</stat
 
     def test_key_cases(self):
         self.key_fixture()
+        self.env.update(KFSW_STLINK_SERIAL='other', KFSW_L496_STLINK='selected')
+        self.stub('tests/hil/mcuboot/rollback.sh',
+                  '[[ "$KFSW_HIL_SHAPE" == board && "$KFSW_STLINK_SERIAL" == selected ]]')
         self.env['ALL_ATTACHED'] = '1'
         baseline = self.root / 'baseline'
         self.script(baseline, 'exit 99')
@@ -280,8 +778,8 @@ printf '<robot><suite><test name="case"><status status="%s">fixture reason</stat
 
     def test_focused_unit_selection(self):
         self.board_fixture()
-        self.script(self.root / 'bin/west', 'exit 0')
         output = self.root / 'twister'
+        self.script(self.binary / 'west', self.twister_success(output))
         output.mkdir()
         self.env['KFSW_TWISTER_OUT_DIR'] = str(output)
         result = self.run_script('unit.sh', '-s', 'kfsw.services.fwu')
@@ -291,11 +789,48 @@ printf '<robot><suite><test name="case"><status status="%s">fixture reason</stat
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('did not produce the FWU recovery build', result.stdout)
 
+    def test_robot_acceptance_requires_named_evidence_and_unfiltered_runs(self):
+        shutil.copy2(REPO / 'tools/ci/robot.sh', self.ci)
+        for path in ('tools/hil/test_descriptions.py', 'tests/hil/software-preflight.py',
+                     'tests/hil-scenarios-test.py', 'tools/ci/build.sh', 'tests/build-linux-node2.sh',
+                     'tools/build.sh'):
+            self.stub(path)
+        self.stub('tests/hil/run.sh', '''
+echo "options $* ${ROBOT_OPTIONS:-none}" >> "$TRACE"
+mkdir -p "$KFSW_ROBOT_OUT_DIR"
+echo "$REPORT" > "$KFSW_ROBOT_OUT_DIR/output.xml"''')
+        manifest = self.repo / 'tests/requirements/software.json'
+        manifest.parent.mkdir()
+        case = dict(id='startup', suite=['Hosted'], test='Ready', source='tests/hil/boot.robot')
+        manifest.write_text(json.dumps(dict(version=1, required=[case])))
+        self.env['ROBOT_OPTIONS'] = '--test Other'
+        self.env['REPORT'] = (f'<robot><suite name="Hosted">{ROOT_SETUP}'
+                              '<meta name="KFSW execution">executed</meta>'
+                              '<test name="Other"><status status="PASS"/></test>'
+                              '<status status="PASS"/></suite></robot>')
+        result = self.run_script('robot.sh')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('options --exclude physical --test Other', self.trace())
+        self.assertNotIn('REQUIRED CASE', result.stdout)
+
+        self.env['KFSW_ROBOT_ACCEPTANCE'] = '1'
+        result = self.run_script('robot.sh')
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('REQUIRED CASE: FAIL startup', result.stdout)
+        self.assertNotIn('ROBOT RESULT: PASS', result.stdout)
+        self.assertIn('options --dryrun none', self.trace())
+        self.assertIn('options --exclude physical none', self.trace())
+
+        self.env['REPORT'] = self.env['REPORT'].replace('Other', 'Ready')
+        result = self.run_script('robot.sh')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('REQUIRED CASES: PASS 1', result.stdout)
+
     def test_software_acceptance_counts(self):
         result_file = self.root / 'output.xml'
-        result_file.write_text('<robot><suite><test name="optional">'
+        result_file.write_text(f'<robot><suite name="Hosted">{ROOT_SETUP}<meta name="KFSW execution">executed</meta><test name="optional">'
                                '<status status="SKIP">missing tool</status>'
-                               '</test></suite></robot>')
+                               '</test><status status="SKIP"/></suite></robot>')
         for acceptance, expected in (('0', 0), ('1', 1)):
             self.env['KFSW_ROBOT_ACCEPTANCE'] = acceptance
             result = subprocess.run([sys.executable, str(self.ci / 'robot-counts.py'),
@@ -331,7 +866,7 @@ class StaticAnalysis(unittest.TestCase):
             (self.binary / command).symlink_to(shutil.which(command))
         self.env = dict(PATH=str(self.binary), LC_ALL='C',
                         KFSW_OUTPUT_ROOT=str(self.root / 'output'))
-        for name in ('codechecker.sh', 'shellcheck.sh'):
+        for name in ('codechecker.sh', 'codechecker-merge.py', 'shellcheck.sh'):
             shutil.copy2(REPO / 'tools/ci' / name, self.ci / name)
         (self.repo / 'tools/_common.sh').write_text(
             f'KFSW_REPO_DIR={str(self.repo)!r}\nKFSW_ROOT={str(self.root)!r}\n'
@@ -412,6 +947,18 @@ echo '[]' > "$2/compile_commands.json"''')
                 result = self.run_analysis()
                 self.assertEqual(result.returncode, expected, result.stdout)
 
+    def test_symlinked_dependency_findings(self):
+        dependency = self.root / 'kfsw-services'
+        checkout = self.root / 'shared-services'
+        (checkout / 'src').mkdir(parents=True)
+        dependency.symlink_to(checkout, target_is_directory=True)
+        for root in (dependency, checkout):
+            with self.subTest(root=root):
+                self.env['REPORT'] = f'[HIGH] {root}/src/sample.c:1:1: fixture [checker]'
+                result = self.run_analysis()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(self.env['REPORT'], result.stdout)
+
     def test_database_variants_and_owned_translation_units(self):
         entries = [self.entry, dict(self.entry, arguments=['cc', '-DTWO=1', '-c',
                                                           str(self.source)]),
@@ -461,6 +1008,48 @@ echo '[]' > "$2/compile_commands.json"''')
                 self.assertNotIn('RESULT: PASS', result.stdout)
         self.database.unlink()
         self.assertNotEqual(self.run_analysis().returncode, 0)
+
+    def test_only_selected_cmake_commands_need_tokenizing(self):
+        merge = runpy.run_path(str(self.ci / 'codechecker-merge.py'))['merge']
+        selected = {'directory': str(self.root), 'file': str(self.source),
+                    'command': shlex.join(self.entry['arguments'])}
+        dependency = {'directory': str(self.root), 'file': 'zephyr/src/main.c'}
+        entries = [self.entry, selected,
+                   dict(dependency, command='cc -c zephyr/src/main.c'),
+                   dict(dependency, command=r'cc -DVERSION="\"build 1\"" -c zephyr/src/main.c')]
+        self.database.write_text(json.dumps(entries))
+        with mock.patch.object(shlex, 'split', wraps=shlex.split) as split:
+            self.assertEqual(merge([self.database], self.repo / 'tests'), [self.entry])
+        split.assert_called_once_with(selected['command'])
+        self.assertEqual(merge([self.database]), [self.entry, *entries[2:]])
+
+    def test_malformed_excluded_entries_still_fail_before_analysis(self):
+        dependency = {'directory': str(self.root), 'file': 'zephyr/src/main.c'}
+        for fields in ({}, {'arguments': []}, {'arguments': ['cc', 1]},
+                       {'arguments': ['']}, {'command': ' '}, {'command': '"" -c x.c'},
+                       {'command': 'cc "missing quote'}, {'command': 'cc \\'},
+                       {'command': "cc 'missing quote"}, {'command': 1},
+                       {'directory': 'relative', 'command': 'cc -c x.c'}):
+            with self.subTest(fields=fields):
+                self.database.write_text(json.dumps([self.entry, dependency | fields]))
+                result = self.run_analysis()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(str(self.database), result.stdout)
+                self.assertFalse((Path(self.env['KFSW_OUTPUT_ROOT']) / 'arguments').exists())
+
+    def test_relative_paths_are_resolved_in_each_build_directory(self):
+        outside = self.root / 'zephyr'
+        outside.mkdir()
+        (self.repo / 'tests/unit/link.c').symlink_to(outside / 'sample.c')
+        (outside / 'link.c').symlink_to(self.source)
+        selected = dict(self.entry, directory=str(outside), file='link.c')
+        entries = [dict(selected, directory=str(self.source.parent)), selected,
+                   dict(selected, file=str(self.source))]
+        self.database.write_text(json.dumps(entries))
+        result = self.run_analysis()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        output = Path(self.env['KFSW_OUTPUT_ROOT']) / 'codechecker-tests/compile_commands.json'
+        self.assertEqual(json.loads(output.read_text()), [selected])
 
     def test_relative_sources_and_command_strings(self):
         entry = dict(directory=str(self.repo), file='tests/unit/sample.c',
@@ -579,6 +1168,9 @@ class RequiredEvidence(unittest.TestCase):
                 path = tuple(identity[:depth])
                 if path not in suites:
                     suite = ET.SubElement(parent, 'suite', name=name)
+                    if parent is root:
+                        suite.append(ET.fromstring(ROOT_SETUP))
+                        ET.SubElement(suite, 'meta', name='KFSW execution').text = 'executed'
                     ET.SubElement(suite, 'status', status='PASS')
                     suites[path] = suite
                 parent = suites[path]
@@ -593,6 +1185,41 @@ class RequiredEvidence(unittest.TestCase):
             arguments += ['--required', str(self.manifest)]
         return subprocess.run(arguments + list(options), text=True, capture_output=True,
                               env=dict(os.environ, KFSW_ROBOT_ACCEPTANCE='0'), timeout=5)
+
+    def test_only_executed_reports_count(self):
+        for marker in ('preview', 'missing', 'duplicate'):
+            root = self.write_report([(('Hil', 'Boot', 'Ready'), 'PASS')])
+            suite = root.find('suite')
+            meta = suite.find('meta')
+            if marker == 'missing':
+                suite.remove(meta)
+            elif marker == 'duplicate':
+                suite.append(ET.fromstring(ET.tostring(meta)))
+            else:
+                meta.text = marker
+            ET.ElementTree(root).write(self.report)
+            with self.subTest(marker=marker):
+                self.assertEqual(self.check().returncode, 1)
+                self.assertEqual(self.check(required=False).returncode, 1)
+                self.assertEqual(self.check('--board', required=False).returncode, 1)
+
+    def test_dry_run_cannot_override_execution_metadata(self):
+        hil = self.root / 'hil'
+        hil.mkdir()
+        shutil.copy(REPO / 'tests/hil/__init__.robot', hil)
+        (hil / 'boot.robot').write_text('*** Test Cases ***\nReady\n    No Operation\n'
+                                        '*** Keywords ***\nPrepare Board Fixture\n    No Operation\n')
+        python = REPO.parent / '.venv/bin/python'
+        for flags, expected in (([], 0), (['--dryrun'], 1)):
+            with self.subTest(flags=flags):
+                result = subprocess.run(
+                    [python if python.is_file() else sys.executable, '-m', 'robot',
+                     '--outputdir', self.root, '--report', 'NONE', '--log', 'NONE',
+                     '--metadata', 'KFSW execution:executed', *flags, hil],
+                    env=dict(os.environ, ROBOT_OPTIONS=''), text=True, capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.check().returncode, expected)
+                self.assertEqual(self.check('--board', required=False).returncode, expected)
 
     def test_complete_selection(self):
         self.write_report([(('Hil', 'Boot', 'Ready'), 'PASS'),
@@ -634,15 +1261,19 @@ class RequiredEvidence(unittest.TestCase):
 
     def test_malformed_reports_fail(self):
         reports = ['<robot>', '<results/>', '<robot/>',
+                   '<bogus><test name="Ready"><status status="PASS"/></test></bogus>',
                    '<robot><suite><test name="Ready"><status status="PASS"/>'
                    '</test></suite></robot>']
         for xml in reports:
             with self.subTest(xml=xml):
                 self.report.write_text(xml)
                 self.assertEqual(self.check().returncode, 1)
+                self.assertEqual(self.check(required=False).returncode, 1)
+                self.assertEqual(self.check('--board', required=False).returncode, 1)
         for state in ('', 'NOT RUN', 'UNKNOWN'):
             self.write_report([(('Hil', 'Boot', 'Ready'), state)])
             self.assertEqual(self.check().returncode, 1)
+            self.assertEqual(self.check(required=False).returncode, 1)
         for bad_status in ('missing', 'duplicate'):
             root = self.write_report([(('Hil', 'Boot', 'Ready'), 'PASS')])
             test = root.find('.//test')
@@ -652,6 +1283,7 @@ class RequiredEvidence(unittest.TestCase):
                 ET.SubElement(test, 'status', status='PASS')
             ET.ElementTree(root).write(self.report)
             self.assertEqual(self.check().returncode, 1)
+            self.assertEqual(self.check(required=False).returncode, 1)
         self.report.unlink()
         self.assertEqual(self.check().returncode, 1)
 
@@ -662,6 +1294,8 @@ class RequiredEvidence(unittest.TestCase):
                 root.find('suite/status').set('status', status)
                 ET.ElementTree(root).write(self.report)
                 self.assertEqual(self.check().returncode, 1)
+                self.assertEqual(self.check(required=False).returncode, 1)
+                self.assertEqual(self.check('--board', required=False).returncode, 1)
 
     def test_malformed_or_empty_manifests_fail(self):
         self.write_report([(('Hil', 'Boot', 'Ready'), 'PASS')])
@@ -687,7 +1321,7 @@ class RequiredEvidence(unittest.TestCase):
         self.write_report([(('Hil', 'Optional', 'Other'), 'SKIP')])
         self.assertEqual(self.check(required=False).returncode, 0)
         self.assertEqual(self.check('--board', required=False).returncode, 3)
-        self.report.write_text('<robot><suite/></robot>')
+        self.report.write_text(f'<robot><suite name="Empty">{ROOT_SETUP}<meta name="KFSW execution">executed</meta><status status="SKIP"/></suite></robot>')
         self.assertEqual(self.check(required=False).returncode, 0)
         self.assertEqual(self.check('--board', required=False).returncode, 3)
 

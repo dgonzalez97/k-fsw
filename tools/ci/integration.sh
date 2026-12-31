@@ -4,6 +4,8 @@ set -Eeuo pipefail
 KFSW_INTEGRATION_TOOL="$(readlink -f "${BASH_SOURCE[0]}")"
 KFSW_CI_DIR="$(dirname "$KFSW_INTEGRATION_TOOL")"
 KFSW_REPO_DIR="$(dirname "$(dirname "$KFSW_CI_DIR")")"
+# This stage builds both Linux nodes from scratch in their own directories.
+unset KFSW_BUILD_DIR
 
 if ! command -v socat >/dev/null 2>&1; then
 	echo "ERROR: socat is required for the software CSP/KISS integration test"

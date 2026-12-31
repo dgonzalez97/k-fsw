@@ -45,6 +45,8 @@ SHOW_USED_FILES        = YES
 SHOW_FILES             = YES
 SHOW_NAMESPACES        = NO
 
+# Limit discovery to the manual and public headers. Doxygen matches exclude
+# patterns against absolute paths, including the parent of the workspace.
 INPUT                  = docs \
                          ../kfsw-platform/include/kfsw \
                          ../kfsw-services/include/kfsw \
@@ -57,7 +59,6 @@ INPUT_ENCODING         = UTF-8
 FILE_PATTERNS          = *.h *.md *.dox
 RECURSIVE              = YES
 EXCLUDE                = docs/theme
-EXCLUDE_PATTERNS       = */third_party/* */build/* */bootloader/*
 EXAMPLE_PATH           = docs
 FILTER_PATTERNS        = *.md=tools/docs/mermaid-filter.py
 IMAGE_PATH             = docs/media

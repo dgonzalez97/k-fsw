@@ -9,13 +9,14 @@ Resource         resources/ground.resource
 ${FWU_CAN_GROUND}      %{KFSW_FWU_CAN_GROUND=}
 ${FWU_CAN_IMAGE}       %{KFSW_FWU_CAN_IMAGE=}
 ${FWU_CAN_REVISION}    %{KFSW_FWU_CAN_REVISION=fwu-can-after}
-${FWU_CAN_OUTPUT}      %{KFSW_FWU_CAN_OUTPUT=/tmp/kfsw-fwu-can}
+${FWU_CAN_OUTPUT}      %{KFSW_FWU_CAN_OUTPUT=${OUTPUT DIR}/fwu-can}
 
 *** Test Cases ***
 CAN Update Keeps Both Images Readable
     [Documentation]    Uploads through FTP and FWU lite, compares slot files,
     ...    reverts a trial, then confirms and reboots the candidate.
     [Tags]    physical    nucleo    can    fwu    ftp    needs-can
+    [Setup]    Prepare CAN Update
     ${FWU_CAN_GROUND}    ${FWU_CAN_IMAGE}=    Prepare CAN Firmware Images
     # The interpreter matters: the fixture spawns a helper that needs littlefs,
     # which only the workspace environment has.
@@ -25,6 +26,7 @@ CAN Update Keeps Both Images Readable
     ...    --image    ${FWU_CAN_IMAGE}
     ...    --revision    ${FWU_CAN_REVISION}
     ...    --serial    ${DEBUG_SERIAL}
+    ...    --interface    %{KFSW_CAN_INTERFACE=can0}
     ...    --output    ${FWU_CAN_OUTPUT}
     ...    stdout=${OUTPUT DIR}/${TEST NAME}.out    stderr=STDOUT    timeout=1800
     HIL Command Should Pass    ${result}    CAN FWU RESULT: PASS
@@ -159,6 +161,12 @@ Hosted Lite Update Recovers After Written Byte 65536
     Hosted Update Should Recover    lite    write-65536
 
 *** Keywords ***
+Prepare CAN Update
+    [Documentation]    Reject old evidence before clearing parameters or installing the baseline.
+    Should Be True    $FWU_CAN_OUTPUT and not os.path.lexists($FWU_CAN_OUTPUT)
+    ...    KFSW_FWU_CAN_OUTPUT must name a new directory. Selected path is '${FWU_CAN_OUTPUT}'.
+    Prepare Board Fixture
+
 Hosted Update Should Recover
     [Arguments]    ${protocol}    ${checkpoint}
     Require Hosted Ground Dependencies

@@ -20,7 +20,9 @@ required_inputs=(
 	"$KFSW_WORKSPACE_ROOT/kfsw-platform/include/kfsw"
 	"$KFSW_WORKSPACE_ROOT/kfsw-services/include/kfsw"
 	"$KFSW_WORKSPACE_ROOT/kfsw-comms/include/kfsw"
+	"$KFSW_WORKSPACE_ROOT/kfsw-modules/gpredict/include/kfsw"
 	"$KFSW_WORKSPACE_ROOT/kfsw-modules/radio-uhf/include/kfsw"
+	"$KFSW_WORKSPACE_ROOT/kfsw-modules/temperature-sensor-example/include/kfsw"
 	"$KFSW_WORKSPACE_ROOT/kfsw-modules/button-test/include/kfsw"
 )
 

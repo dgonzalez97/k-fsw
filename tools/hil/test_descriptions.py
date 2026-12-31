@@ -20,6 +20,7 @@ Check::
 import argparse
 import json
 import math
+import os
 from pathlib import Path, PurePosixPath
 import sys
 
@@ -316,6 +317,7 @@ class DescriptionModifier(SuiteVisitor):
 
     def __init__(self, catalog):
         descriptions = load_descriptions(catalog)
+        self._selected = set(json.loads(os.environ.get("KFSW_HIL_CASE_IDS", "[]")))
         self._by_test = {}
         for item in descriptions:
             if item.get("kind", "robot") == "robot":
@@ -332,6 +334,8 @@ class DescriptionModifier(SuiteVisitor):
             test.tags.add(list(item["tags"]))
         if item["destructive"]:
             test.tags.add("destructive")
+        if item["id"] in self._selected:
+            test.tags.add("kfsw:selected")
 
 
 # File-path modifiers must be a class with the module's name.

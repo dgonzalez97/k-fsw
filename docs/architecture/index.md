@@ -91,7 +91,9 @@ local parameter core. Kconfig checks these dependencies.
 | `config/targets/<target>.env` | Zephyr board and local tool defaults |
 | `app/prj.conf`, board `.conf`, profile `.conf` | Enabled software and defaults |
 | Board devicetree and overlays | Devices, wiring, and flash partitions |
-| `app/src/main.c` | Initialization order and error handling |
+| `app/src/main.c` | Startup sequence, failure count and health reporting |
+| `app/src/startup_network.c` | CSP setup, router and remote servers |
+| `app/src/startup_monitors.c` | Housekeeping, local monitors and health registration |
 
 Use `west manifest --resolve` to inspect revisions. See @ref targets for
 profiles and @ref zephyr_integration for generated configuration.
@@ -163,7 +165,8 @@ flowchart TD
     STORE --> SERVICES
     SERVICES --> READYWORK
     READYWORK --> HEALTH
-    HEALTH --> READY
+    HEALTH --> CHECK["Optional trial confirmation and stability tracking"]
+    CHECK --> READY
     READY --> LOOP
 ```
 
@@ -180,8 +183,9 @@ running without counting. Linux and plain non-MCUboot builds do not count.
 `capture_reset` (`kfsw-services/src/boot.c`, `POST_KERNEL` 51) reads and clears
 the hardware reset cause and takes the last-words note from retained RAM.
 `load_entry` (`boot_budget.c`, `POST_KERNEL` 52) caches MCUboot entry evidence;
-it does not count or select an image. An APPLICATION init schedules the stable
-flight refill. Golden does not refill itself. @ref firmware_update gives the
+it does not count or select an image. The application starts the stability
+timer at readiness and retries a failed start in its reporting loop. Golden
+does not refill itself. @ref firmware_update gives the
 budget and error paths.
 
 `main()` (`app/src/main.c`) then runs these stages, each only when its
@@ -201,40 +205,42 @@ provisional.
    failed or unacknowledged takeover, or a missing watchdog latches a
    startup failure and starves the watchdog. Later progress cannot feed it
    again. Without startup supervision this step is skipped, and health
-   takes the watchdog over when it starts in step 10.
-3. Mount storage and record the boot in the trial diagnostics. A flight
-   build that confirms itself at start does so here. Golden never confirms:
-   it runs in place while slot0 keeps its unconfirmed trial, and the flight
-   image is confirmed only by the ground (`boot_confirmed`).
+   takes the watchdog over when it starts in step 11.
+3. Mount storage, record the boot in the trial diagnostics and mount the
+   temporary filesystem if present.
 4. Register the parameter tables, restore saved values and count the restart.
 5. Initialize device modules and file based operations.
 6. Register command definitions.
-7. Initialize CSP and its interfaces, start the PARAM server and the router,
-   then the remote log, FTP, FWU lite, remote execution and command servers.
+7. Initialize CSP and its interfaces, apply stored routes and start the
+   PARAM server. Start the router, then the remote log, FTP, FWU lite,
+   remote execution and command servers.
 8. Initialize housekeeping and start its collector and server.
 9. Start the resource monitor, image scrub, limits and the ground watchdog.
-10. Register the main loop and the CSP router probe with health. Without
-    startup supervision, `kfsw_health_start()` runs here and takes over
-    feeding.
+10. Register the main loop and the optional CSP router probe with health.
 11. Apply shell settings, watch the supply, set the native host clock and
     start the journal. With startup supervision this is the `ready` stage.
     `kfsw_health_start()` then checks that stage and begins runtime
-    supervision of the registered components. The keep-alive has already
-    handed feeding to the health thread at step 2.
-12. Print `@SERVICES` with the number of failed stages, then `@BOOT`,
+    supervision of the registered components. If startup supervision is
+    disabled, this is when health takes over watchdog feeding. Check trial
+    confirmation policy and start stability tracking where configured.
+12. Print `@SERVICES` with the startup error count, then `@BOOT`,
     `@SOURCE` and `@READY`, and enter the loop that reports to health.
 
-A failed stage is logged and counted, and startup carries on with the stages
-that do not depend on it. A latched startup failure is counted the same way.
-Later stages still run, and they cannot clear the latch. The starved
-watchdog resets the board. `@READY` means startup has finished, not that every
-service started: `@SERVICES degraded failures=N` says how many did not. Check
-`storage info`, `csp info` or the service status. The shell prompt can appear
-before `@READY`.
+The shell prompt can appear before `@READY`, which marks the end of startup.
+Check `@SERVICES` as well. In `@SERVICES degraded failures=N`, `N` counts
+recorded startup errors. One stage can report several. Read the preceding
+log and check `storage info`, `csp info` or the affected service's status.
 
-The flight image is confirmed by the ground, by writing `boot_confirmed` in
-table 32 once the operator has checked the node. Nothing in the startup
-sequence confirms it.
+Startup continues with independent work after an error. For example, the
+router can start even if the PARAM server failed. If health latches a
+startup failure, later progress cannot clear it. An armed watchdog then
+resets the board.
+
+The reference flight profiles leave confirmation to the ground. After
+checking the node, write `boot_confirmed` in table 32. With
+`CONFIG_KFSW_BOOT_CONFIRM_AT_START=y`, a trial can confirm itself only
+after health reaches runtime and startup has recorded zero failures.
+Golden never confirms slot0.
 
 ## State and concurrency
 

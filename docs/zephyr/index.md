@@ -154,18 +154,68 @@ symbol carries its value and the file and line it came from.
 
 ### A composition with profiles
 
-The chooser knows nothing about layering: it shows one resolved configuration.
-To work on a layered one, build it with its profiles and then open that build
-directory:
+List the available fragments and try CAN with CSP 1 on the L496. The
+`+ overlay` label means the profile supplies both software options and
+hardware bindings.
 
 ```bash
-KFSW_EXTRA_CONF_FILE="$PWD/k-fsw/config/profiles/nucleo-can.conf;$PWD/k-fsw/config/profiles/nucleo-button-test.conf" \
-  ./k-fsw/tools/build.sh nucleo_l496zg
-west build -t menuconfig -d build/nucleo_l496zg
+./k-fsw/tools/build.sh --list-profiles
+./k-fsw/tools/build.sh nucleo_l496zg --profile nucleo-can --profile csp-v1
+west build -t menuconfig -d build/nucleo_l496zg+nucleo-can+csp-v1
 ```
 
-The comparison then shows what the profiles set as well as what you changed;
-check each line against the profiles before copying it.
+Each `--profile NAME` appends `config/profiles/NAME.conf` and, when present,
+`NAME.overlay` after the files supplied through `KFSW_EXTRA_CONF_FILE` and
+`KFSW_EXTRA_DTC_OVERLAY_FILE`. Use each profile once, in the order you want
+the fragments applied. The output path includes each profile unless you set
+`KFSW_BUILD_DIR` explicitly. Keep one directory per composition to avoid
+reusing a cached configuration.
+
+To run a Linux profile, use the directory printed by the build. The node
+keeps its simulated flash in that directory. With an explicit
+`KFSW_BUILD_DIR`, `kfsw-linux run` requires an existing executable. If it
+is missing, repeat the build with the same profiles.
+
+```bash
+./k-fsw/tools/build.sh linux --profile linux-temperature
+KFSW_BUILD_DIR="$PWD/build/linux+linux-temperature" ./k-fsw/tools/kfsw-linux run
+```
+
+For the two Linux test nodes, set `KFSW_CSP_VERSION=1` on both build and
+run commands to select CSP 1. This uses `linux-csp1` and
+`tests/linux-node2-csp1` under `KFSW_OUTPUT_ROOT` (default `build`).
+Leave the version unset or use `2` for `linux` and `tests/linux-node2`.
+An explicit `KFSW_BUILD_DIR` overrides the path for either node.
+
+```bash
+KFSW_CSP_VERSION=1 ./k-fsw/tools/kfsw-linux build
+KFSW_CSP_VERSION=1 ./k-fsw/tests/build-linux-node2.sh
+KFSW_CSP_VERSION=1 ./k-fsw/tools/run-linux.sh --node 1 --uart_stdinout
+# In a second terminal
+KFSW_CSP_VERSION=1 ./k-fsw/tools/run-linux.sh --node 2 --uart_stdinout
+```
+
+The list includes fragments for special compositions. A matching name
+does not check board compatibility or enable sysbuild, select a signing key
+or set up MCUboot. Follow the update guide for those builds.
+
+### Finding a setting
+
+| Menu | What to change | Definition |
+| --- | --- | --- |
+| K-FSW application | Health deadline and startup budgets | `app/Kconfig.startup` |
+| K-FSW application | Router probe and receiver deadlines, when CSP and health are on | `app/Kconfig.csp_liveness` |
+| K-FSW platform | Boot attempts, storage, watchdog and reset notes | `kfsw-platform/Kconfig` |
+| K-FSW communications | Node address, version and routes | `kfsw-comms/Kconfig` |
+| K-FSW communications | Interfaces and transport queues | `kfsw-comms/Kconfig.uart`, `Kconfig.can` and `Kconfig.zmq` |
+| K-FSW communications | CSP signing and authentication for service sockets and PARAM updates | `kfsw-comms/Kconfig.hmac` |
+| K-FSW services | Parameter tables and CSP access | `kfsw-services/Kconfig.param` |
+| K-FSW services | Firmware transfer, recovery and boot policy | `kfsw-services/Kconfig.fwu` and `Kconfig.boot` |
+
+For a new service, include its fragment from `kfsw-services/Kconfig` in
+the intended menu order. Keep the enabling symbol and dependent options
+together. The first matching default wins. Run the menu checks from the
+workspace root with `.venv/bin/python -B -m unittest discover -s kfsw-services/tests`.
 
 ## Devicetree
 
@@ -213,6 +263,9 @@ start with Zephyr's [board-porting guide](https://docs.zephyrproject.org/4.4.0/h
 `west update` checks out the revisions in `west.yml`.
 `west build`, `west flash`, and `west debug` invoke Zephyr's tooling.
 
+Before switching branches or updating Zephyr, follow the patch removal
+steps in @ref update_workspace. Keep any local dependency edits separate.
+
 From the workspace root:
 
 ```bash
@@ -222,8 +275,8 @@ west update
 ./k-fsw/tools/zephyr-patch.sh
 ```
 
-Preserve local dependency changes before updating. Detached HEAD at a
-manifest SHA is expected; @ref development covers dependency branches.
+West leaves dependencies on a detached HEAD. See @ref development for
+how to work on a dependency branch.
 
 See the [west guide](https://docs.zephyrproject.org/4.4.0/develop/west/index.html).
 

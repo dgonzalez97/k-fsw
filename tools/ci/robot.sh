@@ -26,7 +26,13 @@ if [[ -x "$host_tools/csp-kiss" && -x "$host_tools/csp-iperf" ]]; then
 fi
 
 # Optional host tools and vcan remain opt-in. Acceptance requires all cases.
+count_args=()
 if [[ "${KFSW_ROBOT_ACCEPTANCE:-0}" == 1 ]]; then
+	if [[ -n "${ROBOT_OPTIONS:-}" ]]; then
+		echo "ROBOT: ignoring ROBOT_OPTIONS for the full acceptance run"
+		unset ROBOT_OPTIONS
+	fi
+	count_args=(--required "$KFSW_REPO_DIR/tests/requirements/software.json")
 	"$robot_python" "$KFSW_REPO_DIR/tests/hil/software-preflight.py"
 fi
 
@@ -48,7 +54,7 @@ KFSW_BUILD_DIR="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-node
 KFSW_BUILD_DIR="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-recovery" \
 	KFSW_EXTRA_CONF_FILE="$KFSW_REPO_DIR/tests/config/linux-rx-stall.conf" \
 	KFSW_EXTRA_DTC_OVERLAY_FILE="$KFSW_REPO_DIR/tests/config/linux-watchdog.overlay" \
-	"$KFSW_CI_DIR/build.sh" linux
+	KFSW_PRISTINE=always "$KFSW_REPO_DIR/tools/build.sh" linux
 
 echo "ROBOT: execute every software-compatible scenario"
 robot_status=0
@@ -56,6 +62,6 @@ KFSW_ROBOT_OUT_DIR="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/robot/softwa
 	"$KFSW_ROBOT_RUNNER" --exclude physical || robot_status=$?
 
 "$robot_python" "$KFSW_CI_DIR/robot-counts.py" \
-	"${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/robot/software/output.xml"
+	"${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/robot/software/output.xml" "${count_args[@]}"
 [[ "$robot_status" -eq 0 ]] || exit "$robot_status"
 echo "ROBOT RESULT: PASS"

@@ -21,6 +21,9 @@ from firmware_fixture import NativeNode
 
 REPO = Path(__file__).resolve().parents[1]
 WORKSPACE = REPO.parent
+LITE_OK = 0
+LITE_INVALID = 1
+LITE_OUTCOME_UNKNOWN = 11
 INTERRUPTED_FTP_TERMINAL = (
     r'ftp put: node 16 did not answer|FTP put 16 firmware.bin: FAIL[^\r\n]*|'
     r'FTP put 16 firmware.bin: outcome-unknown; reconcile image and boot status, do not retry(?:\r?\n|$)'
@@ -210,6 +213,49 @@ def check_lite_blocks(observed, status, size):
     return handle
 
 
+def check_lite_controls(observed, receiving, completed, unknown):
+    """Prove the receiver refused the first activation and the client never retried either."""
+    handle = (int(completed['transfer_id']), int(completed['generation']))
+    require(handle == (int(receiving['transfer_id']), int(receiving['generation'])),
+            'Lite session changed between premature activation and completion')
+    trace = [event for event in observed['control_trace'] if event['opcode'] in ('START_FLASHING', 'VERIFY')]
+    attempts = [index for index, event in enumerate(trace)
+                if event['opcode'] == 'START_FLASHING' and event['direction'] == 'request']
+    require(observed['activation_requests'] == 2 and len(attempts) == 2,
+            'Expected exactly two observed activation requests, one before and one after VERIFY')
+    first, last = attempts
+    require(first == 0 and last > 1, 'Expected premature activation and refusal before VERIFY')
+
+    def sent(event):
+        return (event['direction'] == 'request' and event['status'] == LITE_OK and not event['dropped_bytes']
+                and (event['transfer_id'], event['generation']) == handle)
+
+    def matches(request, reply):
+        fields = ('opcode', 'client_port', 'request_id', 'transfer_id', 'generation')
+        return reply['direction'] == 'reply' and all(request[key] == reply[key] for key in fields)
+
+    early, refusal, final = trace[first], trace[first + 1], trace[last]
+    require(sent(early) and sent(final) and early['request_id'] != final['request_id'],
+            'Activation requests must reach the same lite session with distinct request IDs')
+    require(matches(early, refusal) and refusal['status'] == LITE_INVALID and not refusal['dropped_bytes'],
+            'No matching INVALID reply to premature activation')
+    # VERIFY may be retried on loss. Require a delivered pair after the refusal.
+    verify = trace[first + 2:last]
+    require(all(event['opcode'] == 'VERIFY' for event in verify)
+            and any(sent(request) and matches(request, reply) and reply['status'] == LITE_OK
+                    and not reply['dropped_bytes'] for index, request in enumerate(verify)
+                    for reply in verify[index + 1:]), 'Missing successful VERIFY between activations')
+    replies = trace[last + 1:]
+    if unknown and not replies:
+        return  # The caller reconciles against the ready receiver and flash readback.
+    require(len(replies) == 1 and matches(final, replies[0]), 'Missing or mismatched final activation reply')
+    reply = replies[0]
+    if unknown:
+        require(reply['status'] in (LITE_OK, LITE_OUTCOME_UNKNOWN), 'Unexpected final activation refusal')
+    else:
+        require(reply['status'] == LITE_OK and not reply['dropped_bytes'], 'No delivered activation success')
+
+
 def completed_ftp_request(source, size):
     status = source.command('ftp status client',
                             r'FTP client request (\d+): (\w+) bytes (\d+)/(\d+) '
@@ -256,12 +302,23 @@ def interrupt_upload(source, target, protocol, path, boundary, geometry, baselin
     count = int(count)
     expected_offset = count * geometry['sector'] if operation == 'erase' else count
     require(expected_offset < geometry['end'] - geometry['start'], 'Unreachable checkpoint')
+    if protocol == 'lite':
+        # This case needs a flash reset, even under host scheduling delays.
+        # The lossy/contact cases separately exercise 200 ms block timeouts.
+        source.command('param set fwu_lite_timeout_ms 2000', r'fwu_lite_timeout_ms = 2000\b')
     target.command(f'hil cut {operation} {count}', rf'Reset armed: {operation} after {count}\b')
     target_offset = len(target.log.read_text())
     command = ('ftp put 16 /build/image.bin firmware.bin' if protocol == 'ftp'
                else f'fwu_lite send 16 {path}')
     sender_offset = source.send(command)
-    marker = target.wait(r'@HIL_CUT (erase|write) offset=(\d+)\r?\n', target_offset, timeout=600)
+
+    def stopped_before_cut():
+        result = re.search(r'Upload (?:stopped|complete)[^\r\n]*', source.log.read_text()[sender_offset:])
+        if result:
+            return f'Lite sender finished before reset at {boundary}: {result[0]}'
+
+    marker = target.wait(r'@HIL_CUT (erase|write) offset=(\d+)\r?\n', target_offset, timeout=600,
+                         abort=stopped_before_cut if protocol == 'lite' else None)
     stop(bridge)
     require(marker[1] == operation and int(marker[2]) == expected_offset, 'Wrong reset checkpoint')
     restart_offset = target_offset + marker.end()
@@ -309,7 +366,20 @@ def remote_parameter(node, field, value):
                 raise
 
 
-def lite_transfer(source, target, path, size, contacts, interruption=None):
+def check_lite_refusal(source, target):
+    """A lost status lookup never tested the activation guard."""
+    before = lite_status(target)
+    require(before.get('state') == 'receiving' and before.get('swap_scheduled') == 'no',
+            'Unexpected state before premature activation')
+    result = source.command('fwu_lite flash 16 1234',
+                            r'(?:Could not resolve|Image activation|Node 16 activation)[^\r\n]*\r?\n')
+    require(result[0].strip() == 'Image activation failed (-22)',
+            f'No definite refusal of premature activation: {result[0].strip()}')
+    require(lite_status(target) == before, 'Premature activation changed the lite session')
+    return before
+
+
+def lite_transfer(source, target, path, size, contacts, interruption=None, *, lossy=False):
     missing = path.parent / 'missing-image.bin'
     require(not missing.exists(), 'Missing-file fixture already exists')
     before_probe = lite_status(target)
@@ -333,11 +403,14 @@ def lite_transfer(source, target, path, size, contacts, interruption=None):
     else:
         raise AssertionError('Upload did not finish within the bounded contact attempts')
     require(state[1] == 'receiving' and accepted == size, 'Upload implicitly verified or activated')
-    source.command('fwu_lite flash 16 1234', r'Image activation (?:failed|outcome-unknown)')
-    target.command('fwu_lite status', r'state: receiving')
+    if lossy or contacts:
+        # Keep the 200 ms upload budget through the last block. Controls use
+        # new connections and must outlast the receiver's 200 ms idle wait.
+        source.command('param set fwu_lite_timeout_ms 2000', r'fwu_lite_timeout_ms = 2000\b')
+    receiving = check_lite_refusal(source, target)
     source.command('fwu_lite validate 16', r'Stored image verified; activation not requested', timeout=30)
     target.command('fwu_lite status', r'state: verified')
-    source.command(
+    activation = source.command(
         'fwu_lite flash 16 1234',
         r'Node 16 activation accepted; swap scheduled: no|Image activation outcome-unknown',
         timeout=30)
@@ -345,7 +418,7 @@ def lite_transfer(source, target, path, size, contacts, interruption=None):
     if contacts:
         require(any(0 < accepted < size for accepted in progress), 'No partial contact was observed')
         require(len(progress) >= 3, 'Fewer than three contacts exercised')
-    return progress
+    return progress, receiving, activation[0].startswith('Image activation outcome-unknown')
 
 
 def start_bridge(stack, work, command, ready, name):
@@ -469,6 +542,8 @@ def main():
                 stats = work / 'recovery-stats.json'
                 stats_option = '--stats' if args.protocol == 'lite' else '--ftp-stats'
                 command[command.index(stats_option) + 1] = str(stats)
+                if args.protocol == 'ftp':
+                    command.append('--replay-pending')
                 bridge = start_bridge(stack, work, command, ready, 'recovery-bridge')
             if interruption is not None:
                 interruption['recovery_ping_attempts'] = reconnection_ping(source)
@@ -477,7 +552,8 @@ def main():
             completed_lite = None
             completed_ftp = None
             if args.protocol == 'lite':
-                progress = lite_transfer(source, target, path, len(image), args.contacts, interruption)
+                progress, receiving, unknown = lite_transfer(
+                    source, target, path, len(image), args.contacts, interruption, lossy=args.lossy)
                 completed_lite = lite_status(target)
                 require(completed_lite['state'] == 'ready' and completed_lite['swap_scheduled'] == 'no',
                         'Completed lite session is not ready without a swap')
@@ -514,6 +590,7 @@ def main():
             recovery_session = None
             if args.protocol == 'lite':
                 recovery_session = check_lite_blocks(observed, completed_lite, len(image))
+                check_lite_controls(observed, receiving, completed_lite, unknown)
             else:
                 recovery_session = check_ftp_blocks(observed, completed_ftp, len(image))
                 require(observed['requests'][recovery_session]['metadata'][0]['crc32'] == int(crc, 16),

@@ -10,6 +10,7 @@ import subprocess
 import threading
 import tty
 import unittest
+from unittest.mock import patch
 
 from test_csp_tools import wire
 
@@ -122,47 +123,64 @@ class IperfTest(unittest.TestCase):
         self.assertIn('rate must be finite and positive', result.stderr)
         self.assertNotIn('panicked', result.stderr)
 
+    def legacy_exchange(self, extra):
+        import zmq
+
+        with (zmq.Context() as context, context.socket(zmq.XSUB) as upstream,
+              context.socket(zmq.XPUB) as downstream):
+            for socket in [upstream, downstream]:
+                socket.setsockopt(zmq.LINGER, 0)
+            tx_port = upstream.bind_to_random_port('tcp://127.0.0.1')
+            rx_port = downstream.bind_to_random_port('tcp://127.0.0.1')
+            endpoints = ['--zmq-tx-socket', f'tcp://127.0.0.1:{tx_port}',
+                         '--zmq-rx-socket', f'tcp://127.0.0.1:{rx_port}']
+            stop = threading.Event()
+
+            def relay():
+                poller = zmq.Poller()
+                poller.register(upstream, zmq.POLLIN)
+                poller.register(downstream, zmq.POLLIN)
+                while not stop.is_set():
+                    events = dict(poller.poll(20))
+                    if downstream in events:
+                        upstream.send(downstream.recv())
+                    if upstream in events:
+                        downstream.send(upstream.recv())
+
+            # A missing server must not strand a relay thread at interpreter exit.
+            command = [str(Path(TOOL).with_name('csp-ping-server')), *endpoints,
+                       '--addr', '1', *extra]
+            with subprocess.Popen(command, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE) as server:
+                worker = threading.Thread(target=relay)
+                try:
+                    worker.start()
+                    return invoke(endpoints + extra)
+                finally:
+                    stop.set()
+                    if worker.ident is not None:
+                        worker.join(timeout=1)
+                    server.terminate()
+                    try:
+                        server.communicate(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        server.kill()
+                        server.communicate()
+                    self.assertFalse(worker.is_alive(), 'ZMQ relay did not stop')
+
+    @unittest.skipUnless(HAVE_ZMQ, 'install pyzmq for the legacy transport regression')
+    def test_missing_ping_server_leaves_no_relay(self):
+        with patch.object(subprocess, 'Popen', side_effect=FileNotFoundError), \
+                patch.object(threading.Thread, 'start') as start:
+            with self.assertRaises(FileNotFoundError):
+                self.legacy_exchange([])
+            start.assert_not_called()
+
     @unittest.skipUnless(HAVE_ZMQ, 'install pyzmq for the legacy transport regression')
     def test_original_csp1_ping_server_and_asymmetric_replies(self):
-        import zmq
         for size in [None, '48', '96']:
             with self.subTest(reply_size=size):
-                context = zmq.Context()
-                upstream = context.socket(zmq.XSUB)
-                downstream = context.socket(zmq.XPUB)
-                for socket in [upstream, downstream]:
-                    socket.setsockopt(zmq.LINGER, 0)
-                tx_port = upstream.bind_to_random_port('tcp://127.0.0.1')
-                rx_port = downstream.bind_to_random_port('tcp://127.0.0.1')
-                endpoints = ['--zmq-tx-socket', f'tcp://127.0.0.1:{tx_port}',
-                             '--zmq-rx-socket', f'tcp://127.0.0.1:{rx_port}']
-                stop = threading.Event()
-                def relay(upstream=upstream, downstream=downstream, stop=stop):
-                    poller = zmq.Poller()
-                    poller.register(upstream, zmq.POLLIN)
-                    poller.register(downstream, zmq.POLLIN)
-                    while not stop.is_set():
-                        events = dict(poller.poll(20))
-                        if downstream in events:
-                            upstream.send(downstream.recv())
-                        if upstream in events:
-                            downstream.send(upstream.recv())
-                worker = threading.Thread(target=relay)
-                worker.start()
-                extra = ['--reply-size', size] if size else []
-                server = subprocess.Popen([str(Path(TOOL).with_name('csp-ping-server')),
-                                           *endpoints, '--addr', '1', *extra],
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                try:
-                    result = invoke(endpoints + extra)
-                finally:
-                    server.terminate()
-                    server.communicate(timeout=2)
-                    stop.set()
-                    worker.join(timeout=1)
-                    upstream.close()
-                    downstream.close()
-                    context.term()
+                result = self.legacy_exchange(['--reply-size', size] if size else [])
                 self.assertEqual(result.returncode, 0, result.stderr)
                 row = json.loads(result.stdout)
                 self.assertGreater(row['received'], 0)

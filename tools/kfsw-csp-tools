@@ -4,7 +4,8 @@ set -Eeuo pipefail
 tools_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 workspace="$(dirname "$(dirname "$tools_dir")")"
 source_dir="${KFSW_CSP_TOOLS_DIR:-$workspace/tools/kfsw-csp-tools}"
-binary="$source_dir/target/release/csp-kiss"
+release="${CARGO_TARGET_DIR:-$source_dir/target}/release"
+binary="$release/csp-kiss"
 
 if [[ "${1:-}" == build ]]; then
 	if [[ $# -ne 1 ]]; then
@@ -23,12 +24,13 @@ if [[ "${1:-}" == build ]]; then
 		echo 'Rust 1.88 or newer is required; install it with rustup.' >&2
 		exit 1
 	fi
-	exec "$cargo" build --locked --release --manifest-path "$source_dir/Cargo.toml" --bin csp-kiss --bin csp-iperf
+	exec "$cargo" build --locked --release --manifest-path "$source_dir/Cargo.toml" \
+		--bin csp-kiss --bin csp-iperf --bin csp-ping-server
 fi
 
 if [[ "${1:-}" == perf ]]; then
 	shift
-	binary="$source_dir/target/release/csp-iperf"
+	binary="$release/csp-iperf"
 fi
 
 if [[ ! -x "$binary" ]]; then

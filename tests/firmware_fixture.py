@@ -38,12 +38,17 @@ class NativeNode:
             raise
         return self
 
-    def wait(self, pattern, offset=0, timeout=15):
+    def wait(self, pattern, offset=0, timeout=15, *, abort=None):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            # Inspect the peer first. A marker already written before the
+            # peer stopped must win even if both logs changed between polls.
+            reason = abort() if abort else None
             text = self.log.read_text()[offset:]
             if match := re.search(pattern, text):
                 return match
+            if reason:
+                raise AssertionError(reason)
             if self.process.poll() is not None:
                 break
             time.sleep(.02)

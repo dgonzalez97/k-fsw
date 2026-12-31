@@ -32,6 +32,21 @@ fi
 # shellcheck source=/dev/null
 source "$KFSW_TARGET_FILE"
 
+# Named HIL runs choose each probe and its console together in preflight.
+# The generic ST-LINK serial belongs to the L496, even during an F746 build.
+if [[ -n "${KFSW_HIL_SHAPE:-}" ]]; then
+    case "$KFSW_TARGET" in
+        nucleo_l496zg)
+            KFSW_STLINK_SERIAL="${KFSW_L496_STLINK:-$KFSW_STLINK_SERIAL}"
+            KFSW_SERIAL="${KFSW_DEBUG_SERIAL:-$KFSW_SERIAL}"
+            ;;
+        nucleo_f746zg)
+            KFSW_STLINK_SERIAL="${KFSW_F746_STLINK:-$KFSW_STLINK_SERIAL}"
+            KFSW_SERIAL="${KFSW_F746_DEBUG_SERIAL:-$KFSW_SERIAL}"
+            ;;
+    esac
+fi
+
 KFSW_VENV_DIR="${KFSW_VENV_DIR:-$KFSW_ROOT/.venv}"
 
 if [[ -f "$KFSW_VENV_DIR/bin/activate" ]]; then
@@ -73,13 +88,18 @@ kfsw_west_flash()
     west flash "${flash_args[@]}"
 }
 
-# Nothing capped compilation, so a 16-core desktop ran 16 Twister builds of 16
-# compilers each and the machine spent the run swapping with the fan at full
-# tilt. Leave half the cores to the person using the computer; KFSW_JOBS
-# overrides it, and 0 means take everything.
+# Keep CI at half the available CPUs. Limit local builds to two workers to
+# bound memory use even on many-core hosts. An explicit count or 0 wins.
 if [[ -z "${KFSW_JOBS:-}" ]]; then
 	KFSW_JOBS="$(( $(nproc 2>/dev/null || echo 2) / 2 ))"
 	[[ "$KFSW_JOBS" -ge 1 ]] || KFSW_JOBS=1
+	case "${CI:-}" in
+		''|0|false) [[ "$KFSW_JOBS" -le 2 ]] || KFSW_JOBS=2 ;;
+	esac
+fi
+if [[ ! "$KFSW_JOBS" =~ ^(0|[1-9][0-9]*)$ ]]; then
+	echo "ERROR: KFSW_JOBS must be a positive integer or 0 for automatic scheduling" >&2
+	exit 2
 fi
 export KFSW_JOBS
 if [[ "$KFSW_JOBS" != "0" ]]; then

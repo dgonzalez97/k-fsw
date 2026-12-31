@@ -10,8 +10,9 @@ work="$(mktemp -d)"
 keep=0
 trap '[[ "$keep" == 1 ]] && echo "GOLDEN RECOVERY: logs in $work" || rm -rf "$work"' EXIT
 
-# shellcheck source=/dev/null
-set -a; . "$here/stm32/nucleo-l496zg/can-bench.env"; set +a
+# shellcheck source=tests/hil/resources/board.sh
+source "$here/resources/board.sh"
+hil_load_can_bench "$here/stm32/nucleo-l496zg/can-bench.env"
 interface="${KFSW_CAN_INTERFACE:-can0}"
 flight="${KFSW_CAN_FLIGHT_NODE:-2}"
 ground="${KFSW_CAN_GROUND_NODE:-17}"
@@ -22,8 +23,7 @@ skip() { echo "GOLDEN RECOVERY RESULT: NOT RUN - $*"; exit 0; }
 
 probe="${KFSW_STLINK_SERIAL:-${KFSW_L496_STLINK:-}}"
 [[ -n "$probe" ]] || skip "set KFSW_STLINK_SERIAL from the bench environment"
-console="$(ls "/dev/serial/by-id/"*"$probe"*-if02 2>/dev/null | head -1 || true)"
-[[ -n "$console" ]] || skip "no L496 console; is it plugged in?"
+console="$(hil_console_for_probe "$probe" "${KFSW_DEBUG_SERIAL:-}")" || skip "no matching L496 console"
 ip link show "$interface" >/dev/null 2>&1 || skip "no $interface; is the adapter plugged in?"
 state="$(ip -details link show "$interface" | awk '/can state/ {print $3; exit}')"
 [[ "$state" == "ERROR-ACTIVE" ]] || skip "$interface is $state; bring it up with can-up.sh"

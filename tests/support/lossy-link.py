@@ -76,6 +76,8 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=1,
                         help="fixed so a failure can be reproduced")
     parser.add_argument("--ready-file", help="written once both endpoints are open")
+    parser.add_argument("--replay-pending", action="store_true",
+                        help="forward pending traffic before announcing recovery readiness")
     parser.add_argument("--cut-after-get-data", type=int, default=0,
                         help="go deaf once this many download chunks have been forwarded")
     parser.add_argument("--drop-put-data", type=int, default=0,
@@ -87,6 +89,8 @@ def main() -> int:
     stats_options.add_argument("--lite-stats", help="record observed FWU lite blocks before loss")
     parser.add_argument("--csp-version", type=int, choices=(1, 2), default=2)
     arguments = parser.parse_args()
+    if arguments.replay_pending and not (arguments.ready_file and arguments.ftp_stats):
+        parser.error("--replay-pending needs --ready-file and --ftp-stats")
 
     watch_frames = bool(arguments.ftp_stats or arguments.lite_stats
                         or arguments.cut_after_get_data or arguments.drop_put_data)
@@ -108,9 +112,12 @@ def main() -> int:
     selector.register(left, selectors.EVENT_READ, right)
     selector.register(right, selectors.EVENT_READ, left)
 
-    if arguments.ready_file:
-        with open(arguments.ready_file, "w", encoding="ascii") as handle:
-            handle.write("lossy link ready\n")
+    ready = Path(arguments.ready_file) if arguments.ready_file else None
+    replay = arguments.replay_pending
+    replay_started = time.monotonic()
+    replay_frames = {left: 0, right: 0}
+    if ready and not replay:
+        ready.write_text("lossy link ready\n", encoding="ascii")
 
     forwarded = 0
     dropped = 0
@@ -123,7 +130,17 @@ def main() -> int:
 
     try:
         while True:
-            events = selector.select(timeout=0.2)
+            # A reset leaves retries on the sender PTY. Forward them through the
+            # same readers and counters before the first post-reset ping.
+            events = selector.select(timeout=0 if replay else 0.2)
+            if replay and not events:
+                elapsed_ms = round((time.monotonic() - replay_started) * 1000)
+                print(f"reconnect: left frames={replay_frames[left]} right frames={replay_frames[right]} "
+                      f"forwarded={forwarded} dropped={dropped} elapsed_ms={elapsed_ms}",
+                      file=sys.stderr, flush=True)
+                ready.write_text("lossy link ready\n", encoding="ascii")
+                replay = False
+                continue
             # Checked on the clock and not on arriving bytes, because the end
             # of a quiet pass has no bytes to trigger it.
             if deaf_until and time.monotonic() >= deaf_until:
@@ -135,8 +152,12 @@ def main() -> int:
                 try:
                     chunk = os.read(source, 512)
                 except OSError:
+                    if replay:
+                        raise
                     return 0
                 if not chunk:
+                    if replay:
+                        raise EOFError("Endpoint closed before replay finished")
                     continue
 
                 if watch_frames:
@@ -201,6 +222,8 @@ def main() -> int:
                             if written <= 0:
                                 raise OSError("KISS endpoint stopped accepting bytes")
                             remaining = remaining[written:]
+                        if replay:
+                            replay_frames[source] += 1
                     # Cut only after the complete triggering frame reached the receiver.
                     if cut_after_forwarding:
                         cut_spent = True

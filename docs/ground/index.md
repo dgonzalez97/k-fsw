@@ -69,9 +69,11 @@ From the workspace root:
 west topdir
 west manifest --validate
 command -v socat
+command -v flock
 ```
 
-`socat` is needed for the local CSP/KISS links (`sudo apt install socat`).
+Local CSP/KISS links use `socat`. Listeners use `flock` to reserve a link name
+until shutdown (`sudo apt install socat util-linux`).
 See @ref getting_started for the workspace setup.
 
 The launcher reads the station from `KGROUND_STATION_DIR` when it is set,
@@ -169,8 +171,12 @@ bench files. To join the two local KISS PTYs, name the socket explicitly:
 | `--no-local-link` | Leave the PTY unconnected. Rejected together with a link name |
 | `-- ARGS` | Pass the rest to `zephyr.exe`, for example `--can-if=can0` |
 
+The listener refuses an existing socket or file. If a crash leaves a socket
+behind, check that the listener has stopped before removing the stale socket.
+The `.lock` file can stay in place between sessions.
+
 The named link is a single session. A connector disconnect ends the listener
-bridge and stops its node; restart both commands to establish another session.
+bridge and stops its node. Restart both commands to establish another session.
 Bridge failures stop the node even while terminal input remains open.
 
 `--link-listen` and `--link-connect` are mutually exclusive. `NAME` is 1 to 32
@@ -264,6 +270,10 @@ The bridge talks CSP over KISS, pulls samples and sends each one to Yamcs on
 UDP port 10015. Point it at a Linux node's `uart_1` PTY, or at the Holybro
 serial device to reach a flight node over the radio. It speaks CSP 2; add
 `--csp-version 1` for a node built with `config/profiles/csp-v1.conf`.
+
+Use distinct addresses for the polled `--node` and the bridge's `--source`
+(default 16). Both must be in 1..30 for CSP 1 or 1..16382 for CSP 2.
+The bridge rejects zero and broadcast addresses on input and during replay.
 
 ### Beacons
 
@@ -471,8 +481,10 @@ report 0 defines 3 values
 ### Report definitions
 
 Housekeeping frames carry the values in report order, without names.
-`hk-report.py` generates the node command and the Yamcs XTCE database from one
-YAML file. Put the node number after `hk define` to send it from the ground:
+`hk-report.py` generates the node command and the Yamcs XTCE database from
+one YAML file. For CSP 1, put `--csp-version 1` before the file name to
+restrict the node to 1–30. The default CSP 2 range is 1–16382. To send a
+command from the ground, put the node number after `hk define`.
 
 ```bash
 report=k-fsw/ground-station/reports/nucleo-temperature.yaml

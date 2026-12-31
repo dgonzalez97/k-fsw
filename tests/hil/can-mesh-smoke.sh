@@ -29,8 +29,9 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$version" == "1" || "$version" == "2" ]] || { echo "CAN MESH RESULT: FAIL - version $version"; exit 1; }
 
-# shellcheck source=/dev/null
-set -a; . "$here/stm32/nucleo-l496zg/can-bench.env"; set +a
+# shellcheck source=tests/hil/resources/board.sh
+source "$here/resources/board.sh"
+hil_load_can_bench "$here/stm32/nucleo-l496zg/can-bench.env"
 interface="${KFSW_CAN_INTERFACE:-can0}"
 bitrate="${KFSW_CAN_BITRATE:-500000}"
 ground="${KFSW_CAN_GROUND_NODE:-17}"
@@ -40,13 +41,10 @@ second="${KFSW_CAN_SECOND_NODE:-3}"
 fail() { keep=1; echo "CAN MESH RESULT: FAIL - $*"; exit 1; }
 skip() { echo "CAN MESH RESULT: NOT RUN - $*"; exit 0; }
 
-probe() { ls "/dev/serial/by-id/"*"$1"*-if02 2>/dev/null | head -1 || true; }
 l4_probe="${KFSW_L496_STLINK:-0670FF3732504E3043093407}"
 f7_probe="${KFSW_F746_STLINK:-066BFF353056363043044156}"
-l4_console="$(probe "$l4_probe")"
-f7_console="$(probe "$f7_probe")"
-[[ -n "$l4_console" ]] || skip "no L496 console; is it plugged in?"
-[[ -n "$f7_console" ]] || skip "no F746 console; the mesh needs both boards"
+l4_console="$(hil_console_for_probe "$l4_probe" "${KFSW_DEBUG_SERIAL:-}")" || skip "no matching L496 console"
+f7_console="$(hil_console_for_probe "$f7_probe" "${KFSW_F746_DEBUG_SERIAL:-}")" || skip "no matching F746 console"
 command -v ip >/dev/null || skip "ip is not available"
 ip link show "$interface" >/dev/null 2>&1 || skip "no $interface; is the adapter plugged in?"
 state="$(ip -details link show "$interface" | awk '/can state/ {print $3; exit}')"

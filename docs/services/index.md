@@ -248,7 +248,9 @@ noop
 
 `on-error` chooses whether a failed line stops the run, `wait` pauses, and
 `if-event <source> <id> skip` skips the next line unless that event is in the
-event record. There are no loops or jumps.
+event record. There are no loops or jumps. A command that returns
+`ACCEPTED` lets the procedure continue. It confirms the request was
+accepted. Check the effect separately before relying on its completion.
 
 `wait-until <unix-seconds> <late-tolerance-seconds>` waits on the existing UTC
 clock. For example, `wait-until 1900000002 1` permits a step at that UTC second
@@ -263,40 +265,67 @@ line, including if it becomes unset while waiting. `fbo stop` wakes the wait
 immediately; it cannot be bypassed by `on-error continue`. Other errors follow
 the procedure's `on-error` policy. A pending wait is lost at restart.
 
+On Pico W the stock profile disables ticketed retries because it has no
+configured secure random source. Remote releases send a single request.
+After a timeout, check the remote state before resubmitting a command.
+
 ### The time-tagged queue
 
-The queue holds single commands that the node releases at a set time, with
-nobody listening.
+Queued commands can run after the ground link closes. On a test node
+with an empty queue, enter both `add` commands within 60 seconds.
 
 ```text
-fbo sched add +600 0 "noop"
-fbo sched add @1900000000 2 "reboot 1234"
+fbo sched add +60 0 "noop"
+fbo sched add +60 0 "noop"
 fbo sched list
-fbo sched cancel 0
-fbo sched clear
 fbo sched status
 ```
 
-`+seconds` counts from the moment the entry is accepted, on the monotonic clock,
-so it is unaffected by anything that happens to the wall clock afterwards.
-`@utc` is a UTC second and is refused with `-ENODATA` while the clock has not
-been set this power cycle. The node after the time is where the command runs;
-`0` is this one. A node cannot schedule its own restart or any other
-irreversible command: the add is refused, because nobody is there to authorize it
-when it is released.
+The second add returns `index=0 repeated=yes` and the list shows one entry.
+The queue suppresses duplicates only while the matching entry is `scheduled`
+or `running`. The time specification (relative delay or absolute UTC),
+destination and command text must all match. Once the entry finishes, the
+same add can schedule another execution. If a reply is lost, check
+`fbo sched list` and the target state before submitting the command again.
 
-Adding, cancelling and clearing are ordinary commands, `fbo_sched_add`,
-`fbo_sched_cancel` and `fbo_sched_clear`, so the ground reaches them over CSP the
-same way the shell does.
+`+seconds` uses the monotonic clock and counts from the first accepted add.
+Changing the wall clock leaves that delay unchanged. For an absolute UTC
+second, use a time such as `@1900000000`. The scheduler refuses absolute
+entries with `-ENODATA` while the clock is unset. The destination follows
+the time. Use `0` for this node. A node cannot schedule its own restart or
+another irreversible local command because no caller is present to
+authorize it at release.
 
-An entry is addressed by the CRC32 of its content, so an uplink that arrives
-twice does not queue the command twice: the second add reports `repeated=yes`
-and names the slot already holding it. `fbo_sched_hash` is the CRC32 over the
-whole queue, which is how the ground confirms the node holds the plan it sent.
+Use the slot number from `fbo sched list` to cancel a scheduled entry, for
+example `fbo sched cancel 0`. `fbo sched clear` removes all entries except
+those already running. The ground can also use `fbo_sched_add`,
+`fbo_sched_cancel` and `fbo_sched_clear` over CSP.
 
-An entry released later than `fbo_sched_latency_s` after its deadline reports
-`overdue` and does not run. A release waits behind any command in flight, so
-the service refuses a value below the command reply timeout.
+`fbo_sched_hash` is the CRC32 of the entry hashes in slot order. Use it to
+compare queue contents. A change in execution status alone leaves it unchanged.
+
+The deadline is the due time plus `fbo_sched_latency_s` (default 60 seconds).
+Saving the `running` entry, waiting for a handler or the remote client, and
+preparing a ticket all count. The scheduler checks the clock again just
+before calling the local handler or handing the first execution request to
+CSP. Admission at the deadline is allowed. If this final check falls after
+the deadline, the scheduler marks the entry `overdue` (`-ETIME`) without
+dispatching the command.
+
+Relative entries expire even 1 ms past the limit. Absolute entries use whole
+UTC seconds. If UTC is lost or steps back before the due time during
+admission, the entry returns to `scheduled` or becomes `failed` if that
+change cannot be saved.
+
+Delivery, execution and replies can finish later. After handoff the full
+reply timeout applies, and expiry stops further retries. The scheduler
+never repeats an irreversible execution request. A lost reply leaves its
+outcome unknown (`cmd=8`). Check the target state before issuing a new
+command. The release count includes attempts. Use `fbo sched list` to see
+the entry status and command result.
+
+With CSP commands enabled, the service refuses a latency below the command
+reply timeout, rounded up to whole seconds.
 `CONFIG_KFSW_FBO_SCHEDULE_BURST` (default 1) bounds how many entries one pass
 releases, so a forward clock step does not release everything at once.
 
@@ -307,19 +336,18 @@ finished one. Entries still waiting or running are never replaced, and a queue
 full of those refuses with `-ENOSPC`. Cancelling an entry that has already run
 returns `-EALREADY`.
 
-With `CONFIG_KFSW_FBO_SCHEDULE_PERSIST` (on by default) the queue survives a
-reset. Every change is saved to `/kfsw/fbo-schedule.dat` before it takes
-effect: an add, a cancel, a clear, and each release, both when it starts and
-when it ends. Nothing else writes the file, so writes are bounded by what the
-ground asks for. The record is versioned, big-endian, and ends in a CRC32; it
-is written to a temporary file and renamed over the old one, so a power cut
-leaves either the old schedule or the new one. Only an absolute entry is ever
-released from a saved record, so only absolute entries depend on the save: an
-add, cancel or clear of one that cannot be saved is refused with the storage
-error and changes nothing, and a release whose start cannot be saved does not
-run and reports `failed`, because after a reset it could otherwise be released
-a second time. Relative entries keep working in RAM when storage fails; the
-failure is logged and counted.
+With `CONFIG_KFSW_FBO_SCHEDULE_PERSIST` (on by default), the scheduler writes
+a versioned, big-endian record with a CRC32 to a temporary file, then renames
+it over `/kfsw/fbo-schedule.dat`. If saving an add, cancel or clear affecting
+a scheduled absolute entry fails, the queue stays unchanged. Relative
+entries keep working in RAM after a storage error. The scheduler logs and
+counts save failures.
+
+With persistence enabled, the scheduler must save an absolute entry as
+`running` before dispatch. If that save fails, the entry reports `failed`
+and the command does not run. The scheduler saves the result after dispatch.
+If this last save fails, the file can still say `running` even when the
+command succeeded. Check the target before adding the command again.
 
 At boot the record is read back, and this policy (provisional) decides what
 happened to each entry while the node was down:
@@ -327,7 +355,7 @@ happened to each entry while the node was down:
 | Saved as | After the reset |
 | --- | --- |
 | scheduled, relative | `dropped`, reported, never released: its clock did not survive the reset |
-| scheduled, absolute | waits as before. Once the clock is set it runs if it is no more than `fbo_sched_latency_s` late, and reports `overdue` otherwise |
+| scheduled, absolute | waits for UTC, then follows the same admission deadline as before the reset |
 | running | `failed` with outcome unknown: the command may have taken effect, so it is never released again |
 | completed, failed, overdue, cancelled | unchanged, until cleared or replaced by a new entry in a full queue |
 
@@ -514,9 +542,19 @@ From the workspace root, build the reference NUCLEO-L496ZG image:
 ./k-fsw/tools/debug.sh nucleo_l496zg
 ```
 
-`--semihost` appends the profile to any `KFSW_EXTRA_CONF_FILE` list. It
-accepts `nucleo_l496zg`, `nucleo_f746zg` and `frdm_k64f` and rejects other
-targets before building.
+`--semihost` appends the profile to any `KFSW_EXTRA_CONF_FILE` list and
+keeps the normal target directory used by `debug.sh`. Run
+`./k-fsw/tools/build.sh nucleo_l496zg` again without the option to remove
+the cached profile. To keep the debug image separate, use
+`--profile log-semihost` and point `debug.sh` at that directory.
+
+```bash
+./k-fsw/tools/build.sh nucleo_l496zg --profile log-semihost
+KFSW_BUILD_DIR="$PWD/build/nucleo_l496zg+log-semihost" ./k-fsw/tools/debug.sh nucleo_l496zg
+```
+
+Use only one form per build. Both accept `nucleo_l496zg`, `nucleo_f746zg`
+and `frdm_k64f` and reject other targets before building.
 
 To capture the mirror on a NUCLEO:
 
@@ -761,7 +799,7 @@ build time. `fwu_lite_block_size` is read-only for the same reason. The radio
 table reports `uhf_link_state` as `unknown` because the module does not query
 the modem.
 
-### Remote parameters
+### Remote parameters {#remote-parameters}
 
 `CONFIG_KFSW_PARAM_CSP` adds `parameter_csp.c` and the parts of
 [libparam](https://github.com/spaceinventor/libparam) it needs. The local
@@ -784,9 +822,17 @@ table. `CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS` (10000 ms) limits the download of one
 table's descriptors. `testbench/profiles/nucleo-testbench.conf` raises it to
 40000 ms, because a listing takes about 35 s over that bench's 57600 baud radio.
 
-The cache holds `CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE` descriptors. Value requests
-are handled by a worker thread; when its queue is full the request is dropped
-and `param_requests_dropped` increases.
+The cache holds `CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE` descriptors. A worker
+handles value requests. When its queue is full, the server drops the request
+and increments `param_requests_dropped`.
+
+By default, PARAM accepts unsigned requests. With
+`CONFIG_KFSW_CSP_HMAC_REQUIRE=y`, the value callback drops unsigned PUSH
+requests and incoming PULL responses that update cached peer values. Each
+drop increments `param_requests_dropped` without a reply, value change or
+autosave. Unsigned PULL, PULL_ALL and descriptor requests still work.
+libcsp discards invalid tags before the callback. Signed writes still
+undergo parameter validation and any required activation authority checks.
 
 Remote reads retry only `-ETIMEDOUT`, with at most three total read attempts
 inside the caller's original deadline, including mutex waits. The default
@@ -808,30 +854,35 @@ acknowledgement. Cached peer values never run local appliers.
 
 ### Defaults, save and load
 
-At boot every value starts from its compiled default, then the snapshot is
-restored. `param set` changes RAM and runs the change callback. With
-`param_autosave` on (the default), an accepted change to a persistent value
-also writes the snapshot. Snapshot loads and persistent default resets refuse
-multi-value operations containing a fallible scalar before changing any value.
-Singleton operations return the applier's error if application fails.
+The service restores snapshot values over the compiled defaults at boot.
+A successful `param set` updates RAM and runs the change callback. With
+`param_autosave` on (the default), a request that updates a snapshot value
+also writes the file. A failed save is logged and counted. The accepted
+value remains live in RAM.
+
+`param_persistent` counts parameters marked persistent, including those
+stored by their owner. The snapshot commands leave owner-managed storage
+alone. Check `param_save_failures` and the log if an update must survive reset.
 
 | Command | RAM | Saved snapshot |
 | --- | --- | --- |
-| `param set <name> <value>` | Changed | Written for persistent values when autosave is on |
-| `param save` | Unchanged | Replaced with the persistent values |
-| `param persist <table>` | Unchanged | Replaced; prints that table's share |
+| `param set <name> <value>` | Changed | Written for snapshot values with autosave on |
+| `param save` | Unchanged | Replaced |
+| `param persist <table>` | Unchanged | Replaced, with a count for that table |
 | `param load` | Updated from valid entries | Unchanged |
-| `param defaults` | Persistent values back to defaults | Unchanged |
+| `param defaults` | Snapshot values back to defaults | Unchanged |
 | `param clear` | Unchanged | Deleted |
 
 ## Parameter persistence
 
 The snapshot is `/kfsw/params/parameters.dat`, written through
 `/kfsw/params/parameters.tmp`. It has a 20-byte header (magic `KPAR`, version
-1, sizes, entry count and CRC32) followed by one entry per persistent value:
-name, type, length and the big-endian value. It is limited to 2048 bytes and
-64 entries; `param_persist_bytes` and `param_persist_max_bytes` in table 26
-show how much is used.
+1, sizes, entry count and CRC32) followed by an entry for each included value.
+Each entry holds the name, type, length and big-endian value. The file is
+limited to 2048 bytes and 64 entries. In table 26, `param_persist_max_bytes`
+gives the byte limit. `param_persist_bytes` gives the size of the most
+recently encoded or loaded snapshot. It can change before a write fails
+and keeps its value after `param clear`.
 
 Loading checks the size, structure and CRC before anything is applied. Unknown
 names and entries with a different type are skipped, so another image version
@@ -865,9 +916,10 @@ breaks it fails on the bench, not at restore.
 
 ## Parameter tables as files
 
-A snapshot is written by the node, covers every persistent value and is
-adopted at boot. A table file is written on the ground, addresses one table and
-is adopted on command. Both use the same value encoding.
+The node restores the shared snapshot at boot, leaving owner-managed values
+such as the boot attempt budget alone. A table file addresses one table.
+Create it on the ground or with `table dump` on the node, then apply it with
+`table load`. Both file formats use the same value encoding.
 
 ```text
   ground            node
@@ -900,11 +952,18 @@ holds for a revert. A failed load returns the application errno and keeps the
 previous revert state; a failed revert can be retried. A revert does not undo
 any physical effect.
 
-`table dump <table> <path>` writes the running values as a file, leaving out
-read-only parameters and types no file carries. A fallible scalar is left out
-too when the table has other writable values, and a log line gives the count, so
-the file always loads back. A table in which every value is fallible, such as
-the button-test LEDs, is refused with `-ENOTSUP`. To change a table:
+`table dump <table> <path>` writes the current writable values. The command
+reports separate counts for values the file format cannot encode and values
+that need their own file because they have an apply callback. Read-only
+parameters are excluded from both counts. If only one parameter is writable,
+as with `fbo_sched_latency_s` in table 34, its callback can run on load.
+
+If every writable value is skipped, the dump returns `-ENOTSUP` and leaves
+any previous file untouched. This happens with the button-test LEDs. A missing
+table or one with no writable values returns `-ENOENT`. Check the dump result
+before fetching the file. A later load can still fail validation or application.
+
+To change a table, follow these steps.
 
 1. Run `table dump 34 /kfsw/ftp/tables/fbo.tbl` on the node and fetch the file
    with `ftp get 2 /tables/fbo.tbl /fbo.tbl`. The `table` commands take the full
@@ -978,13 +1037,22 @@ Logical sector N uses ZMS ID N+1. ZMS owns append, recovery and compaction;
 the adapter serializes access and checks complete records with data CRC.
 The mandatory `tools/zephyr-patch.sh` correction propagates close-ATE write
 errors before ZMS advances to another physical sector.
+During mount, the adapter checks the unused gap between the last recorded
+data block and the next allocation entry. It skips partially written blocks
+left by an interrupted write. A scan error leaves the disk unavailable.
+
+On boards with a separate NVS boot budget, a failed sector close invalidates
+the mount. This prevents a second write from treating a rejected close as
+permission to erase the page holding the boot records. Remount before
+attempting another update.
+
 Writes are synchronous. A multi-sector request validates its complete range
 before writing, but it is not atomic: earlier sectors can persist when a
 later sector fails. After a write error, unmount and reinitialize before
 using the disk again.
 
 Before ZMS mount, the adapter scans the partition and recognizes the pinned
-Zephyr 4.4.0 version 1, 32-bit-ID empty-sector headers. Blank media may be
+Zephyr 4.4.3 version 1, 32-bit-ID empty-sector headers. Blank media may be
 initialized. Unknown nonblank media, unsupported valid headers, and media
 with all headers destroyed are refused without writes. This guard is tied
 to the pinned on-media format; check it when updating Zephyr. LittleFS may
@@ -1234,9 +1302,11 @@ shell group: `status`, `event`, `journal`, `hk`, `fbo sched`, `golden`,
 `reboot`, `csp reboot` and `gndwdt`. A new command that operators run needs a
 place in a group.
 
-Commands are registered at build time as sets and the registry is fixed at
-startup. Duplicate IDs or names, missing handlers and too many arguments are
-rejected. Handlers run in the caller's thread under the command mutex. Remote
+Startup validates all command sets before making any command visible.
+It rejects duplicate IDs or names, missing handlers, unsupported argument
+types and excessive argument counts. A failed initialization can be retried.
+A concurrent initializer receives `-EBUSY`. After publication every later
+attempt returns `-EALREADY` and the registry remains available. Handlers run in the caller's thread under the command mutex. Remote
 requests use the command server thread; local calls use the shell or calling
 thread. Handlers do not run on the CSP router thread. An invocation waits up to
 `CONFIG_KFSW_COMMAND_ADMISSION_MS` (500 ms by default) for the mutex, then returns
@@ -1246,8 +1316,10 @@ time the caller reads the reply. Handler execution time is not limited.
 The CSP server still serves one request at a time, so a running remote handler
 can delay accepting later requests.
 
-An FBO line refused as `busy` fails the procedure. A ticketed request retains
-that result, so trying again requires a new operation.
+An FBO line refused as `busy` reports a failure. A ticket remains usable
+if admission was refused before the handler ran. Once the handler runs,
+the server caches its result, including a `busy` result. A repeated EXECUTE
+with that ticket returns the cached result.
 
 A version 1 message has a 12-byte big-endian header: version, opcode, status,
 argument count, command ID, request ID and payload size. Type-length-value
@@ -1257,8 +1329,9 @@ always fits one CSP packet.
 The CSP adapter supplies the actual ingress interface, source node and verified
 packet-HMAC flag. Packet authentication, the source address, debug-shell access
 and mission authority are separate facts. GCM radio protection does not set the
-command authentication flag. `KFSW_CSP_HMAC_REQUIRE` remains an independent socket
-requirement; an ingress allowlist does not replace authentication.
+command authentication flag. `CONFIG_KFSW_CSP_HMAC_REQUIRE` applies
+independently of ingress allowlists. The command service enforces it on its
+socket and [PARAM](#remote-parameters) checks it in the value callback.
 
 ### Authority for irreversible commands
 
@@ -1391,8 +1464,8 @@ denied. Uploading the same image again is a new operation, not reconciliation.
 
 The node keeps `CONFIG_KFSW_COMMAND_RETRY_SLOTS` tickets (8) for
 `CONFIG_KFSW_COMMAND_RETRY_WINDOW_MS` (60000) by default. A new call gets BUSY
-when all are in use, and an expired or unknown ticket gets UNAVAILABLE. A
-restart discards every ticket.
+when all are in use. EXECUTE with an expired or unknown ticket returns
+`outcome-unknown`. A restart discards every ticket.
 
 #### Wire format
 
@@ -1800,6 +1873,22 @@ guards against an accidental feed and authenticates nobody. A repeated legacy
 request feeds again.
 With a ticketed request, a duplicate returns the saved result without feeding
 again.
+
+#### Ground contact during procedures
+
+Read `ground_wtd_cnt` before starting an exclusive procedure. An exclusive
+claim blocks external commands, including valid feeds, while the procedure
+waits. Each refused feed returns `busy` and leaves the countdown unchanged.
+The procedure cannot renew its own countdown. A shared procedure allows a
+valid remote feed. An invalid feed still fails.
+
+Budget for every wait, command and file close plus the next ground contact.
+Twelve consecutive waits of 600 seconds alone use the entire minimum
+two-hour window. The countdown may already be partly spent when the claim
+starts. After cancellation, wait for the claim to clear and verify the next
+feed. Once expiry has latched, the feed returns `unavailable`.
+
+#### Ground station and parameters
 
 A ground station built with `tools/k-ground` carries the service so it can feed
 others, but its own countdown starts disarmed: nobody feeds the ground. `gndwdt

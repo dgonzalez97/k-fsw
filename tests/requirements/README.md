@@ -6,22 +6,32 @@ The manifest's `id` names the requirement and `source` points to its Robot file.
 Both requirement IDs and selected test identities must be unique.
 Selections may also declare `evidence_kind` as `hosted` or `physical`.
 
+Without arguments, `tests/hil/run.sh` only reports bench availability.
+Robot can mark a valid dry run as PASS. The root suite starts with
+`KFSW execution` set to `preview`. The counter requires both `executed` and a passing
+`BuiltIn.Set Suite Metadata` setup on the root suite. A command-line metadata
+override cannot turn a dry run into a passing result. Keep historical XML
+and collect a fresh report for the current check.
+
 The optional [image binding check](image-binding.md) compares actual report,
 image and resolved configuration hashes with an independently recorded expected
 source/profile context. It checks consistency; the controlled runner must retain
 the build and execution record that establishes the pair.
 
-From the workspace root, check an executed software report:
+From the workspace root, run the hosted Robot stage and check its report
+only if the stage succeeds. Save any prior reports first. The stage
+replaces `robot/dry-run` and `robot/software` under the output root.
 
 ```bash
-python3 k-fsw/tools/ci/robot-counts.py build/robot/software/output.xml \
-  --required k-fsw/tests/requirements/software.json
+./k-fsw/tools/ci/all.sh --stage robot &&
+  python3 k-fsw/tools/ci/robot-counts.py "${KFSW_OUTPUT_ROOT:-build}/robot/software/output.xml" \
+    --required k-fsw/tests/requirements/software.json
 ```
 
 For the board stage's L496 Robot report:
 
 ```bash
-python3 k-fsw/tools/ci/robot-counts.py build/robot/board/board/output.xml \
+python3 k-fsw/tools/ci/robot-counts.py "${KFSW_OUTPUT_ROOT:-build}/robot/board/board/output.xml" \
   --board --required k-fsw/tests/requirements/l496.json
 ```
 
@@ -37,7 +47,7 @@ The fixtures run through `tests/ci-suite-test.py`, already part of quality check
 | --- | --- | --- | --- |
 | Startup readiness | [Application startup](../../app/src/main.c) | `startup.hosted`: `Hil / Boot / Hosted Image Reports Boot And Ready` | `startup.l496`: `Hil / Boot / NUCLEO Reports Boot And Ready` |
 | Saved parameters survive restart | [PARAM shell](../../app/src/shell/shell_param.c) | `parameters.persistence.hosted`: `Hil / Terminal / KFSW Linux Persists Parameters Across Restart` | Silicon reset and flash endurance are outside this selection. |
-| `health.supervision`: an overdue component stops watchdog feeds | [Health registration](../../app/src/main.c), [unit cases](../unit/services_health/src/main.c) | `kfsw.services.health`: `services_health.test_a_component_is_late_before_it_is_overdue` checks deadlines and overdue reporting only. This unit suite has no watchdog and does not verify feed withdrawal. | [health-reset.sh](../hil/health/health-reset.sh) checks the watchdog reset and table 31 slots; standalone, outside the Robot gate. |
+| `health.supervision`: an overdue component stops watchdog feeds | [Health registration](../../app/src/startup_monitors.c), [unit cases](../unit/services_health/src/main.c) | `kfsw.services.health`: `services_health.test_a_component_is_late_before_it_is_overdue` checks deadlines and overdue reporting only. This unit suite has no watchdog and does not verify feed withdrawal. | [health-reset.sh](../hil/health/health-reset.sh) checks the watchdog reset and table 31 slots; standalone, outside the Robot gate. |
 | Reset reason and log numbering survive reset | [Reset case](../hil/diagnostics-reset.robot) | native_sim re-executes; it cannot prove retained RAM. | `reset.retention.l496`: `Hil / Diagnostics-Reset / A Reset Leaves Its Reason And The Log Behind` |
 
 The map records obligations, not current PASS claims. Physical evidence remains

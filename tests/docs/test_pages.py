@@ -46,6 +46,25 @@ class Pages(unittest.TestCase):
             self.assertEqual(condition, "github.event_name != 'pull_request' || "
                              "github.base_ref == 'develop' || github.base_ref == 'main'", job)
 
+    def test_failed_twister_parts_upload_only_reports_and_logs(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        for job, directory in (("unit", "twister"), ("ubsan", "ubsan")):
+            with self.subTest(job=job):
+                steps = workflow["jobs"][job]["steps"]
+                run = next(i for i, step in enumerate(steps)
+                           if f"/ci/{job}.sh --subset" in step.get("run", ""))
+                self.assertFalse(steps[run].get("continue-on-error"))
+                name = directory + "-diagnostics-${{ matrix.part }}"
+                upload = next(step for step in steps[run + 1:]
+                              if step.get("with", {}).get("name") == name)
+                self.assertTrue(upload["uses"].startswith("actions/upload-artifact@"))
+                self.assertEqual(upload["if"], "failure()")
+                self.assertEqual(upload["with"]["if-no-files-found"], "ignore")
+                self.assertEqual(set(upload["with"]["path"].splitlines()), {
+                    f"build/{directory}/{path}"
+                    for path in ("twister.json", "testplan.json", "twister.log", "**/handler.log")
+                })
+
     def test_only_main_can_publish(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/pages.yml").read_text())
         self.assertEqual(set(workflow["on"]["push"]["branches"]), {"main", "develop"})
@@ -107,6 +126,32 @@ fi
         self.assertIn("could not build main", result.stdout)
         self.assertFalse((site / "versions.json").exists())
 
+    @unittest.skipUnless(all(shutil.which(name) for name in ("gcc", "gcov", "gcovr")),
+                         "requires GCC and gcovr")
+    def test_only_external_objects_can_have_unreadable_counters(self):
+        shutil.copy(ROOT / "config/gcovr.cfg", self.workspace / "gcovr.cfg")
+        src = self.repo / "app/main.c"
+        src.parent.mkdir(parents=True)
+        src.write_text("int main(void) { return 0; }\n")
+        objects = self.workspace / "build/CMakeFiles/app.dir"
+        external = self.workspace / "build/zephyr/CMakeFiles/zephyr.dir/lib/heap"
+        objects.mkdir(parents=True)
+        external.mkdir(parents=True)
+        subprocess.run(["gcc", "--coverage", "-c", src, "-o", "main.o"], cwd=objects, check=True)
+        subprocess.run(["gcc", "--coverage", "main.o", "-o", "run"], cwd=objects, check=True)
+        subprocess.run([objects / "run"], cwd=objects, check=True)
+        shutil.copy(objects / "main.gcno", external / "heap.gcno")
+        (external / "heap.gcda").touch()
+        command = ["gcovr", "-r", ".", "--json-summary", "summary.json", "build"]
+        result = subprocess.run(command, cwd=self.workspace, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads((self.workspace / "summary.json").read_text())
+        self.assertEqual(summary["line_covered"], 1)
+        (objects / "main.gcda").write_bytes(b"")
+        result = subprocess.run(command, cwd=self.workspace, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("main.gcda", result.stderr)
+
     def coverage_fixture(self):
         self.copy("tools/ci/coverage.sh", "config/gcovr.cfg", "config/coverage-floors.json")
         (self.repo / "tools/_common.sh").write_text('export KFSW_ROOT="$(dirname "$KFSW_REPO_DIR")"\n')
@@ -133,7 +178,19 @@ exit "${STATUS:-0}"
         self.assertIn("gcovr fixture", diagnostics)
         self.assertIn("cannot open source", diagnostics)
 
-    def test_only_complete_reports_above_the_floors_pass(self):
+    def test_isolated_coverage_does_not_replace_another_runs_reports(self):
+        reports = self.coverage_fixture()
+        (reports / "coverage.log").write_text("collection error")
+        previous = self.workspace / "build/coverage/html/index.html"
+        previous.parent.mkdir(parents=True)
+        previous.write_text("previous report")
+        target = self.workspace / "another run"
+        result = self.invoke("tools/ci/coverage.sh", KFSW_OUTPUT_ROOT=str(target), STATUS="64")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("collection error", (target / "coverage/gcovr-diagnostics.log").read_text())
+        self.assertEqual(previous.read_text(), "previous report")
+
+    def complete_coverage_fixture(self):
         reports = self.coverage_fixture()
         (reports / "coverage").mkdir()
         for name in ("index.html", "coverage.xml", "coverage.txt"):
@@ -142,17 +199,41 @@ exit "${STATUS:-0}"
                    for field, value in (("covered", 1), ("total", 1), ("percent", 100.0))}
         (reports / "coverage_summary.json").write_text(json.dumps(summary))
         floors = json.loads((self.repo / "config/coverage-floors.json").read_text())
-        line = {"count": 1, "branches": [{"count": 1}]}
-        files = [{"file": name, "lines": [line]} for name in floors["files"]]
+        names = [*floors["files"], "kfsw-platform/src/boot_choice.c",
+                 "k-fsw/app/src/main.c", "kfsw-comms/src/can.c",
+                 "kfsw-modules/button-test/src/button_test.c"]
+        files = [{"file": name, "lines": [{"count": 1, "branches": [{"count": 1}]}]}
+                 for name in names]
+        return reports, files
+
+    def test_full_coverage_requires_hits_in_each_source_tree(self):
+        reports, files = self.complete_coverage_fixture()
+        # All boot and recovery floors still pass. An absent tree, a zero count
+        # and a hit on an excluded line must each prevent publication.
+        files = [entry for entry in files if not entry["file"].startswith("k-fsw/app/")]
+        for entry in files:
+            if entry["file"].startswith("kfsw-comms/src/"):
+                entry["lines"][0]["count"] = 0
+            if entry["file"].startswith("kfsw-modules/"):
+                entry["lines"][0]["gcovr/excluded"] = True
+        (reports / "coverage.json").write_text(json.dumps({"files": files}))
+        result = self.invoke("tools/ci/coverage.sh")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        for prefix in ("k-fsw/app/", "kfsw-comms/src/", "kfsw-modules/"):
+            self.assertIn(f"{prefix}: no covered lines", result.stdout)
+        self.assertFalse((self.workspace / "build/coverage/html/index.html").exists())
+
+    def test_only_complete_reports_above_the_floors_pass(self):
+        reports, files = self.complete_coverage_fixture()
         (reports / "coverage.json").write_text(json.dumps({"files": files}))
         result = self.invoke("tools/ci/coverage.sh")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue((self.workspace / "build/coverage/html/index.html").exists())
-        line["count"] = 0
+        files[0]["lines"][0]["count"] = 0
         (reports / "coverage.json").write_text(json.dumps({"files": files}))
         result = self.invoke("tools/ci/coverage.sh")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("below the", result.stdout)
+        self.assertIn("lines 0.0% below the", result.stdout)
         self.assertFalse((self.workspace / "build/coverage/html/index.html").exists())
         (reports / "coverage/index.html").write_text("")
         result = self.invoke("tools/ci/coverage.sh")

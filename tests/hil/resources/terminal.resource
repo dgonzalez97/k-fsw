@@ -61,8 +61,18 @@ Reset KFSW Terminal Output
     Set Test Variable    $KFSW_TERMINAL_OUTPUT    ${EMPTY}
 
 Close KFSW Terminal
-    Run Keyword And Ignore Error    TerminalRunner.Close Program
-    Sleep    500ms
+    [Documentation]    EOF lets the hosted console stop its nodes and remove its temporary files.
+    ${runner}=    Get Library Instance    TerminalRunner
+    ${process}=    Set Variable    ${runner.proc}
+    IF    $process is None    RETURN
+    TRY
+        Call Method    ${process}    communicate    timeout=${5}
+    EXCEPT    *timed out*    type=GLOB
+        TerminalRunner.Close Program
+        Call Method    ${process}    wait    timeout=${5}
+        Fail    Hosted terminal did not stop after EOF.
+    END
+    Should Be Equal As Integers    ${process.returncode}    0
 
 Resolve KFSW Python
     [Documentation]    The workspace venv when there is one, python3 otherwise,

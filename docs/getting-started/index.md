@@ -33,7 +33,7 @@ themselves. Plain `west` commands need the environment activated, or
 ## Host requirements
 
 CI uses Ubuntu 24.04 and Python 3.12. Other Linux distributions work if they
-meet the Zephyr 4.4.0 requirements.
+meet the Zephyr 4.4.3 requirements.
 
 | Tool | Needed for |
 | --- | --- |
@@ -59,7 +59,7 @@ sudo apt install --no-install-recommends \
 ```
 
 On an AArch64 host, leave out `gcc-multilib` and `g++-multilib`. Install a
-Zephyr SDK that works with Zephyr 4.4.0, either where Zephyr finds it or with
+Zephyr SDK that works with Zephyr 4.4.3, either where Zephyr finds it or with
 `ZEPHYR_SDK_INSTALL_DIR` set.
 
 ## Create a workspace
@@ -89,13 +89,14 @@ west update
 ./k-fsw/tools/zephyr-patch.sh
 ```
 
-`zephyr-patch.sh` applies two patches from `k-fsw/patches/zephyr/` to the
-pinned Zephyr: the shell Tab help, which lists one option per line with its
-help, and the ZMS close error, which is mandatory. It reports a patch that is
-already applied. Builds never apply them, so run the helper after every
-`west update`. With `--check` it only reports; `tools/ci/all.sh` and
-`tools/release.py` run it that way and stop if a patch is missing or
-conflicts.
+`zephyr-patch.sh` applies three changes from `k-fsw/patches/zephyr/`.
+The shell lists each Tab completion with its help. NVS and ZMS return
+sector-close errors before garbage collection can discard live records.
+Run the helper after every `west update`. Reapplying it is safe.
+
+The build checks the selected storage source but never changes it.
+`tools/ci/all.sh` and `tools/release.py` run the helper with `--check`
+and stop if a patch is missing or conflicts.
 
 Install Zephyr's Python requirements and export its CMake package:
 
@@ -114,29 +115,45 @@ git -C k-fsw submodule update --init --recursive
 The submodules are the Robot terminal runner and the Yamcs configuration. The
 application build doesn't need them.
 
-## Update a workspace
+## Update a workspace {#update_workspace}
 
-When `k-fsw/west.yml` changes:
+Check the local patches before moving to a new Zephyr revision. The upgrade
+from 4.4.0 to 4.4.3 changes the ZMS source that KFSW patches.
 
 ```bash
 cd k-fsw-workspace
 . .venv/bin/activate
+git -C zephyr status --short
+git -C zephyr diff HEAD -- subsys/shell/shell.c subsys/kvss/zms/zms.c subsys/kvss/nvs/nvs.c
+```
+
+Save your own work separately. If the differences are only KFSW
+patches, set them aside before updating. This also works if you pulled
+the new manifest and `west update` stopped at a local edit. Skip this
+step for a clean Zephyr tree.
+
+```bash
+git -C zephyr stash push -m 'Previous KFSW patches' -- \
+    subsys/shell/shell.c subsys/kvss/zms/zms.c subsys/kvss/nvs/nvs.c
+git -C zephyr status --short
+```
+
+Leave the old patches in the stash. Once Zephyr is clean, update the
+manifest, refresh the dependencies and apply the new patches. If a previous `west update` stopped at a local edit, rerun it here.
+
+```bash
 git -C k-fsw switch main
 git -C k-fsw pull --ff-only
 west manifest --validate
 west update
 ./k-fsw/tools/zephyr-patch.sh
+./k-fsw/tools/zephyr-patch.sh --check
 git -C k-fsw submodule update --init --recursive
 ```
 
-Save local dependency changes before updating; `west update` refuses to
-overwrite a modified file. The patch helper accepts a pristine or an already
-patched Zephyr and refuses anything else, including an earlier revision of a
-patch. It names the conflicting file (`subsys/shell/shell.c` or
-`subsys/kvss/zms/zms.c`). Restore that file with
-`git -C zephyr checkout -- <file>`, which discards any other local edits to
-it, and run the helper again. Dependencies end up on a detached `HEAD` at the
-manifest commit.
+West checks out dependencies at the manifest revisions on a detached
+`HEAD`. The patch helper accepts a pristine or already patched tree and
+names any conflicting source file.
 
 ## First KFSW-Linux build
 
@@ -469,6 +486,7 @@ From the workspace root:
 ```bash
 west manifest --validate
 west update
+./k-fsw/tools/zephyr-patch.sh
 ```
 
 Do not clone a branch into that directory by hand.

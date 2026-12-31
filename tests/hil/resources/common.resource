@@ -18,6 +18,72 @@ ${FTDI_DEVICE}        %{KFSW_FTDI_DEVICE=}
 ${HOLYBRO_RADIO}      %{KGROUND_HOLYBRO_DEVICE=}
 
 *** Keywords ***
+Require Separate Board Port
+    [Arguments]    ${device}    ${role}
+    Skip If    not $device.startswith('/dev/serial/by-id/') or not os.path.exists($device)
+    ...    ${role} requires a connected /dev/serial/by-id device.
+    Skip If    os.path.realpath($device) == os.path.realpath($DEBUG_SERIAL)
+    ...    ${role} cannot share the L496 debug console.
+
+Check Preflight Ports
+    [Documentation]    Robot command-line and variable-file values take precedence over suite defaults.
+    [Arguments]    ${setting}    @{names}
+    ${approved}=    Get Environment Variable    ${setting}    ${EMPTY}
+    FOR    ${name}    IN    @{names}
+        # A suite only defines the aliases it uses.
+        ${port}=    Get Variable Value    ${name}    ${approved}
+        Should Be Equal    ${port}    ${approved}    ${name} must match ${setting} checked by preflight.
+    END
+
+Prepare Board Fixture
+    [Documentation]    Check optional fixtures before clearing the first selected image's saved routes.
+    ${shape}=    Get Environment Variable    KFSW_HIL_SHAPE    ${EMPTY}
+    IF    $shape == 'board-uart'
+        ${wired}=    Get Environment Variable    KFSW_FTDI_BOARD    ${EMPTY}
+        ${target}=    Set Variable If    'needs-f746' in $TEST_TAGS    nucleo_f746zg    nucleo_l496zg
+        Skip If    ($wired or 'nucleo_l496zg') != $target    This case requires KFSW_FTDI_BOARD=${target}.
+        Check Preflight Ports    KFSW_DIAGNOSTICS_SHELL    $BATCH_SHELL    $BENCH_SHELL
+        Check Preflight Ports    KFSW_DIAGNOSTICS_KISS    $BATCH_KISS    $BENCH_KISS    $IPERF_DEVICE
+    ELSE IF    $shape == 'radio'
+        Check Preflight Ports    KGROUND_HOLYBRO_DEVICE    $HOLYBRO_RADIO
+    END
+    IF    $shape
+        Check Preflight Ports    KFSW_DEBUG_SERIAL    $DEBUG_SERIAL
+    END
+    IF    $shape in ('board-uart', 'board-can') and 'needs-ftdi' in $TEST_TAGS
+        Check Preflight Ports    KFSW_FTDI_DEVICE    $FTDI_DEVICE
+    END
+    IF    $shape in ('board-uart', 'board-can') and 'needs-f746' in $TEST_TAGS
+        Check Preflight Ports    KFSW_F746_DEBUG_SERIAL    $F746_DEBUG_SERIAL
+        Require Separate Board Port    ${F746_DEBUG_SERIAL}    F746 ST-LINK
+    END
+    IF    $shape not in ('board', 'board-can')    RETURN
+    IF    'needs-ftdi' in $TEST_TAGS
+        ${board}=    Get Environment Variable    KFSW_FTDI_BOARD    nucleo_l496zg
+        Skip If    $board != 'nucleo_l496zg'    Two-link limits need an FTDI wired to the L496.
+        Require Separate Board Port    ${FTDI_DEVICE}    Two-link limits FTDI
+    END
+    IF    'needs-can-bench' in $TEST_TAGS
+        ${bench}=    Set Variable    ${KFSW_REPO_DIR}/tests/hil/stm32/nucleo-l496zg/can-bench.env
+        Skip If    not os.path.isfile($bench) or not os.access($bench, os.R_OK)    Missing CAN bench settings at ${bench}
+    END
+    IF    'needs-signing-key' in $TEST_TAGS
+        ${key}=    Get Environment Variable    KFSW_MCUBOOT_KEY    ${EMPTY}
+        Skip If    not os.path.isfile($key) or not os.access($key, os.R_OK)    Missing MCUboot signing key.
+    END
+    ${prepared}=    Get Variable Value    ${BOARD_PARAMETERS_PREPARED}    ${FALSE}
+    IF    'needs-baseline' in $TEST_TAGS
+        Skip If    $prepared    A preceding case may have changed the prepared baseline. Run this case alone.
+        RETURN
+    END
+    IF    'destructive' in $TEST_TAGS and not $prepared
+        VAR    ${BOARD_PARAMETERS_PREPARED}    ${TRUE}    scope=GLOBAL
+        ${result}=    Run Process    ${KFSW_REPO_DIR}/tests/hil/resources/clear-parameters.sh    stderr=STDOUT
+        IF    $result.rc != 0
+            Log    Saved parameters were not cleared. ${result.stdout}    WARN
+        END
+    END
+
 Run NUCLEO Boot Smoke
     ${result}=    Run Process
     ...    ${KFSW_REPO_DIR}/tests/hil-smoke.sh

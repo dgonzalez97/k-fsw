@@ -113,6 +113,13 @@ def check_binding(arguments, selected_kind, report_sha256):
             raise ValueError(f"{name} sha256 differs from binding context")
 
 
+def report_status(node):
+    rows = node.findall("status")
+    if len(rows) != 1 or rows[0].get("status") not in {"PASS", "SKIP", "FAIL"}:
+        raise ValueError(f"invalid or missing status for {node.get('name')!r}")
+    return rows[0].get("status")
+
+
 def observed_cases(root):
     if root.tag != "robot" or not root.findall("suite"):
         raise ValueError("expected a Robot report with a root suite")
@@ -123,25 +130,29 @@ def observed_cases(root):
         if not name or not name.strip():
             raise ValueError("report suite has no name")
         path = (*parents, name)
-        summary = suite.findall("status")
-        if len(summary) != 1 or summary[0].get("status") not in {"PASS", "SKIP", "FAIL"}:
-            raise ValueError(f"invalid suite status: {path}")
-        if summary[0].get("status") == "FAIL":
+        summary = report_status(suite)
+        if summary == "FAIL":
             raise ValueError(f"suite failed: {path}")
-        passed = ancestors_passed and summary[0].get("status") == "PASS"
+        passed = ancestors_passed and summary == "PASS"
         for test in suite.findall("test"):
             name = test.get("name")
-            statuses = test.findall("status")
-            if (not name or not name.strip() or len(statuses) != 1
-                    or statuses[0].get("status") not in {"PASS", "SKIP", "FAIL"}):
-                raise ValueError(f"invalid test name or status in {path}")
-            if statuses[0].get("status") == "PASS" and not passed:
+            status = report_status(test)
+            if not name or not name.strip():
+                raise ValueError(f"invalid test name in {path}")
+            if status == "PASS" and not passed:
                 raise ValueError(f"passing test in a skipped suite: {path}")
-            observed.setdefault((*path, name), []).append(statuses[0].get("status"))
+            observed.setdefault((*path, name), []).append(status)
         for child in suite.findall("suite"):
             visit(child, path, passed)
 
     for suite in root.findall("suite"):
+        # --metadata can overwrite the marker even in a dry run. The setup stays NOT RUN.
+        modes = [row.text for row in suite.findall("meta") if row.get("name") == "KFSW execution"]
+        setups = suite.findall("kw[@type='SETUP']")
+        if (modes != ["executed"] or len(setups) != 1
+                or setups[0].get("name") != "Set Suite Metadata"
+                or setups[0].get("owner") != "BuiltIn" or report_status(setups[0]) != "PASS"):
+            raise ValueError("expected an executed K-FSW suite, check for a dry run or old report")
         visit(suite, ())
     if sum(len(values) for values in observed.values()) != len(list(root.iter("test"))):
         raise ValueError("report contains a test outside its suite")
@@ -171,10 +182,10 @@ def main():
         else:
             root = ET.parse(arguments.report).getroot()
         tests = list(root.iter("test"))
-        statuses = [test.find("status").get("status") for test in tests]
+        observed = observed_cases(root)
+        statuses = [status for group in observed.values() for status in group]
         required, kind = (required_cases(arguments.required)
                           if arguments.required is not None else (None, None))
-        observed = observed_cases(root) if required else None
         if arguments.binding is not None:
             check_binding(arguments, kind, report_sha256)
     except (OSError, ValueError, ET.ParseError, AttributeError) as error:
