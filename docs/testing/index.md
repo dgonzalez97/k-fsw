@@ -238,7 +238,11 @@ The linked size can include guard space and alignment. The subtotal counts
 identical address ranges once. Missing or ambiguous symbols, unknown requests,
 undersized objects or partial overlaps leave `reserved_bytes` as `null` with
 a reason. Check `coverage` and the individual rows before budgeting RAM.
-This excludes kernel stacks, dynamic allocations and Linux host stacks.
+For CSP over CAN, the requested bytes are the receiver count times the
+stack size. The linked object covers the whole array. CAN and ZeroMQ both
+use a local `rx_stack` symbol. When both are enabled, check the map file
+before assigning bytes to either receiver. The report excludes kernel
+stacks, dynamic allocations and Linux host stacks.
 Use `resmon threads` on hardware to check remaining stack space under load.
 
 ### Both native widths

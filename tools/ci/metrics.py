@@ -33,6 +33,7 @@ STACK_NAMES = {
     'temp_example': 'sensor_stack',
     'remexec_shell': 'remexec_shell_stack',
     'csp_zmq': 'rx_stack',
+    'csp_can_rx': 'rx_stack',
 }
 
 
@@ -122,6 +123,12 @@ def stack_requests(config):
             yield service, symbol, value
     if config.get('CONFIG_KFSW_REMEXEC') == 'y':
         yield 'remexec_shell', STACK_NAMES['remexec_shell'], config.get('CONFIG_SHELL_STACK_SIZE')
+    if config.get('CONFIG_KFSW_CSP_CAN') == 'y':
+        # libcsp allocates one stack array. The ELF size includes padding per element.
+        count = config.get('CONFIG_CSP_CAN_RX_THREAD_NUM', '')
+        size = config.get('CONFIG_CSP_CAN_RX_THREAD_STACK_SIZE', '')
+        total = str(int(count) * int(size)) if count.isdecimal() and size.isdecimal() else None
+        yield 'csp_can_rx', STACK_NAMES['csp_can_rx'], total
     if config.get('CONFIG_KFSW_CSP_ZMQ') == 'y':
         # The receiver in kfsw-comms/src/zmq.c uses a literal stack size.
         yield 'csp_zmq', STACK_NAMES['csp_zmq'], '4096'

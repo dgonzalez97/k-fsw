@@ -230,6 +230,36 @@ class StackReservations(unittest.TestCase):
                 self.assertTrue(any('reason' in row for row in by_name.values()))
         self.assertIsNone(metrics.stack_reservations({}, [])['reserved_bytes'])
 
+    def test_can_receiver_array_includes_each_configured_thread(self):
+        config = {'CONFIG_KFSW_CSP_CAN': 'y', 'CONFIG_CSP_CAN_RX_THREAD_NUM': '2',
+                  'CONFIG_CSP_CAN_RX_THREAD_STACK_SIZE': '512'}
+        objects = [('rx_stack', 0x2000, 1152)]
+        report = metrics.stack_reservations(config, objects)
+        self.assertEqual(report['reserved_bytes'], 1152)
+        row, = report['stacks']
+        self.assertEqual((row['service'], row['requested_bytes']), ('csp_can_rx', 1024))
+        for key in ('CONFIG_CSP_CAN_RX_THREAD_NUM', 'CONFIG_CSP_CAN_RX_THREAD_STACK_SIZE'):
+            for value in ('0', '-1', 'n', ''):
+                with self.subTest(key=key, value=value):
+                    report = metrics.stack_reservations({**config, key: value}, objects)
+                    self.assertIsNone(report['reserved_bytes'])
+                    self.assertEqual(report['stacks'][0]['reason'], 'unknown stack request')
+        short = metrics.stack_reservations(config, [('rx_stack', 0x2000, 576)])
+        self.assertIsNone(short['reserved_bytes'])
+
+    def test_can_and_zmq_receiver_symbols_are_not_interchangeable(self):
+        config = {'CONFIG_KFSW_CSP_ZMQ': 'y'}
+        objects = [('rx_stack', 0x1000, 4096)]
+        self.assertEqual(metrics.stack_reservations(config, objects)['reserved_bytes'], 4096)
+        config.update(CONFIG_KFSW_CSP_CAN='y', CONFIG_CSP_CAN_RX_THREAD_NUM='1',
+                      CONFIG_CSP_CAN_RX_THREAD_STACK_SIZE='512')
+        for linked in (objects, objects + [('rx_stack', 0x3000, 576)]):
+            report = metrics.stack_reservations(config, linked)
+            self.assertIsNone(report['reserved_bytes'])
+            self.assertEqual(report['coverage']['denominator'], 2)
+            self.assertTrue(all(row['reason'] == 'ambiguous stack symbol'
+                                for row in report['stacks']))
+
     def test_two_services_sharing_a_local_name_are_ambiguous(self):
         config = {'CONFIG_KFSW_TEMP_EXAMPLE_STACK_SIZE': '1536',
                   'CONFIG_KFSW_SENSOR_WORKQUEUE_STACK_SIZE': '1536'}
