@@ -8,10 +8,11 @@
 # moving it proves the rule without changing what the node is doing.
 set -Eeuo pipefail
 
-source "$(dirname "$0")/../tools/_common.sh" linux
+# Before _common.sh changes the directory, or a relative path no longer resolves.
+tests_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$tests_dir/../tools/_common.sh" linux
 
 executable="$KFSW_BUILD_DIR/zephyr/zephyr.exe"
-tests_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 python="$KFSW_ROOT/.venv/bin/python"
 work_dir="$(mktemp -d /tmp/kfsw-limits.XXXXXX)"
 flash_image="$work_dir/limits-flash.bin"
