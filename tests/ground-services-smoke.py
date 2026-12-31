@@ -48,6 +48,12 @@ def check(pair):
     assert '2030-03-17' in flight('csp clock', 'clock: '), 'the clock was not set'
     print('  [ok] the clock is set over CSP with the pin and not without it')
 
+    # /limits holds no such file, so only the right pin gets as far as looking.
+    ground('limits load 1 4321 absent.txt', 'limits_load: denied, wrong pin')
+    ground('limits load 1 absent.txt', 'limits_load takes 2 argument(s), got 1')
+    ground('limits load 1 1234 absent.txt', 'limits_load: invalid argument, no such file')
+    print('  [ok] rules are loaded over CSP with the pin and not without it')
+
     log = flight('log history', 'Authority refused')
     assert '1234' not in log and '4321' not in log, 'a pin was logged'
     print('  [ok] refusals are logged without the pin')

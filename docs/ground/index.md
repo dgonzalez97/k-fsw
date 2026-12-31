@@ -596,6 +596,7 @@ with the PIN of the flight node (`CONFIG_KFSW_NODE_PIN` in the flight build):
   switching the limits, `param set 2 limits_enabled 0 <pin>`;
 - uploading firmware, `ftp put 2 <file> /firmware.bin <pin>`, and
   `fwu_lite flash 2 <pin>`.
+- replacing the limits rules, `limits load 2 <pin> <file>`;
 
 Without the PIN, or with a wrong one, the node refuses and says so. The clock is
 the exception: `csp clock 2 sync` without a PIN prints `-116`, a timeout, because

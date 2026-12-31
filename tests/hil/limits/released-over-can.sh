@@ -172,7 +172,8 @@ board 'limits status' 'fires: 1 failures: 0' || fail 'a latched rule fired again
 board 'param set boot_delay_ms 0' 'boot_delay_ms = 0' || fail 'the return failed'
 board 'limits sweep' 'Evaluated 1 rules' || fail 'the rearm sweep failed'
 board 'limits list' '0 +boot_delay_ms .*armed +noop' || fail 'the rule did not rearm'
-sleep 3
+# A rule waits CONFIG_KFSW_LIMITS_REPEAT_S (60) between two releases.
+sleep 60
 board 'param set boot_delay_ms 2000' 'boot_delay_ms = 2000' || fail 'the second crossing failed'
 board 'limits sweep' 'Evaluated 1 rules' || fail 'the sweep failed'
 board 'limits sweep' 'Evaluated 1 rules' || fail 'the sweep failed'

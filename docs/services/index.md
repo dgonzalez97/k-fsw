@@ -1367,7 +1367,7 @@ and no node is on a list. There is no session either: every request carries it.
 
 | Protected action | Where the PIN goes |
 | --- | --- |
-| `reboot`, `golden_enter`, `clock_set` | First argument of the command |
+| `reboot`, `golden_enter`, `clock_set`, `limits_load` | First argument of the command |
 | Remote write of a parameter with mode letter `a` | After the libparam queue |
 | Upload to `/firmware.bin` over FTP | After the options of the extended PUT |
 | FWU-lite activation and Golden replacement | Payload of the request |
@@ -1737,7 +1737,7 @@ hold a reference.
 `KFSW_LIMITS` watches local or remote numeric parameters against a bound and releases a
 command when one is crossed. The rules are one text file,
 `limits/limits.txt` under the FTP root, uploaded as a procedure is and read at
-boot and on `limits load [file]`:
+boot, on `limits load [file]` and on the command `limits_load <pin> <file>`:
 
 ```text
 # parameter          cmp  bound  dwell  node  action
@@ -1769,11 +1769,33 @@ A file with any bad line is refused whole. The previous rules stay in force,
 `limits_parse_errors` rises, and `limits status` and `limits_error_line` name
 the line and what was wrong with it.
 
+To change the rules of a node in flight, upload the file and load it with the PIN
+of that node, because a file can remove every rule:
+
+```text
+ftp put 2 /limits/night.txt /limits/night.txt
+limits load 2 1234 night.txt
+```
+
+The shell sends the command `limits_load <pin> <file>`. The reply is `rules: N`, or
+`line N:` and what was wrong. Without the right PIN nothing is loaded. Procedures
+and rules cannot load a file on their own node, even with the PIN. The load waits
+for a sweep in progress, which can take 5 seconds with remote rules, so the reply
+can come later than the command timeout; the outcome is then unknown, and
+`limits_rules` and `limits_error_line` say what happened. A reset loads
+`CONFIG_KFSW_LIMITS_FILE` again, so upload under that name to keep the new rules.
+
 A rule fires once per crossing. The action is released through the scheduler of
 file based operations, one second out, so the release is recorded and may
 address another node. The rule then latches, and re-arms on the first sweep that
 finds the comparison false. A release that fails is counted in `limits_failures`
 and tried again on the next sweep.
+
+A rule waits at least `CONFIG_KFSW_LIMITS_REPEAT_S` (60 seconds by default)
+between two releases, so a value that sits on its bound cannot release on every
+other sweep. A crossing that lasts longer than the wait is released when the wait
+ends; a shorter one releases nothing, and `limits list` shows the rule as `armed`
+meanwhile. Loading a file ends every wait.
 
 Rules are swept every `CONFIG_KFSW_LIMITS_INTERVAL_MS` (10000 ms by default).
 Remote reads run on a dedicated workqueue, `CONFIG_KFSW_LIMITS_STACK_SIZE`
@@ -1817,8 +1839,9 @@ remote failure on the next sweep.
 | `limits_last_fired` | r | Index of the rule that fired last; 255 before any |
 | `limits_error_line` | r | Line that got the last file refused |
 
-From the shell: `limits status`, `limits list`, `limits load [file]` and
-`limits sweep`. `KFSW_LIMITS` depends on `KFSW_PARAM` and `KFSW_FBO`.
+From the shell: `limits status`, `limits list`, `limits load [file]`,
+`limits load <node> <pin> <file>` and `limits sweep`. `KFSW_LIMITS` depends on
+`KFSW_PARAM` and `KFSW_FBO`.
 
 ## Watchdogs
 

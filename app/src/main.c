@@ -392,6 +392,9 @@ static const struct kfsw_command_definition_set *const command_sets[] = {
 #if CONFIG_KFSW_FBO
 	&kfsw_fbo_command_definitions,
 #endif
+#if CONFIG_KFSW_LIMITS
+	&kfsw_limits_command_definitions,
+#endif
 #if CONFIG_KFSW_GNDWDT
 	&kfsw_gndwdt_command_definitions,
 #endif

@@ -79,7 +79,8 @@ grep -Fq 'CONFIG_KFSW_LIMITS=y' "$KFSW_BUILD_DIR/zephyr/.config" ||
 		'param set boot_delay_ms 0' \
 		'limits sweep' \
 		'limits list'
-	sleep 4
+	# A rule waits CONFIG_KFSW_LIMITS_REPEAT_S (60) between two releases.
+	sleep 61
 	printf '%s\n' \
 		'param set boot_delay_ms 2000' \
 		'limits sweep' \
@@ -87,9 +88,12 @@ grep -Fq 'CONFIG_KFSW_LIMITS=y' "$KFSW_BUILD_DIR/zephyr/.config" ||
 		'limits status' \
 		'limits load broken.txt' \
 		'limits status' \
-		'limits list'
+		'limits list' \
+		'param set echo_enabled 1' \
+		'limits load 1 1234 broken.txt' \
+		$'\033[A'
 	sleep 2
-} | "$executable" --uart_stdinout --stop_at=20.0 --no-color \
+} | "$executable" --uart_stdinout --stop_at=80.0 --no-color \
 	-flash="$flash_image" >"$work_dir/out.log" 2>&1 || true
 sed -i 's/\x1b\[[0-9;]*m//g; s/\r//g' "$work_dir/out.log"
 
@@ -126,5 +130,8 @@ sed -n '/^broken.txt refused, line 3/,$p' "$work_dir/out.log" >"$work_dir/refuse
 expect "$work_dir/refused.log" 'rules: 1' "a refused file changed the rules in force"
 grep -Eq '^ *0 +boot_delay_ms +> +1000 +2 +0 .*noop' "$work_dir/refused.log" ||
 	fail "the rule in force was not listed after a refused file"
+
+# The up arrow shows the last line as the history kept it.
+expect "$work_dir/out.log" 'limits load 1 **** broken.txt' "the shell history kept a pin"
 
 echo "LIMITS RESULT: PASS one crossing, one release, re-armed and the broken file refused"

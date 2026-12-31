@@ -219,6 +219,8 @@ for cycle in 1 2; do
 	board_check 'limits sweep' 'Evaluated 2 rules' || fail 'rearm sweep failed'
 	board_check 'limits list' '1 +boot_delay_ms .*armed +noop' || fail 'CAN rule did not rearm'
 	since_mark | grep -Eq '0 +boot_delay_ms .*armed +noop' || fail 'KISS rule did not rearm'
+	# A rule waits CONFIG_KFSW_LIMITS_REPEAT_S (60) between two releases.
+	[[ "$cycle" == 2 ]] || sleep 60
 done
 board_check 'fbo sched status' 'completed: 4' || fail 'scheduler did not complete four releases'
 since_mark | grep -Eq '^failed: 0$' || fail 'scheduler reported a failure'

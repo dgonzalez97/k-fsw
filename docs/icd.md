@@ -115,7 +115,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `journal time` | 1+ | When a saved event happened: time &lt;age&gt; | always | `k-fsw/app/src/shell/shell_journal.c` |
 | `limits` | - | Parameter limits. | always | `k-fsw/app/src/shell/shell_limits.c` |
 | `limits list` | 0 | List the rules in force | always | `k-fsw/app/src/shell/shell_limits.c` |
-| `limits load` | 0-1 | Load a rule file: load [file] | always | `k-fsw/app/src/shell/shell_limits.c` |
+| `limits load` | 0-4 | Load a rule file: load [file] or load &lt;node&gt; &lt;pin&gt; &lt;file&gt; | always | `k-fsw/app/src/shell/shell_limits.c` |
 | `limits status` | 0 | Show counters and the last load result | always | `k-fsw/app/src/shell/shell_limits.c` |
 | `limits sweep` | 0 | Evaluate the rules now | always | `k-fsw/app/src/shell/shell_limits.c` |
 | `log` | - | Logging commands. | always | `k-fsw/app/src/shell/shell_system.c` |
@@ -193,6 +193,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 22 | `fbo_sched_cancel` | 1 | yes | - | Cancel a scheduled entry: fbo_sched_cancel &lt;index&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 23 | `fbo_sched_clear` | 0 | yes | - | Empty the queue; a release in flight finishes. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 24 | `golden_enter` | 1 | yes | pin | Enter recovery in place and restart: golden_enter &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 25 | `limits_load` | 2 | yes | pin | Replace the limits rules: limits_load &lt;pin&gt; &lt;file&gt;. | always | `kfsw-services/src/limits/limits_commands.c` |
 | 40 | `gpredict_select` | 1 | yes | - | Judge the next bearing by a profile: gpredict_select &lt;index&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 41 | `gpredict_enable` | 2 | yes | - | Allow or forbid selecting a profile: gpredict_enable &lt;index&gt; &lt;1\|0&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 42 | `gpredict_park` | 0 | yes | - | Send the antenna to its park position now. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
