@@ -418,14 +418,26 @@ def main():
             store = stack.enter_context(
                 Store(args.store, document, int(time.time() * 1000)))
 
+        def send(datagram):
+            try:
+                sink[0].sendto(datagram, sink[1])
+            except OSError as error:
+                # Yamcs out of reach must not end a pass that is being kept.
+                # A replay can be run again, so there it is an error.
+                if args.replay:
+                    raise
+                print(f"not sent to Yamcs: {error}", file=sys.stderr)
+                return False
+            return True
+
         def forward(sample, received_ms, node):
             print(describe(sample), flush=True)
             if store:
                 store.record(node, sample, received_ms)
             if sink:
-                sink[0].sendto(envelope(sample, received_ms), sink[1])
-            else:
-                print(f"  {sample.hex()}", flush=True)
+                return send(envelope(sample, received_ms))
+            print(f"  {sample.hex()}", flush=True)
+            return True
 
         if args.replay:
             stream = stack.enter_context(open(args.replay, encoding="utf-8"))
@@ -449,7 +461,7 @@ def main():
                     if capture:
                         capture.write(json.dumps(capture_record(args.node, sample, received_ms)) + "\n")
                         capture.flush()
-                    forward(sample, received_ms, args.node)
+                    failed |= not forward(sample, received_ms, args.node)
             except TimeoutError as error:
                 print(f"no reply: {error}", file=sys.stderr)
                 failed = True

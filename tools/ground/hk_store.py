@@ -6,9 +6,10 @@ works on the node.
 
 A frame carries values and no names: the ground decodes it with the report
 definition. So the definition is the schema, and it is stored here beside the
-samples. Every sample points at the definition that was in force when it
-arrived, and a definition that changes gets a new row, so a sample recorded
-under the old one is never decoded with the new one.
+samples. Every sample of that report points at the definition that was in force
+when it arrived, and a definition that changes gets a new row, so a sample
+recorded under the old one is never decoded with the new one. A sample of
+another report, or with another number of values, points at none.
 
 Every sample carries a sequence number so that a missing one is visible. This
 store never fills a gap in and never interpolates: it keeps what was heard, and
@@ -19,6 +20,7 @@ sample, because a duplicate is evidence too.
 import hashlib
 import sqlite3
 import struct
+import sys
 
 SAMPLE_HEADER = struct.Struct(">BBHIBB")
 SEQUENCE_MODULUS = 1 << 16
@@ -48,23 +50,50 @@ CREATE TABLE IF NOT EXISTS sample (
 CREATE INDEX IF NOT EXISTS sample_series ON sample (node, report, id);
 
 /*
- * What was not heard. The sequence is sixteen bits, so the wrap from 65535 to 0
- * is one step and not a gap of sixty-five thousand.
+ * What was not heard. A node answers a poll with its newest sample first and a
+ * later poll can repeat samples, so the order of the rows is not the order of
+ * collection. Each row is one signed step from the row before it, and the sum of
+ * the steps puts it back in place. The sequence is sixteen bits, so the wrap
+ * from 65535 to 0 is one step.
+ *
+ * A sequence that goes back while time goes on is a node that restarted. That
+ * starts a new series: what was lost across a restart cannot be counted.
  */
-CREATE VIEW IF NOT EXISTS gap AS
+DROP VIEW IF EXISTS gap;
+CREATE VIEW gap AS
+WITH step AS (
+    SELECT id, node, report, sequence,
+           COALESCE((sequence - LAG(sequence) OVER series + 98304) % 65536 - 32768, 0) AS size,
+           CASE WHEN clock_set AND LAG(clock_set) OVER series
+                THEN node_seconds > LAG(node_seconds) OVER series
+                ELSE received_ms - LAG(received_ms) OVER series >= 2000 END AS later
+    FROM sample
+    WINDOW series AS (PARTITION BY node, report ORDER BY id)
+), placed AS (
+    SELECT id, node, report, sequence,
+           SUM(size < 0 AND later) OVER running AS restarts,
+           SUM(size) OVER running AS position
+    FROM step
+    WINDOW running AS (PARTITION BY node, report ORDER BY id)
+), heard AS (
+    SELECT node, report, restarts, position, MIN(id) AS id, MIN(sequence) AS sequence
+    FROM placed
+    GROUP BY node, report, restarts, position
+), pair AS (
+    SELECT id, node, report, sequence, position,
+           LEAD(sequence) OVER following AS next_sequence,
+           LEAD(position) OVER following AS next_position
+    FROM heard
+    WINDOW following AS (PARTITION BY node, report, restarts ORDER BY position)
+)
 SELECT node,
        report,
        sequence AS after_sequence,
        next_sequence AS before_sequence,
-       (next_sequence - sequence - 1 + 65536) % 65536 AS missing
-FROM (SELECT node,
-             report,
-             sequence,
-             LEAD(sequence) OVER (PARTITION BY node, report ORDER BY id)
-                 AS next_sequence
-      FROM sample)
-WHERE next_sequence IS NOT NULL
-  AND (next_sequence - sequence - 1 + 65536) % 65536 <> 0;
+       next_position - position - 1 AS missing
+FROM pair
+WHERE next_position - position > 1
+ORDER BY id;
 """
 
 
@@ -74,7 +103,29 @@ class Store:
     def __init__(self, path, document=None, now_ms=0):
         self.connection = sqlite3.connect(path)
         self.connection.executescript(SCHEMA)
-        self.definition = self._definition(document, now_ms) if document else None
+        self.definition = None
+        self.mismatched = set()
+        if document:
+            import yaml
+
+            fields = yaml.safe_load(document)
+            if not isinstance(fields, dict) or not isinstance(fields.get("report"), int):
+                raise ValueError("the definition does not name its report")
+            self.report = fields["report"]
+            self.values = len(fields["entries"]) if "entries" in fields else None
+            self.definition = self._definition(document, now_ms)
+
+    def _definition_of(self, report, count):
+        """The definition that decodes this sample, or None."""
+        if self.definition is None or report != self.report:
+            return None
+        if self.values is not None and count != self.values:
+            if count not in self.mismatched:
+                self.mismatched.add(count)
+                print(f"report {report} came with {count} values and its definition has "
+                      f"{self.values}; stored without a definition", file=sys.stderr)
+            return None
+        return self.definition
 
     def _definition(self, document, now_ms):
         digest = hashlib.sha256(document.encode()).hexdigest()
@@ -108,7 +159,7 @@ class Store:
                 1 if flags & 1 else 0,
                 count,
                 received_ms,
-                self.definition,
+                self._definition_of(report, count),
                 sample,
             ),
         )

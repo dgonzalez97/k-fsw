@@ -8,6 +8,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     "hk_bridge", Path(__file__).resolve().parents[2] / "tools/ground/hk-bridge.py")
@@ -133,6 +134,35 @@ class BridgeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'capture line 1'):
                 list(hk.read_capture(io.StringIO(data)))
 
+
+
+class YamcsTests(unittest.TestCase):
+    def test_yamcs_out_of_reach_does_not_end_the_capture(self):
+        data = b''.join(hk.kiss_encode(frame(sample(sequence=n))) for n in (1, 2))
+
+        class Serial(Link):
+            def __init__(self, *_args, **_kwargs):
+                super().__init__(data)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+        with tempfile.TemporaryDirectory() as folder:
+            capture = Path(folder) / 'hk.jsonl'
+            # The system refuses a broadcast from an ordinary socket.
+            options = ['--yamcs', '255.255.255.255:9']
+            with patch.dict(sys.modules, serial=SimpleNamespace(Serial=Serial)), \
+                    patch('sys.stdout', io.StringIO()), patch('sys.stderr', io.StringIO()):
+                with patch.object(sys, 'argv', [
+                        'hk-bridge', '--device', 'x', '--node', '1', '--listen', '--once',
+                        '--timeout', '.1', '--capture', str(capture), *options]):
+                    self.assertEqual(hk.main(), 1)
+                self.assertEqual(len(capture.read_text().splitlines()), 2)
+                with patch.object(sys, 'argv', ['hk-bridge', '--replay', str(capture), *options]):
+                    self.assertRaises(OSError, hk.main)
 
 
 class CspVersionTests(unittest.TestCase):

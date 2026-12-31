@@ -101,7 +101,8 @@ def cmd_check(report, args):
     An entry whose table or offset doesn't match the node would still decode,
     with the wrong values.
     """
-    # `table_name  0xNN  name  type  mode  value`, columns padded with spaces.
+    # `table  0xNN  name  type  mode  value`, columns padded with spaces. The
+    # node's own listing names the table; a listing over CSP gives its number.
     row = re.compile(r"^(\S+)\s+0x([0-9a-f]{2})\s+(\S+)\s+(\S+)\s")
     seen = {}
     for line in Path(args.capture).read_text().splitlines():
@@ -119,7 +120,9 @@ def cmd_check(report, args):
         if not matches:
             problems.append(f"{name}: the node does not register it")
             continue
-        (_, offset), (_, kind) = matches[0]
+        (table, offset), (_, kind) = matches[0]
+        if table.isdigit() and int(table) != entry["table"]:
+            problems.append(f"{name}: file says table {entry['table']}, node says {table}")
         if offset != entry["offset"]:
             problems.append(f"{name}: file says offset 0x{entry['offset']:02x}, node says 0x{offset:02x}")
         if kind != entry["type"]:
@@ -142,6 +145,9 @@ def integer_type(types, name, bits, signed, unit=None, calibration=None, valid=N
         node = sub(types, "FloatParameterType", name=name, sizeInBits=32)
     else:
         node = sub(types, "IntegerParameterType", name=name, signed="true" if signed else "false")
+        if bits > 32:
+            # XTCE takes 32 bits when none are given, and Yamcs cuts the value to that.
+            node.set("sizeInBits", str(bits))
     units = sub(node, "UnitSet")
     if unit:
         sub(units, "Unit").text = unit
@@ -188,10 +194,14 @@ def build_xtce(reports):
     integer_type(types, "hk_u16_type", 16, False)
     integer_type(types, "hk_seconds_type", 32, False, unit="s")
 
-    flags = sub(types, "BooleanParameterType", name="hk_flags_type",
-                zeroStringValue="complete", oneStringValue="incomplete")
+    # KFSW_HK_FLAG_INCOMPLETE is bit 0 and KFSW_HK_FLAG_CLOCK_UNSET bit 1.
+    flags = sub(types, "EnumeratedParameterType", name="hk_flags_type")
     sub(flags, "UnitSet")
     sub(flags, "IntegerDataEncoding", sizeInBits=8, encoding="unsigned")
+    labels = sub(flags, "EnumerationList")
+    for value, label in enumerate(("complete", "incomplete", "complete, clock unset",
+                                   "incomplete, clock unset")):
+        sub(labels, "Enumeration", value=value, label=label)
 
     header = [
         ("gs_time_ms", "gs_time_type",
@@ -208,7 +218,7 @@ def build_xtce(reports):
         ("hk_entry_count", "hk_u8_type", "Values in this sample."),
         ("hk_flags", "hk_flags_type",
          "Incomplete means at least one value could not be read and was zero-filled. "
-         "The frame does not say which one."),
+         "The frame does not say which one. Clock unset means hk_seconds is zero."),
     ]
     for name, type_ref, description in header:
         parameter = sub(parameters, "Parameter", name=name, parameterTypeRef=type_ref)
