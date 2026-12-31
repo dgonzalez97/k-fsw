@@ -544,35 +544,44 @@ prefixes. Two entries with the same destination and prefix are both used, not
 tried in order. `via` is the link-layer next hop; KISS ignores it, but `csp
 routes` still shows it.
 
-Ground node files can set the factory default with `KFSW_CSP_ROUTES`. A saved,
-nonempty `csp_route_table` takes precedence; changing it takes effect at the next boot.
-Use `param get csp_route_table` to inspect the configured value and `csp routes`
-to inspect the active static routes. At startup the table is checked with
-`csp_rtable_check()`, the interface names, the parser's 99-character limit and
-the table size, and only then loaded. A bad compiled table fails initialization;
-a rejected saved table logs an error and restores the compiled routes. An empty
-parameter selects the compiled routes.
+Ground node files select the factory routes with `KFSW_CSP_ROUTES`.
+Use `param get csp_route_table` to inspect the requested value and
+`csp routes` to inspect the active static routes. A saved change applies
+at the next start. An explicitly saved empty string requests the compiled
+table. The parser accepts up to 99 characters.
 
-On a node with a boot store (`CONFIG_KFSW_BOOT_STORE`) a changed table is on
-trial for one start, because a valid but wrong table can cut the node off:
+### Trying a route change
 
-1. `param set <node> csp_route_table "<routes>"`, wait for the save, then `reboot`.
-2. The node starts on the new table and `csp_routes_trial` reads 1.
-3. `routes_keep <pin>` keeps it. Without it, the next start of any kind goes
-   back to the kept table and puts that value back in `csp_route_table`. The
-   same table can then be set and tried again.
+Use a staffed pass. On flight images with a boot store, a valid saved table
+is trusted on the first upgrade. Later changes get one start on trial.
+Keep the previous paths available for rollback.
 
-A node that the new table cut off returns when the ground watchdog restarts it.
-The kept table is in the boot store, outside the filesystem. Golden reads it
-there, so it uses the last confirmed table and never one on trial; when it
-cannot apply it, Golden uses its compiled routes. The first start of an image
-with this feature keeps the table that is already in use.
+1. Stage with `param set <node> csp_route_table "<routes>"`. No PIN is
+   needed for staging. Read the value back and run
+   `param verify <node> csp_route_table` until the saved value matches.
+2. Restart with `csp reboot <node> <pin>`. Check
+   `param get <node> csp_routes_trial` for 1 and test the required links.
+3. Run `csp routes keep <node> <pin>` to confirm the active trial. Check
+   that the trial flag returns to 0. A lost reply can be retried.
+   Feeding the ground watchdog does not confirm a route.
 
-A new table that is rejected, or whose link did not open, also goes back to the
-kept one. The kept table does not follow the compiled routes of a later image,
-and it is used when the parameter file is missing or damaged, also after `param
-clear`. If the boot store itself cannot be read, the value in `csp_route_table`
-is used without a trial and `routes_keep` reports the error.
+The boot store records the trial before activation. A restart without
+confirmation returns to the confirmed table. A failed rollback write leaves
+the trial marked as spent. Losing, clearing or corrupting the parameter file,
+or omitting the route entry, keeps the confirmed routes. An unreadable boot
+store uses compiled routes and prevents automatic adoption.
+
+Golden reads only the confirmed table. The dual-link L496 profile must still
+reach nodes 3 and 17 directly over CAN and node 16 directly over KISS.
+A missing link, ambiguous path, wrong next hop or unusable table restores
+compiled routes. Route lookup cannot prove delivery. Verify both links with
+real traffic.
+
+The optional `weekend` profile allows 96 hours between watchdog feeds. Append
+it to both flight and Golden builds for a planned 72-hour gap plus one day of
+margin. The ordinary timeout remains 24 hours. An unreachable trial can
+therefore last up to four days before a watchdog reset. Golden entry depends
+on the configured restart budget, never on a count of days.
 
 `comms uart test [interface]` does not use the route table. See the UART link
 test below. A ground process joins another local process only when `k-ground

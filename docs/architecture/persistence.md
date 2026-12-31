@@ -17,7 +17,7 @@ flowchart TB
     end
     ZMS["ZMS disk, coarse-sector boards only"]
     LFS["LittleFS mounted at /kfsw"]
-    NVS["NVS record: boot budget"]
+    NVS["NVS records for the boot budget, entry evidence and routes"]
     SNAP["kfsw_snapshot_write: temporary file, sync, rename"]
     PARAMS["/kfsw/params: PARAM snapshot"]
     HKDEF["/kfsw/hk: HK report definitions"]
@@ -92,11 +92,75 @@ The read-only `boot_trial_quarantined` counter counts successful renames since
 startup. If the rename fails, the original record stays and the load error is
 returned with diagnostics invalid.
 
-The parameter snapshot holds every parameter flagged persistent, across all
-tables, by name. Loading skips names it does not know and types that changed,
-so an image built later keeps the values it still understands. It is written
-by `param save`, or on every accepted change while `param_autosave` is set, and
-read once, at startup.
+## Choosing how a parameter survives a reset
+
+Start from the consequence of losing a change. The C type controls the bytes on
+the wire. The flags and the owning service decide where those bytes live.
+
+| Example | Where it lives | What restores it |
+| --- | --- | --- |
+| Factory route table | Constant in the image | `CONFIG_KFSW_CSP_ROUTE_TABLE` |
+| `csp_packet_trace` | RAM | Compiled default on restart |
+| `ground_wtd_timeout` | RAM, PIN protected | The mission profile on restart |
+| `boot_delay_ms` | RAM and LittleFS | Last valid saved value, otherwise its default |
+| `boot_count` | Read-only in RAM, saved by startup | The snapshot when available |
+| `boot_attempts_left` | Boot store | MCUboot and the boot service |
+| `csp_route_table` | Pending value in RAM and LittleFS | One flight trial, confirmed routes kept separately |
+
+A profile sets an initial value. Registration copies each typed default into
+RAM. Loading applies only compatible, validated entries. A save never changes
+the constants compiled into an image. If a node boots without its snapshot,
+ordinary settings start at their defaults. A manual load overlays the current
+RAM values, so a missing entry leaves the current value alone.
+
+### Selecting an owner and representation
+
+- Use RAM for telemetry and short experiments. A read-only value can come
+  from a sampling callback. A live setting takes effect immediately.
+- For ordinary configuration use `KFSW_PARAM_FLAG_PERSISTENT`. The current
+  KPAR format accepts unsigned and hexadecimal 8, 16 and 32-bit values,
+  signed 16 and 32-bit values, single-precision floats when enabled,
+  terminated strings and fixed-size data. It has no encoding for signed
+  8-bit values, 64-bit integers or doubles. Include the terminator in string
+  capacity. Use a stable name and retain a former name across a rename.
+- Set `KFSW_PARAM_FLAG_OWNER_STORE` together with the persistent flag when a
+  service has to recover before the filesystem mounts or needs a fallible
+  apply operation. The service must define its own reset and error handling.
+  Snapshot commands never overwrite these records.
+
+### Saving and checking a setting
+
+`CONFIG_KFSW_PARAM_AUTOSAVE_DEFAULT` starts enabled. The saved
+`param_autosave` value, when present, overrides it. An automatic write
+updates just the parameters accepted in that request. Updating the restart
+counter, learning a scrub reference or rolling back a route preserves other
+entries, including ones from a different image. An unreadable snapshot
+blocks these updates. Inspect the error before explicitly replacing the file.
+
+A remote reply can arrive before the save completes. Read the value back,
+then run `param verify <node> <name>` to compare RAM with the validated file.
+If the write is still in progress, retry verification. Check `param_saves`
+and `param_save_failures` before restarting. A match for a route verifies
+the staged value only. Confirm its connectivity separately on the next boot.
+
+For manual changes, set `param_autosave` to 0 and use `param save` locally
+when the entire configuration is ready. Save once to retain the disabled
+setting itself. `param defaults` changes the snapshot-backed values in RAM.
+`param clear` deletes the snapshot. Neither operation erases the boot store.
+
+### Memory choices
+
+Linux emulates flash. On the L496 with MCUboot, LittleFS and the two-page
+NVS boot store occupy separate partitions. A board without a boot store
+cannot offer the one-start trial guarantee. A shared ZMS partition requires
+the ZMS disk layer for LittleFS.
+
+FRAM is a future backend. Enabling it requires a Kconfig choice and a ready
+device in devicetree. Keep the same read, atomic save and clear operations.
+Use two slots with a generation and CRC, verify a new slot before selecting
+it, and preserve the previous valid copy across a power cut. Select the
+boot store independently so MCUboot and the application agree. Migration
+must be explicit to avoid reviving stale settings from another medium.
 
 ## Logs and files
 

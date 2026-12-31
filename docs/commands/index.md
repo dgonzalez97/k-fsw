@@ -218,6 +218,7 @@ counters.
 | `csp interfaces` | none | Interfaces with addresses and packet, error and drop counters |
 | `csp ifstat` | `<node> <interface>` | Remote interface packet/byte/error counters |
 | `csp routes` | none | Active static routes |
+| `csp routes keep [node] <pin>` | PIN | Confirm the active flight trial |
 | `csp ping` | `[node]` | Ping with CRC32 and a one-second timeout; this node without one |
 | `csp counters` | `[clear]` | libcsp error counters; see @ref communications |
 | `csp debug` | `[on\|off]` | Log every packet in and out |
@@ -264,7 +265,7 @@ routes. `csp ping` prints one matching route before sending. To check the
 actual links, run `csp debug on` and inspect `VIA` in both directions. A
 valid, nonempty `csp_route_table` saved on the node replaces the built-in
 static routes at the next boot. With a boot store it is on trial for that
-start; `routes_keep <pin>` keeps it (see the route table in communications).
+start. Confirm it with `csp routes keep [node] <pin>` after testing the links.
 
 If a ping goes unanswered, check the peer address and `csp routes`. Inspect
 link counters with `csp interfaces`, UART errors with `comms uart info` and
@@ -437,6 +438,7 @@ without replying. In that case the ground station prints `did not answer`.
 | Command | Effect |
 | --- | --- |
 | `param save` | Write the shared snapshot |
+| `param verify [node] <name>` | Compare RAM with a fresh read of the saved value |
 | `param persist <table>` | Write the entire snapshot and show that table's share |
 | `param load` | Apply the saved snapshot |
 | `param defaults` | Reset snapshot values to their defaults in RAM only |

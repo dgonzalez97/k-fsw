@@ -105,9 +105,17 @@ Reports collect local and remote parameters. A periodic report keeps its
 cadence: a slow collection skips the missed slots instead of catching up.
 `hk show` reports attempts and missed slots.
 
-Remote reads in one collection share one time budget. Local sample callbacks
-and storage drivers need their own time limits. Redefining a report cancels a
-collection in progress.
+When defining a report, HK asks each remote node for just the parameter tables
+the report uses. Each table must fit `CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE`
+(64 descriptors on the NUCLEO-L496ZG). If a node ignores the table request,
+HK tries the older whole-node list, which must fit the same cache.
+
+All remote lookups for one definition share `CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS`
+(10 s by default). A collection has its own `CONFIG_KFSW_HK_REMOTE_BUDGET_MS`
+(1 s by default), including any table reloads and value reads. On a slow link,
+allow time for a cold cache or split the report by table. Missing values stay
+zero and the sample is marked incomplete. Local callbacks and storage drivers
+need their own time limits. Redefining a report cancels a collection in progress.
 
 With persistence enabled, report settings are saved on every change. If a save
 fails, the shell says the change is only in RAM; retry with `hk save`. A
@@ -879,16 +887,18 @@ acknowledgement. Cached peer values never run local appliers.
 The service restores snapshot values over the compiled defaults at boot.
 A successful `param set` updates RAM and runs the change callback. With
 `param_autosave` on (the default), a request that updates a snapshot value
-also writes the file. A failed save is logged and counted. The accepted
+saves the entries changed by that request. A failed save is logged and counted. The accepted
 value remains live in RAM.
 
 `param_persistent` counts parameters marked persistent, including those
 stored by their owner. The snapshot commands leave owner-managed storage
-alone. Check `param_save_failures` and the log if an update must survive reset.
+alone. See @ref persistence for memory choices and fallback behavior.
+Check `param_save_failures` and verify the value before restarting.
 
 | Command | RAM | Saved snapshot |
 | --- | --- | --- |
 | `param set <name> <value>` | Changed | Written for snapshot values with autosave on |
+| `param verify [node] <name>` | Compared with saved value | Read only |
 | `param save` | Unchanged | Replaced |
 | `param persist <table>` | Unchanged | Replaced, with a count for that table |
 | `param load` | Updated from valid entries | Unchanged |
@@ -903,10 +913,11 @@ The snapshot is `/kfsw/params/parameters.dat`, written through
 Each entry holds the name, type, length and big-endian value. The file is
 limited to 2048 bytes and 64 entries. In table 26, `param_persist_max_bytes`
 gives the byte limit. `param_persist_bytes` gives the size of the most
-recently encoded or loaded snapshot. It can change before a write fails
-and keeps its value after `param clear`.
+recently saved or loaded snapshot. It keeps its value after `param clear`.
 
-Loading checks the size, structure and CRC before anything is applied. Unknown
+Loading checks size, structure, names and CRC before anything is applied.
+A duplicate name, a name containing a zero byte or two names for the same
+entry invalidate the file before any callbacks run. Unknown
 names and entries with a different type are skipped, so another image version
 keeps the values it understands. A bad snapshot is logged, the compiled
 defaults stay, and startup continues. The filesystem is not reformatted.
