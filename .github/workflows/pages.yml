@@ -4,17 +4,17 @@ name: Documentation Pages
 "on":
   push:
     branches:
+      - develop
       - main
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: pages-${{ github.ref }}
+  # A newer preview supersedes its predecessor. Let deployments finish.
+  cancel-in-progress: ${{ github.ref == 'refs/heads/develop' }}
 
 jobs:
   build:
@@ -40,9 +40,12 @@ jobs:
         uses: ./k-fsw/.github/actions/workspace
         with:
           packages: doxygen
+          # gcov needs the original source paths from each suite's build.
+          reuse-across-folders: "false"
+          cache-part: pages
 
       - name: Install gcovr and plotly
-        run: pip install gcovr plotly
+        run: pip install gcovr==8.6 plotly
 
       # A version is built from a worktree at the revision its own manifest
       # pins, so those revisions have to be present and west fetches narrowly.
@@ -54,13 +57,14 @@ jobs:
           done
 
       - name: Build and validate SDK documentation
+        env:
+          KFSW_SITE_REF: ${{ github.ref }}
         run: ./k-fsw/tools/docs/site.sh
 
       - name: Name the version the extra reports belong to
-        id: docs
         run: |
           slug="$(python3 -c 'import json; print(json.load(open("build/docs/site/versions.json"))["default"])')"
-          echo "default=$slug" >>"$GITHUB_OUTPUT"
+          echo "SITE_DIR=build/docs/site/$slug" >>"$GITHUB_ENV"
 
       # Published with the manual so both come from the same commit.
       - name: Measure coverage
@@ -75,6 +79,7 @@ jobs:
           name: coverage-diagnostics
           path: |
             build/coverage/twister.log
+            build/coverage/gcovr-diagnostics.log
             build/coverage/twister/twister.json
             build/coverage/twister/**/build.log
             build/coverage/twister/**/handler.log
@@ -82,18 +87,16 @@ jobs:
           retention-days: 7
 
       - name: Add coverage to the documentation
-        run: cp -r build/coverage/html build/docs/site/${{ steps.docs.outputs.default }}/coverage
+        run: cp -r build/coverage/html "$SITE_DIR/coverage"
 
       - name: Measure footprint
         run: ./k-fsw/tools/ci/footprint.sh
 
       - name: Add footprint to the documentation
-        run: cp -r build/footprint build/docs/site/${{ steps.docs.outputs.default }}/footprint
-
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v6
+        run: cp -r build/footprint "$SITE_DIR/footprint"
 
       - name: Upload GitHub Pages artifact
+        if: github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v5
         with:
           path: build/docs/site
@@ -103,11 +106,18 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v6
+
       - name: Deploy GitHub Pages site
         id: deployment
         uses: actions/deploy-pages@v5

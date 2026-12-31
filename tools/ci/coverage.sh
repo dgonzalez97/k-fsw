@@ -39,6 +39,30 @@ install -m 644 "$KFSW_REPO_DIR/config/gcovr.cfg" "$KFSW_ROOT/gcovr.cfg"
 # in them relative. gcov then finds no source and gcovr drops the whole report.
 unset CCACHE_BASEDIR CCACHE_NOHASHDIR
 
+# Twister only reports gcovr's exit code. Keep the end of its verbose log
+# even if the failure has no standard error prefix, and bound it by bytes.
+coverage_diagnostics()
+{
+	local status=$? log="$twister_out_dir/coverage.log"
+	if [[ "$status" == 0 ]]; then
+		return
+	fi
+	{
+		gcovr --version
+		"$gcov_tool" --version
+		if [[ -f "$log" ]]; then
+			tail -c 65536 "$log"
+		fi
+	} >"$out_dir/gcovr-diagnostics.log" 2>&1 || true
+	if [[ -f "$log" ]]; then
+		echo "COVERAGE: what gcovr said"
+		grep -aE -A 20 '^\((ERROR|CRITICAL)\)|^Traceback' "$log" |
+			tail -n 60 | tail -c 8192 || true
+	fi
+	echo "COVERAGE: see $out_dir/twister.log and $out_dir/gcovr-diagnostics.log"
+}
+trap coverage_diagnostics EXIT
+
 echo "COVERAGE: running the unit suites instrumented, gcov $gcov_tool"
 KFSW_TWISTER_OUT_DIR="$twister_out_dir" \
 	ZEPHYR_TOOLCHAIN_VARIANT="${ZEPHYR_TOOLCHAIN_VARIANT:-zephyr}" \
@@ -49,18 +73,17 @@ KFSW_TWISTER_OUT_DIR="$twister_out_dir" \
 	--coverage-formats html,xml,txt \
 	--gcov-tool "$gcov_tool" \
 	>"$out_dir/twister.log" 2>&1 || {
-	# Twister reports only gcovr's exit code; the reason is in a debug log that
-	# is too large to keep.
-	if [[ -f "$twister_out_dir/coverage.log" ]]; then
-		echo "COVERAGE: what gcovr said"
-		grep -aE -A 20 '^\((ERROR|CRITICAL)\)|^Traceback' "$twister_out_dir/coverage.log" |
-			tail -n 60 || true
-	fi
-	echo "COVERAGE RESULT: FAIL - see $out_dir/twister.log"
+	tail -c 4096 "$out_dir/twister.log" || true
+	echo "COVERAGE RESULT: FAIL"
 	exit 1
 }
 
-mv "$twister_out_dir/coverage" "$html_dir"
+for report in coverage.json coverage_summary.json coverage/{index.html,coverage.xml,coverage.txt}; do
+	if [[ ! -s "$twister_out_dir/$report" ]]; then
+		echo "COVERAGE RESULT: FAIL - missing or empty $report"
+		exit 1
+	fi
+done
 
 # gcovr can exit successfully with no coverage data; check the totals.
 summary="$twister_out_dir/coverage_summary.json"
@@ -129,6 +152,7 @@ if failures:
 print(f"COVERAGE FLOORS: PASS (target {floors['target']}%)")
 PYGATE
 
+mv "$twister_out_dir/coverage" "$html_dir"
 echo
 echo "COVERAGE: $html_dir/index.html"
 echo "COVERAGE: serve it with $KFSW_REPO_DIR/tools/coverage/serve.sh"

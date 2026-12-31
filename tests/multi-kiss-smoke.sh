@@ -169,6 +169,19 @@ wait_for_output "$work_dir/node-a.log" "@READY " "$node_a_pid" || \
 wait_for_output "$work_dir/node-a.log" "uart_1 connected to pseudotty: " "$node_a_pid" || \
 	fail "restarted node A did not expose uart_1"
 node_a_pty="$(sed -n 's/^uart_1 connected to pseudotty: //p' "$work_dir/node-a.log" | head -1)"
+# A disconnected UART loses traffic. The PTY instead queues the failed ping
+# and link probe for the next reader. Drop only that input before reconnecting.
+python3 - "$router_pty_1" <<'PY'
+import os
+import sys
+import termios
+
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+try:
+    termios.tcflush(fd, termios.TCIFLUSH)
+finally:
+    os.close(fd)
+PY
 : >"$work_dir/bridge-a.log"
 socat -d -d "$router_pty_1,raw,echo=0" "$node_a_pty,raw,echo=0" \
 	>"$work_dir/bridge-a.log" 2>&1 &
