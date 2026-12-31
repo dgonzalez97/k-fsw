@@ -1,10 +1,16 @@
 #include <zephyr/ztest.h>
+#include <csp/csp_iflist.h>
 
 #include "csp_table.c"
 
 /* Flash: what a reset keeps. */
 static struct kfsw_boot_routes stored;
+static int open_result;
 static int read_result;
+static size_t writes;
+static size_t saves;
+static size_t writes_at_save;
+static int set_result;
 static int write_result;
 static int save_result;
 /* What libcsp was told to use in this start; empty while the compiled table is. */
@@ -13,7 +19,7 @@ static int apply_result;
 
 int kfsw_boot_store_open(void)
 {
-	return 0;
+	return open_result;
 }
 
 int kfsw_boot_store_read_routes(struct kfsw_boot_routes *routes)
@@ -26,6 +32,7 @@ int kfsw_boot_store_read_routes(struct kfsw_boot_routes *routes)
 
 int kfsw_boot_store_write_routes(const struct kfsw_boot_routes *routes)
 {
+	writes++;
 	if (write_result == 0) {
 		stored = *routes;
 		read_result = 0;
@@ -33,32 +40,55 @@ int kfsw_boot_store_write_routes(const struct kfsw_boot_routes *routes)
 	return write_result;
 }
 
-int kfsw_param_persist_save(void)
+int kfsw_param_persist_save_one(const char *name)
 {
+	zassert_str_equal(name, "csp_route_table");
+	saves++;
+	writes_at_save = writes;
 	return save_result;
 }
 
-int __wrap_kfsw_csp_route_table_apply(const char *table)
+int __real_kfsw_param_set_volatile(const char *name, const struct kfsw_param_value *value);
+
+int __wrap_kfsw_param_set_volatile(const char *name, const struct kfsw_param_value *value)
 {
-	if (strcmp(table, CONFIG_KFSW_CSP_ROUTE_TABLE) == 0) {
-		active[0] = '\0';
-		return CSP_ERR_NONE;
-	}
-	if (apply_result == CSP_ERR_NONE) {
-		strcpy(active, table);
-	}
-	return apply_result;
+	return set_result != 0 ? set_result : __real_kfsw_param_set_volatile(name, value);
 }
 
-/* A reset: RAM starts again, the parameter file gives the wanted table back. */
+int __real_kfsw_csp_route_table_apply(const char *table);
+
+int __wrap_kfsw_csp_route_table_apply(const char *table)
+{
+	bool compiled = strcmp(table, CONFIG_KFSW_CSP_ROUTE_TABLE) == 0;
+	int result = compiled ? CSP_ERR_NONE : apply_result;
+
+	if (result == CSP_ERR_NONE) {
+		result = __real_kfsw_csp_route_table_apply(table);
+	}
+	if (result == CSP_ERR_NONE) {
+		strcpy(active, compiled ? "" : table);
+	}
+	return result;
+}
+
+/* Recreate the route table loaded by CSP init before each simulated start. */
 static void start_node(void)
 {
+	zassert_ok(__real_kfsw_csp_route_table_apply(CONFIG_KFSW_CSP_ROUTE_TABLE));
 	active[0] = '\0';
-#if !CONFIG_KFSW_GOLDEN_IMAGE
-	csp_routes_trial = 0U;
+#if CONFIG_KFSW_GOLDEN_IMAGE
+	strcpy(csp_route_table, CONFIG_KFSW_CSP_ROUTE_TABLE);
+#else
+	atomic_clear(&trial_pending);
 #endif
 	memset(&boot_routes, 0, sizeof(boot_routes));
 	zassert_ok(kfsw_csp_parameters_apply_routes());
+#if !CONFIG_KFSW_GOLDEN_IMAGE
+	struct kfsw_param_value value;
+
+	zassert_ok(kfsw_param_get("csp_routes_trial", &value));
+	zassert_equal(value.scalar.u8, atomic_get(&trial_pending));
+#endif
 }
 
 static void before(void *fixture)
@@ -66,7 +96,12 @@ static void before(void *fixture)
 	ARG_UNUSED(fixture);
 	memset(&stored, 0, sizeof(stored));
 	strcpy(csp_route_table, CONFIG_KFSW_CSP_ROUTE_TABLE);
+	open_result = 0;
 	read_result = -ENOENT;
+	writes = 0U;
+	saves = 0U;
+	writes_at_save = 0U;
+	set_result = 0;
 	write_result = 0;
 	save_result = 0;
 	apply_result = CSP_ERR_NONE;
@@ -76,23 +111,59 @@ static void before(void *fixture)
 }
 
 #if CONFIG_KFSW_GOLDEN_IMAGE
+static void expect_link(uint16_t node, const char *name)
+{
+	struct kfsw_csp_route_info path;
+
+	zassert_ok(kfsw_csp_route_lookup(node, &path));
+	zassert_str_equal(path.interface_name, name);
+	zassert_false(path.has_via);
+	zassert_false(path.multiple_interfaces);
+}
+
 ZTEST(routes_trial, test_golden_uses_the_kept_table_only)
 {
 	start_node();
 	zassert_str_equal(active, "", "nothing kept: compiled routes");
 
-	strcpy(stored.kept, "5 LOOP");
+	strcpy(stored.kept, "17 CAN,16 KISS,3 CAN,5 LOOP");
 	strcpy(stored.tried, "6 LOOP");
 	read_result = 0;
 	start_node();
-	zassert_str_equal(active, "5 LOOP");
-	zassert_str_equal(csp_route_table, "5 LOOP");
-	zassert_str_equal(stored.tried, "6 LOOP", "Golden writes nothing");
+	zassert_str_equal(active, stored.kept);
+	zassert_str_equal(csp_route_table, stored.kept);
+	expect_link(5U, "LOOP");
+	zassert_equal(writes, 0U);
+	zassert_equal(saves, 0U);
+}
+
+ZTEST(routes_trial, test_golden_rejects_lost_ambiguous_and_redirected_recovery_paths)
+{
+	static const char *const unsafe[] = {
+		"0/0 KISS",
+		"3 CAN,17 KISS,0/0 KISS",
+		"17 CAN,16 KISS",
+		"3 CAN,17 CAN,16 KISS 7",
+		"3 CAN,17 CAN,17 KISS,16 KISS",
+		"3 CAN,17 CAN,16 KISS,5 NOPE",
+	};
+
+	read_result = 0;
+	for (size_t i = 0U; i < ARRAY_SIZE(unsafe); i++) {
+		strcpy(stored.kept, unsafe[i]);
+		start_node();
+		zassert_str_equal(active, "", "%s", unsafe[i]);
+		zassert_str_equal(csp_route_table, CONFIG_KFSW_CSP_ROUTE_TABLE);
+		expect_link(3U, "CAN");
+		expect_link(17U, "CAN");
+		expect_link(16U, "KISS");
+	}
+	zassert_equal(writes, 0U);
 }
 
 ZTEST(routes_trial, test_golden_falls_back_to_its_compiled_routes)
 {
-	strcpy(stored.kept, "5 LOOP");
+	strcpy(stored.kept, "3 CAN,17 CAN,16 KISS");
 	read_result = 0;
 	apply_result = CSP_ERR_DRIVER;
 	start_node();
@@ -101,11 +172,12 @@ ZTEST(routes_trial, test_golden_falls_back_to_its_compiled_routes)
 	apply_result = CSP_ERR_NONE;
 	start_node();
 	zassert_str_equal(active, "");
+	zassert_equal(writes, 0U);
 }
 #else
 static void want(const char *table)
 {
-	set_wanted_routes(table);
+	zassert_ok(set_wanted_routes(table));
 	zassert_str_equal(csp_route_table, table);
 }
 
@@ -115,7 +187,7 @@ ZTEST(routes_trial, test_the_first_start_keeps_the_table_already_in_use)
 	start_node();
 	zassert_str_equal(active, "5 LOOP");
 	zassert_str_equal(stored.kept, "5 LOOP");
-	zassert_equal(csp_routes_trial, 0U);
+	zassert_equal(atomic_get(&trial_pending), 0U);
 }
 
 ZTEST(routes_trial, test_a_table_nobody_confirms_lasts_one_start)
@@ -125,12 +197,12 @@ ZTEST(routes_trial, test_a_table_nobody_confirms_lasts_one_start)
 	want("6 LOOP");
 	start_node();
 	zassert_str_equal(active, "6 LOOP");
-	zassert_equal(csp_routes_trial, 1U);
+	zassert_equal(atomic_get(&trial_pending), 1U);
 	zassert_str_equal(stored.kept, "5 LOOP", "Golden still has the old one");
 	start_node();
 	zassert_str_equal(active, "5 LOOP");
 	zassert_str_equal(csp_route_table, "5 LOOP");
-	zassert_equal(csp_routes_trial, 0U);
+	zassert_equal(atomic_get(&trial_pending), 0U);
 	/* The file has the kept table again, so the same one can be tried at once. */
 	want("6 LOOP");
 	start_node();
@@ -156,12 +228,12 @@ ZTEST(routes_trial, test_a_table_whose_link_did_not_open_can_be_tried_again)
 	want("5 LOOP");
 	apply_result = CSP_ERR_DRIVER;
 	start_node();
-	zassert_equal(csp_routes_trial, 0U);
+	zassert_equal(atomic_get(&trial_pending), 0U);
 	apply_result = CSP_ERR_NONE;
 	want("5 LOOP");
 	start_node();
 	zassert_str_equal(active, "5 LOOP");
-	zassert_equal(csp_routes_trial, 1U);
+	zassert_equal(atomic_get(&trial_pending), 1U);
 }
 
 /* Compiled routes are kept as text: Golden and a later image have others. */
@@ -173,7 +245,7 @@ ZTEST(routes_trial, test_the_compiled_table_is_kept_by_its_text)
 	want("3 LOOP,0/0 LOOP");
 	start_node();
 	zassert_str_equal(active, "3 LOOP,0/0 LOOP", "the table of the image before");
-	zassert_equal(csp_routes_trial, 0U);
+	zassert_equal(atomic_get(&trial_pending), 0U);
 }
 
 ZTEST(routes_trial, test_a_lost_parameter_file_does_not_lose_the_kept_table)
@@ -184,16 +256,77 @@ ZTEST(routes_trial, test_a_lost_parameter_file_does_not_lose_the_kept_table)
 	start_node();
 	zassert_str_equal(active, "5 LOOP");
 	zassert_str_equal(csp_route_table, "5 LOOP");
-	zassert_equal(csp_routes_trial, 0U);
+	zassert_equal(atomic_get(&trial_pending), 0U);
 }
 
-ZTEST(routes_trial, test_keep_reports_a_store_that_failed_at_start)
+ZTEST(routes_trial, test_corrupt_or_unreadable_history_never_promotes_a_request)
 {
-	read_result = -EIO;
+	const int errors[] = {-EIO, -EBADMSG};
+
+	want("5 LOOP");
+	for (size_t i = 0U; i < ARRAY_SIZE(errors); i++) {
+		read_result = errors[i];
+		start_node();
+		zassert_str_equal(active, "");
+		zassert_equal(kfsw_csp_parameters_keep_routes(), errors[i]);
+	}
+	open_result = -ENOENT;
+	start_node();
+	zassert_str_equal(active, "", "an unavailable partition is not an empty record");
+	zassert_equal(writes, 0U);
+	zassert_equal(saves, 0U);
+}
+
+ZTEST(routes_trial, test_first_upgrade_requires_usable_routes_and_a_successful_save)
+{
+	want("5 NOPE");
+	start_node();
+	zassert_str_equal(active, "");
+	zassert_str_equal(stored.kept, CONFIG_KFSW_CSP_ROUTE_TABLE);
 	want("5 LOOP");
 	start_node();
+	zassert_equal(atomic_get(&trial_pending), 1U);
+}
+
+ZTEST(routes_trial, test_failed_legacy_adoption_reloads_the_compiled_table)
+{
+	want("5 LOOP");
+	write_result = -ENODEV;
+	start_node();
+	zassert_str_equal(active, "");
+	zassert_equal(kfsw_csp_parameters_keep_routes(), -ENODEV);
+}
+
+ZTEST(routes_trial, test_failed_rollback_does_not_reactivate_a_spent_request)
+{
+	want("5 LOOP");
+	start_node();
+	want("6 LOOP");
+	start_node();
+	set_result = -EINVAL;
+	start_node();
 	zassert_str_equal(active, "5 LOOP");
-	zassert_equal(kfsw_csp_parameters_keep_routes(), -EIO);
+	zassert_str_equal(csp_route_table, "6 LOOP");
+	zassert_str_equal(stored.tried, "6 LOOP");
+	zassert_equal(saves, 0U);
+	set_result = 0;
+	start_node();
+	zassert_str_equal(active, "5 LOOP");
+	zassert_str_equal(stored.tried, "");
+	zassert_equal(saves, 1U);
+}
+
+ZTEST(routes_trial, test_unusable_kept_table_never_reactivates_a_spent_request)
+{
+	strcpy(stored.kept, "5 NOPE");
+	strcpy(stored.tried, "6 LOOP");
+	read_result = 0;
+	want("6 LOOP");
+	start_node();
+	zassert_str_equal(active, "");
+	zassert_str_equal(stored.tried, "6 LOOP");
+	zassert_equal(saves, 0U);
+	zassert_equal(writes, 0U);
 }
 
 ZTEST(routes_trial, test_a_confirmed_table_stays)
@@ -204,7 +337,7 @@ ZTEST(routes_trial, test_a_confirmed_table_stays)
 	start_node();
 	write_result = -EIO;
 	zassert_equal(kfsw_csp_parameters_keep_routes(), -EIO);
-	zassert_equal(csp_routes_trial, 1U, "it can be sent again");
+	zassert_equal(atomic_get(&trial_pending), 1U, "it can be sent again");
 	write_result = 0;
 	/* A newer value waits for its own start and is not what gets confirmed. */
 	want("7 LOOP");
@@ -214,7 +347,7 @@ ZTEST(routes_trial, test_a_confirmed_table_stays)
 	for (int i = 0; i < 3; i++) {
 		start_node();
 		zassert_str_equal(active, "6 LOOP");
-		zassert_equal(csp_routes_trial, 0U);
+		zassert_equal(atomic_get(&trial_pending), 0U);
 	}
 }
 
@@ -225,7 +358,9 @@ ZTEST(routes_trial, test_going_back_to_the_compiled_table_is_a_trial_too)
 	want("");
 	start_node();
 	zassert_str_equal(active, "");
-	zassert_equal(csp_routes_trial, 1U);
+	zassert_equal(atomic_get(&trial_pending), 1U);
+	zassert_str_equal(csp_route_table, CONFIG_KFSW_CSP_ROUTE_TABLE);
+	zassert_equal(writes_at_save, 1U, "normalize before writing the trial marker");
 	start_node();
 	zassert_str_equal(active, "5 LOOP");
 	want("");
@@ -236,6 +371,19 @@ ZTEST(routes_trial, test_going_back_to_the_compiled_table_is_a_trial_too)
 	zassert_str_equal(stored.kept, CONFIG_KFSW_CSP_ROUTE_TABLE);
 }
 
+ZTEST(routes_trial, test_failed_default_normalization_does_not_consume_a_trial)
+{
+	want("5 LOOP");
+	start_node();
+	want("");
+	save_result = -ENOSPC;
+	start_node();
+	zassert_str_equal(active, "5 LOOP");
+	zassert_equal(writes, 1U);
+	zassert_str_equal(stored.tried, "");
+	zassert_equal(atomic_get(&trial_pending), 0U);
+}
+
 ZTEST(routes_trial, test_no_trial_without_a_note_of_it)
 {
 	want("5 LOOP");
@@ -244,7 +392,7 @@ ZTEST(routes_trial, test_no_trial_without_a_note_of_it)
 	write_result = -EIO;
 	start_node();
 	zassert_str_equal(active, "5 LOOP");
-	zassert_equal(csp_routes_trial, 0U);
+	zassert_equal(atomic_get(&trial_pending), 0U);
 }
 
 ZTEST(routes_trial, test_a_table_that_cannot_be_applied_gives_the_kept_one)
@@ -255,7 +403,7 @@ ZTEST(routes_trial, test_a_table_that_cannot_be_applied_gives_the_kept_one)
 	start_node();
 	zassert_str_equal(active, "");
 	zassert_str_equal(csp_route_table, CONFIG_KFSW_CSP_ROUTE_TABLE);
-	zassert_equal(csp_routes_trial, 0U);
+	zassert_equal(atomic_get(&trial_pending), 0U);
 	zassert_equal(kfsw_csp_parameters_keep_routes(), -ENOENT);
 	/* The kept table waits for a link that did not open this time. */
 	apply_result = CSP_ERR_NONE;
@@ -274,6 +422,12 @@ static void *setup(void)
 {
 	static const struct kfsw_param_definition_set *const sets[] = {&kfsw_csp_param_definitions};
 
+	static csp_iface_t can = {.name = "CAN"};
+	static csp_iface_t kiss = {.name = "KISS"};
+
+	csp_iflist_add(&can);
+	csp_iflist_add(&kiss);
+	zassert_ok(kfsw_csp_init());
 	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
 	return NULL;
 }

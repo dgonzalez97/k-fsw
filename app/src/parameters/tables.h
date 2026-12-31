@@ -34,12 +34,13 @@
  * Apply the stored route_table after kfsw_csp_init() and before the router starts.
  * With a boot store a changed table gets one start and then needs
  * kfsw_csp_parameters_keep_routes(); without it the next start goes back to the
- * kept table. Golden uses the kept table. Rejected routes are reported and leave
- * the kept or the compiled ones in effect. Returns 0 when usable routes are in effect.
+ * kept table. Golden only adopts the kept table when its recovery paths survive.
+ * Rejected routes leave the kept or the compiled table in effect. Returns 0 when
+ * usable routes are in effect.
  */
 int kfsw_csp_parameters_apply_routes(void);
 
-/** Call before applying the routes when no parameter file was loaded: the kept table is used. */
+/** Call when no route entry was restored, even if other parameters were loaded. */
 void kfsw_csp_parameters_without_snapshot(void);
 
 /**
