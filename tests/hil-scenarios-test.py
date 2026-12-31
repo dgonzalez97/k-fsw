@@ -525,6 +525,33 @@ echo KFSW_DIAGNOSTICS_KISS=adapter
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(touched.exists())
 
+    def test_temperature_uses_named_profile_or_explicit_ci_image(self):
+        root = self.root / "hosted images"
+        selected = self.root / "selected"
+        env = dict(self.env, KFSW_REPO_DIR=str(self.repo), KFSW_OUTPUT_ROOT=str(root))
+        (self.repo / "tests/temperature-smoke.py").write_text(
+            "import sys, pathlib\n"
+            f"pathlib.Path({str(selected)!r}).write_text(sys.argv[2])\n"
+            "print('TEMPERATURE RESULT: PASS')\n")
+        args = [sys.executable, "-m", "robot", "--outputdir", str(self.root),
+                "--test", "Temperature Clear Preserves The Alarm Threshold",
+                str(REPO / "tests/hil/ground-services.robot")]
+        for profile in ("linux+linux-temperature", "linux"):
+            image = root / profile / "zephyr/zephyr.exe"
+            image.parent.mkdir(parents=True)
+            image.touch()
+            if profile == "linux":
+                env["KFSW_TEMPERATURE_IMAGE"] = str(image)
+            result = subprocess.run(args, env=env, text=True, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(selected.read_text(), str(image))
+            selected.unlink()
+        env["KFSW_TEMPERATURE_IMAGE"] = str(root / "missing")
+        result = subprocess.run(args, env=env, text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("build --profile linux-temperature", result.stdout)
+        self.assertFalse(selected.exists())
+
     def test_terminal_teardown_allows_console_cleanup(self):
         helper = self.root / "console"
         marker = self.root / "closed"

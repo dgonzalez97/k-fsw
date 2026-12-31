@@ -567,8 +567,13 @@ echo "{error}" >&2
         self.script(self.binary / 'python3-checks', 'exit 73')
         self.env['KFSW_PYTHON'] = str(self.binary / 'python3-checks')
         for path in ('tools/hil/test_descriptions.py', 'tests/hil-scenarios-test.py',
-                     'tests/hil/run.sh', 'tools/ci/robot-counts.py'):
+                     'tools/ci/robot-counts.py'):
             self.stub(path)
+        self.env['KFSW_TEMPERATURE_IMAGE'] = '/stale/executable'
+        self.stub('tests/hil/run.sh', """
+if [[ "$1" != --dryrun ]]; then
+    echo "temperature $KFSW_TEMPERATURE_IMAGE" >> "$TRACE"
+fi""")
         for script in ('integration.sh', 'robot.sh', 'build.sh'):
             shutil.copy2(REPO / 'tools/ci' / script, self.ci)
         for script in ('build-linux-node2.sh', 'csp-version.sh'):
@@ -588,7 +593,10 @@ echo "image $dir|$KFSW_EXTRA_CONF_FILE|${KFSW_EXTRA_DTC_OVERLAY_FILE:-}" >> "$TR
             with self.subTest(script=script):
                 result = self.run_script(script)
                 self.assertEqual(result.returncode, status, result.stdout)
-                self.assertEqual([line for line in self.trace() if line.startswith('image ')], expected)
+                trace = self.trace()
+                self.assertEqual([line for line in trace if line.startswith('image ')], expected)
+                if script == 'robot.sh':
+                    self.assertIn(f'temperature {output}/linux/zephyr/zephyr.exe', trace)
 
     def test_preview_and_selected_stages(self):
         for args in [(), ('--suite', 'board')]:

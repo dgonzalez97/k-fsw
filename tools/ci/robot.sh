@@ -58,6 +58,8 @@ KFSW_BUILD_DIR="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/tests/linux-reco
 
 echo "ROBOT: execute every software-compatible scenario"
 robot_status=0
+# The CI Linux image already includes the temperature profile.
+KFSW_TEMPERATURE_IMAGE="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/linux/zephyr/zephyr.exe" \
 KFSW_ROBOT_OUT_DIR="${KFSW_OUTPUT_ROOT:-$KFSW_WORKSPACE_ROOT/build}/robot/software" \
 	"$KFSW_ROBOT_RUNNER" --exclude physical || robot_status=$?
 

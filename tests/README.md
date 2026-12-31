@@ -37,6 +37,15 @@ Run them from the west workspace root:
   Robot exposes separate IDs `ground-services.ftp-replacement` and
   `ground-services.temperature`. Preview both with
   `./k-fsw/tests/hil/run.sh --plan software --id ground-services.ftp-replacement --id ground-services.temperature`.
+  To run the temperature case on its own, build its named profile first.
+  This leaves the default Linux image alone. CI points `KFSW_TEMPERATURE_IMAGE`
+  at its combined test image, which already includes this module.
+
+  ```bash
+  ./k-fsw/tools/kfsw-linux build --profile linux-temperature
+  ./k-fsw/tests/hil/run.sh software --id ground-services.temperature
+  ```
+
 - `tools/ci/robot.sh` checks every Robot suite and runs the cases that are not
   tagged `physical`. It reports executed, skipped and failed counts; unavailable
   optional host tools or vcan cases skip by default. Set

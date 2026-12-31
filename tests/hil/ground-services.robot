@@ -21,8 +21,11 @@ FTP Replacement Survives A Hosted Restart
 
 Temperature Clear Preserves The Alarm Threshold
     [Tags]    software    ground    ground-services    temperature    command    hk
+    ${image}=    Get Environment Variable    KFSW_TEMPERATURE_IMAGE
+    ...    ${KFSW_BUILD_ROOT}/linux+linux-temperature/zephyr/zephyr.exe
+    File Should Exist    ${image}    Missing ${image}. Run ./k-fsw/tools/kfsw-linux build --profile linux-temperature
     ${result}=    Run Process    ${KFSW_PYTHON}    ${KFSW_REPO_DIR}/tests/temperature-smoke.py
-    ...    --executable    ${KFSW_BUILD_ROOT}/linux/zephyr/zephyr.exe
+    ...    --executable    ${image}
     ...    stderr=STDOUT    timeout=45
     HIL Command Should Pass    ${result}    TEMPERATURE RESULT: PASS
 
