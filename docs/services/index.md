@@ -1348,8 +1348,8 @@ can delay accepting later requests.
 the right PIN they run beside a handler that is still running, so one stuck in
 the shell, a procedure or a scheduled release cannot hold them back. A handler
 stuck on a remote request holds the CSP server itself, and then no remote command
-is read, not even `reboot`. The local shell can still restart the node; otherwise
-the ground watchdog does. A reset during a save is no worse than a power cut: the
+is read, not even `reboot`. Health watches the server for that and resets the
+node, see @ref health_command_server. A reset during a save is no worse than a power cut: the
 file keeps its old content until the new one is complete.
 
 An exclusive procedure refuses every command from elsewhere, except one with the

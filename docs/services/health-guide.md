@@ -129,6 +129,20 @@ feeding: no
 faulted_by: sys_workq
 ```
 
+### Command server {#health_command_server}
+
+The CSP command server registers itself as `command`, health slot 5, when it
+starts. It serves one request at a time and runs the handler on its own thread,
+so a handler that never returns would keep the node from reading any other
+remote command. The server reports before it waits for a request, before the
+handler and before the reply. A stuck handler then misses
+`CONFIG_KFSW_COMMAND_HEALTH_DEADLINE_MS` (180 s by default), and the watchdog
+resets the node.
+
+The deadline is above every legal wait: 120 s for a request, 60 s for a reply
+over RDP, and about 100 s for `hk_define` with ten entries on slow nodes. If no
+slot is free, the server starts all the same and logs one warning.
+
 ### Stage budgets
 
 Every value below is a provisional implementation default, not a measured

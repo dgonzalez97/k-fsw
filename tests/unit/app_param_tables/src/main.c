@@ -629,6 +629,8 @@ ZTEST(app_param_tables, test_the_composed_health_slots_have_fixed_offsets)
 	zassert_equal(info.id, KFSW_PARAM_ID(KFSW_HEALTH_PARAM_TABLE_ID, 0x40U));
 	zassert_ok(kfsw_param_get_info("health_sys_workq_since_ms", &info));
 	zassert_equal(info.id, KFSW_PARAM_ID(KFSW_HEALTH_PARAM_TABLE_ID, 0x44U));
+	zassert_ok(kfsw_param_get_info("health_command_state", &info));
+	zassert_equal(info.id, KFSW_PARAM_ID(KFSW_HEALTH_PARAM_TABLE_ID, 0x48U));
 }
 
 ZTEST(app_param_tables, test_update_state_cannot_be_set_from_outside)
