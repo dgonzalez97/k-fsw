@@ -45,6 +45,8 @@ static unsigned int transactions;
 static uint8_t port;
 static uint16_t requested_index;
 static uint32_t list_crc;
+static uint8_t sent_push[64];
+static uint16_t sent_push_size;
 static uint32_t value_a = 42, value_b = 84;
 static uint16_t zero;
 static uint8_t connection_storage;
@@ -83,6 +85,8 @@ void __wrap_csp_send(csp_conn_t *connection, csp_packet_t *packet)
 		zassert_equal(packet->data[0], mode >= PUSH_OK && mode <= PUSH_TIMEOUT
 						       ? PARAM_PUSH_REQUEST_V2
 						       : PARAM_PULL_REQUEST_V2);
+		sent_push_size = MIN(packet->length, sizeof(sent_push));
+		memcpy(sent_push, packet->data, sent_push_size);
 	}
 	csp_buffer_free(packet);
 }
@@ -265,6 +269,38 @@ ZTEST(param_replies, test_remote_string_cache_includes_one_terminator)
 	zassert_mem_equal(storage, "abc\0!", sizeof(storage));
 	zassert_equal(invalid, -EMSGSIZE);
 	zassert_equal(transactions, sent);
+}
+
+/* An ordinary write keeps its bytes, whatever the operator typed after it. */
+ZTEST(param_replies, test_pin_travels_only_with_a_protected_write)
+{
+	param_t *param = (param_t *)param_list_find_id(PEER, ID_A);
+	struct kfsw_param_value value = {.type = KFSW_PARAM_U32, .size = 4, .scalar.u32 = 999};
+	uint8_t plain[sizeof(sent_push)];
+	uint16_t plain_size;
+	unsigned int before = transactions;
+	uint32_t mask = param->mask;
+
+	zassert_equal(kfsw_param_remote_set_pin(PEER, "a", &value, "123"), -EINVAL);
+	zassert_equal(kfsw_param_remote_set_pin(PEER, "a", &value, "12345"), -EINVAL);
+	zassert_equal(transactions, before);
+	mode = PUSH_OK;
+	zassert_ok(kfsw_param_remote_set(PEER, "a", &value));
+	plain_size = sent_push_size;
+	memcpy(plain, sent_push, plain_size);
+	zassert_equal(plain[1], KFSW_PARAM_PUSH_TELL);
+	zassert_ok(kfsw_param_remote_set_pin(PEER, "a", &value, "1234"));
+	zassert_equal(sent_push_size, plain_size);
+	zassert_mem_equal(sent_push, plain, plain_size);
+
+	param->mask |= KFSW_PARAM_FLAG_ACTIVATION;
+	int protected_result = kfsw_param_remote_set_pin(PEER, "a", &value, "1234");
+	param->mask = mask;
+	zassert_ok(protected_result);
+	zassert_equal(sent_push_size, plain_size + 4U);
+	zassert_equal(sent_push[1], KFSW_PARAM_PUSH_TELL | KFSW_PARAM_PUSH_PIN);
+	zassert_mem_equal(&sent_push[2], &plain[2], plain_size - 2U);
+	zassert_mem_equal(&sent_push[plain_size], "1234", 4U);
 }
 
 ZTEST(param_replies, test_read_only_write_keeps_its_error)

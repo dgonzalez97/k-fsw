@@ -680,7 +680,7 @@ static int receive_reply(csp_iface_t *iface, uint16_t via, csp_packet_t *packet,
 static csp_iface_t link = {.name = "PEER", .addr = 7, .netmask = 14, .nexthop = receive_reply};
 
 static void check_authority_push(uint16_t source, const char *ingress, uint8_t request,
-				 uint8_t flags, int mixed, bool accepted)
+				 uint8_t flags, int mixed, const char *pin, bool accepted)
 {
 	csp_packet_t *packet = csp_buffer_get(CSP_BUFFER_SIZE);
 	param_queue_t queue = {0};
@@ -727,6 +727,11 @@ static void check_authority_push(uint16_t source, const char *ingress, uint8_t r
 		uint32_t hwid = 1234;
 		memcpy(&packet->data[packet->length], &hwid, sizeof(hwid));
 		packet->length += sizeof(hwid);
+	}
+	if (pin != NULL) {
+		packet->data[1] |= KFSW_PARAM_PUSH_PIN;
+		memcpy(&packet->data[packet->length], pin, strlen(pin));
+		packet->length += strlen(pin);
 	}
 	zassert_ok(csp_crc32_append(packet));
 	incoming.name = ingress;
@@ -791,20 +796,27 @@ static void check_authority(void)
 	zassert_ok(param_list_add(&cached));
 	const uint8_t requests[] = {PARAM_PUSH_REQUEST, PARAM_PUSH_REQUEST_V2,
 				    PARAM_PUSH_REQUEST_V2_HWID};
+	const char *const wrong[] = {NULL, "4321", "123", "", "12345", "0000"};
 	for (size_t i = 0; i < ARRAY_SIZE(requests); i++) {
-		check_authority_push(16, "CAN", requests[i], 0, 0, true);
-		check_authority_push(42, "CAN", requests[i], 0, 0, false);
-		check_authority_push(16, "LOOP", requests[i], 0, 0, false);
-		check_authority_push(16, "UNKNOWN", requests[i], 0, 0, false);
-		check_authority_push(16, NULL, requests[i], 0, 0, false);
-		check_authority_push(42, "CAN", requests[i], 0, 3, false);
-		check_authority_push(42, "CAN", requests[i], 0, 4, false);
-		check_authority_push(42, "CAN", requests[i], PARAM_FLAG_NOACK, 1, false);
-		check_authority_push(16, "CAN", requests[i], PARAM_FLAG_NOACK, 0, true);
-		check_authority_push(42, "CAN", requests[i], PARAM_FLAG_PULLWITHACK, 2, false);
+		/* The PIN decides, from any node and link. */
+		check_authority_push(16, "CAN", requests[i], 0, 0, "1234", true);
+		check_authority_push(42, "LOOP", requests[i], 0, 0, "1234", true);
+		check_authority_push(99, NULL, requests[i], PARAM_FLAG_NOACK, 0, "1234", true);
+		for (size_t w = 0; w < ARRAY_SIZE(wrong); w++) {
+			for (int mixed = 0; mixed <= 4; mixed++) {
+				check_authority_push(42, "CAN", requests[i], 0, mixed, wrong[w],
+						     false);
+			}
+			check_authority_push(16, "CAN", requests[i], PARAM_FLAG_NOACK, 1, wrong[w],
+					     false);
+			check_authority_push(16, "CAN", requests[i], PARAM_FLAG_PULLWITHACK, 2,
+					     wrong[w], false);
+		}
 	}
-	check_authority_push(16, "CAN", PARAM_PULL_RESPONSE, 0, 0, false);
-	check_authority_push(16, "CAN", PARAM_PULL_RESPONSE_V2, 0, 0, false);
+	/* A reply is no way to write, with or without the PIN. */
+	check_authority_push(16, "CAN", PARAM_PULL_RESPONSE, 0, 0, NULL, false);
+	check_authority_push(16, "CAN", PARAM_PULL_RESPONSE_V2, 0, 0, NULL, false);
+	check_authority_push(16, "CAN", PARAM_PULL_RESPONSE_V2, 0, 0, "1234", false);
 	struct kfsw_param_value value = {.type = KFSW_PARAM_U32, .size = 4, .scalar.u32 = 77};
 	zassert_ok(kfsw_param_set("protected", &value));
 	zassert_equal(protected_storage, 77);

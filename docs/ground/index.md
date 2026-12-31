@@ -586,18 +586,23 @@ shell with the node number first: `param get 2 boot_image`, `event tail 2 0`,
 `hk define 2 0 ...`, `ftp put 2 ...`, `csp reboot 2 <pin>`. A node left on
 Golden goes back to the application with the steps in @ref firmware_golden_return.
 
-A flight node takes some actions only from ground node 16
-(`CONFIG_KFSW_AUTHORITY_GROUND_NODE`), so type these in the `kfsw-gnd-uhf` shell:
+Any ground node may do the protected actions, from any link, when the line ends
+with the PIN of the flight node (`CONFIG_KFSW_NODE_PIN` in the flight build):
 
-- setting its clock, `csp clock 2 sync`;
-- confirming an image, `param set 2 boot_confirmed 1`, and refilling the boot
-  budget, `param set 2 boot_attempts_left 3`;
-- uploading firmware to `/firmware.bin` with `ftp put`.
+- setting its clock, `csp clock 2 sync <pin>`;
+- confirming an image, `param set 2 boot_confirmed 1 <pin>`, and refilling the
+  boot budget, `param set 2 boot_attempts_left 3 <pin>`;
+- changing the ground watchdog, `param set 2 ground_wtd_timeout 86400 <pin>`, or
+  switching the limits, `param set 2 limits_enabled 0 <pin>`;
+- uploading firmware, `ftp put 2 <file> /firmware.bin <pin>`, and
+  `fwu_lite flash 2 <pin>`.
 
-From `kfsw-ops` or `kfsw-gnd-can`, `param set` prints `refused write (activation
-authority)`, and `csp clock` prints `-116`, a timeout, because the node drops the
-request. To allow another node, add it to `CONFIG_KFSW_AUTHORITY_ACTIVATION` in
-the flight build, for example `17@CAN`.
+Without the PIN, or with a wrong one, the node refuses and says so. The clock is
+the exception: `csp clock 2 sync` without a PIN prints `-116`, a timeout, because
+the node drops the standard CSP request.
+
+A flight node from v1.2.5 or earlier has no PIN for the first four. It takes them
+without one, and only from node 16, so type them in the `kfsw-gnd-uhf` shell.
 
 ### A pass
 

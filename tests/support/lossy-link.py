@@ -46,7 +46,7 @@ def observe_ftp(stats, blocks, header, payload):
     if metadata not in request['metadata']:
         request['metadata'].append(metadata)
     if payload[1] != 10:
-        if offset or length != (12 if payload[1] == 19 else 0):
+        if offset or length not in ((12, 16) if payload[1] == 19 else (0,)):
             request['malformed'] += 1
         path = payload[24:24 + path_size].decode('ascii', errors='replace')
         if path not in request['paths']:

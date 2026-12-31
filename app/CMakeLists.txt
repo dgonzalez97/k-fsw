@@ -97,6 +97,7 @@ endif()
 # Core parameter tables, identifiers 1 to 24. They live in the composition
 # layer because kfsw-platform and kfsw-comms sit below the parameter service.
 target_sources_ifdef(CONFIG_KFSW_DEBUG_SHELL app PRIVATE
+    src/shell/shell_pin.c
     src/shell/shell_prompt.c
 )
 

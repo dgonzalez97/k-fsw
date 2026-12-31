@@ -139,18 +139,25 @@ static int handler(const struct kfsw_command_arg *args, size_t count,
 	return -EIO;
 }
 
+static const enum kfsw_command_type pin_types[] = {KFSW_COMMAND_TYPE_TEXT};
+static const struct kfsw_command_arg pin = {.type = KFSW_COMMAND_TYPE_TEXT, .value.text = "1234"};
+
 static void *setup(void)
 {
 	static const struct kfsw_command_definition commands[] = {
 		{.id = 1U,
 		 .name = "reboot",
-		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE | KFSW_COMMAND_FLAG_PIN,
 		 .authority = KFSW_AUTHORITY_REBOOT,
+		 .arg_count = 1U,
+		 .arg_types = pin_types,
 		 .handler = handler},
 		{.id = 2U,
 		 .name = "activate",
-		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE,
+		 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE | KFSW_COMMAND_FLAG_PIN,
 		 .authority = KFSW_AUTHORITY_ACTIVATION,
+		 .arg_count = 1U,
+		 .arg_types = pin_types,
 		 .handler = handler},
 		{.id = 3U, .name = "read", .handler = handler},
 	};
@@ -336,7 +343,7 @@ ZTEST(command_client, test_lost_irreversible_reply_is_unknown_and_sent_once)
 		struct kfsw_command_result result;
 		executions = 0U;
 		lose_execution = true;
-		zassert_equal(kfsw_command_invoke_remote_retry(2U, names[i], NULL, 0U, &result),
+		zassert_equal(kfsw_command_invoke_remote_retry(2U, names[i], &pin, 1U, &result),
 			      -ETIMEDOUT);
 		zassert_equal(executions, 1U);
 		zassert_equal(result.status, KFSW_COMMAND_OUTCOME_UNKNOWN);
@@ -349,7 +356,7 @@ ZTEST(command_client, test_prepare_retries_then_reports_accepted_with_identity)
 {
 	struct kfsw_command_result result;
 	lose_prepares = 2U;
-	zassert_ok(kfsw_command_invoke_remote_retry(2U, "reboot", NULL, 0U, &result));
+	zassert_ok(kfsw_command_invoke_remote_retry(2U, "reboot", &pin, 1U, &result));
 	zassert_equal(prepares, 3U);
 	zassert_equal(executions, 1U);
 	zassert_equal(result.status, KFSW_COMMAND_ACCEPTED);
@@ -360,7 +367,7 @@ ZTEST(command_client, test_pre_send_failure_does_not_claim_unknown_effect)
 {
 	struct kfsw_command_result result;
 	fail_connect = true;
-	zassert_equal(kfsw_command_invoke_remote(2U, "reboot", NULL, 0U, &result), -ECONNREFUSED);
+	zassert_equal(kfsw_command_invoke_remote(2U, "reboot", &pin, 1U, &result), -ECONNREFUSED);
 	zassert_equal(executions, 0U);
 	zassert_equal(result.status, KFSW_COMMAND_UNAVAILABLE);
 }
@@ -369,7 +376,7 @@ ZTEST(command_client, test_legacy_lost_reboot_reply_is_unknown)
 {
 	struct kfsw_command_result result;
 	lose_execution = true;
-	zassert_equal(kfsw_command_invoke_remote(2U, "reboot", NULL, 0U, &result), -ETIMEDOUT);
+	zassert_equal(kfsw_command_invoke_remote(2U, "reboot", &pin, 1U, &result), -ETIMEDOUT);
 	zassert_equal(executions, 1U);
 	zassert_equal(result.status, KFSW_COMMAND_OUTCOME_UNKNOWN);
 	zassert_equal(result.ticket, 0U);
@@ -382,7 +389,7 @@ ZTEST(command_client, test_completed_failed_and_unknown_responses_are_preserved)
 	for (size_t i = 0U; i < ARRAY_SIZE(statuses); i++) {
 		struct kfsw_command_result result;
 		response_status = statuses[i];
-		zassert_ok(kfsw_command_invoke_remote_retry(2U, "activate", NULL, 0U, &result));
+		zassert_ok(kfsw_command_invoke_remote_retry(2U, "activate", &pin, 1U, &result));
 		zassert_equal(result.status, statuses[i]);
 	}
 	zassert_equal(executions, 3U);

@@ -297,18 +297,15 @@ class CommandTickets(unittest.TestCase):
         self.assertEqual(board.get('CONFIG_KFSW_COMMAND_RETRY'), 'n')
 
 
-class AuthorityIsolation(unittest.TestCase):
-    def test_node_17_is_only_trusted_by_can_bench(self):
-        fragment = REPO / 'tests/hil/fwu/can-authority.conf'
-        self.assertEqual(fragment.read_text().strip(),
-                         'CONFIG_KFSW_AUTHORITY_ACTIVATION="shell,ground@CAN,ground@KISS,ground@ZMQ,obc@CAN,17@CAN"')
-        script = (REPO / 'tests/hil/fwu/can-images.sh').read_text()
-        self.assertIn('flight_conf="$flight_conf;$fixtures/can-authority.conf"', script)
-        for path in (REPO / 'config/profiles').glob('*.conf'):
-            self.assertNotIn('17@', path.read_text(), str(path))
-        services = REPO.parent / 'kfsw-services'
-        for path in services.glob('Kconfig*'):
-            self.assertNotIn('17@', path.read_text(), str(path))
+class NodeListTest(unittest.TestCase):
+    def test_no_build_option_trusts_a_node_number(self):
+        kconfig = '\n'.join(path.read_text() for path in
+                            sorted((REPO.parent / 'kfsw-services').glob('Kconfig*')))
+        self.assertIn('config KFSW_NODE_PIN', kconfig)
+        paths = [*(REPO / 'config').rglob('*.conf'), *(REPO / 'app').rglob('*.conf'),
+                 *(REPO / 'tests').rglob('*.conf')]
+        for name, text in [('Kconfig', kconfig)] + [(str(p), p.read_text()) for p in paths]:
+            self.assertNotIn('KFSW_AUTHORITY_', text, name)
 
 
 if __name__ == '__main__':

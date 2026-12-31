@@ -843,7 +843,7 @@ requests and incoming PULL responses that update cached peer values. Each
 drop increments `param_requests_dropped` without a reply, value change or
 autosave. Unsigned PULL, PULL_ALL and descriptor requests still work.
 libcsp discards invalid tags before the callback. Signed writes still
-undergo parameter validation and any required activation authority checks.
+undergo parameter validation and the check of the PIN where one is needed.
 
 Remote reads retry only `-ETIMEDOUT`, with at most three total read attempts
 inside the caller's original deadline, including mutex waits. The default
@@ -1193,15 +1193,18 @@ valid through EOF. Arithmetic overflow and ranges over
 `CONFIG_KFSW_FTP_MAX_RANGE_BYTES` are refused. The **PROVISIONAL** default
 maximum is **1048576 bytes (1 MiB)**.
 
-`ftp put <node> <local> <remote> [gap_ms]` adds the same pacing to uploads.
+`ftp put <node> <local> <remote> [gap_ms] [pin]` adds the same pacing to uploads.
 The sender sleeps before every DATA block, including the first; zero adds no
 delay. The **PROVISIONAL** maximum gap is **250 ms**, configured by
 `CONFIG_KFSW_FTP_MAX_GAP_MS` (build-time range 0..500 ms). This is an inter-block
 gap, not a byte-rate guarantee: block size, storage and link delays affect the
 observed rate. At the standard 192-byte block size, 250 ms limits file payload
 to at most 768 bytes/s. Link/RDP retransmission traffic is additional. Pacing
-applies per transfer, in both directions. Firmware uploads still pass the B041
-activation authority checks before opening the slot and again before activation.
+applies per transfer, in both directions. A firmware
+upload ends with the PIN of the node, for example
+`ftp put 2 /build/zephyr.signed.bin /firmware.bin 1234`; a last argument of four
+characters is always the PIN. It is checked before the slot is opened and again
+before activation. An upload of any other file is refused if it carries one.
 
 `ftp status [node] <client|server>` reads the latest transfer on that side:
 request ID, active/idle, bytes done/total, average bytes/s and last negative
@@ -1233,13 +1236,16 @@ opcodes 1..17, field numbers and PARAM offsets are unchanged. New opcodes:
 | 20 | Transfer status request |
 | 21 | Transfer status response |
 
-Extended GET/PUT carry exactly 12 data bytes: BE32 gap in ms at payload offset
+Extended GET/PUT carry 12 data bytes: BE32 gap in ms at payload offset
 0, BE32 source offset at 4, BE32 range length at 8. Flag bit 0 retains resume;
 new bit 1 selects a GET range. Range and resume cannot be combined. Without
 range, source offset and length must both be zero. Range header offset, size
 and CRC must be zero. Replies and DATA retain opcodes 9..15; range GET_INFO
-carries range length, range CRC and zero offset. Extended PUT follows the
-original firmware/ordinary-file dispatch and authority policy.
+carries range length, range CRC and zero offset. A firmware
+upload is an extended PUT with 16 data bytes: the same 12, then the PIN as four
+ASCII digits. A PUT to the firmware path without it gets status 15 (denied). A
+node from v1.2.5 or earlier answers the longer request with status 1 (invalid
+request), and one without opcode 19 with status 9 (unsupported).
 
 Status requests have no path/data and all header payload fields zero; flags
 select 0=client or 1=server. Responses echo the query request ID, set flag bit 0
@@ -1341,79 +1347,75 @@ The CSP adapter supplies the actual ingress interface, source node and verified
 packet-HMAC flag. Packet authentication, the source address, debug-shell access
 and mission authority are separate facts. GCM radio protection does not set the
 command authentication flag. `CONFIG_KFSW_CSP_HMAC_REQUIRE` applies
-independently of ingress allowlists. The command service enforces it on its
+independently of the PIN. The command service enforces it on its
 socket and [PARAM](#remote-parameters) checks it in the value callback.
 
 ### Authority for irreversible commands
 
-Definitions with `KFSW_COMMAND_FLAG_IRREVERSIBLE` require authority before their
-handler runs. Their `authority` field selects reboot, image activation, table
-adoption or the default irreversible class. This also covers future irreversible
-registry commands.
+Another node may do a protected action when its request carries the PIN of the
+target, `CONFIG_KFSW_NODE_PIN`. The sender's node number and link do not matter,
+and no node is on a list. There is no session either: every request carries it.
 
-Two rules exist: the PIN of the node, or an allowlist.
+| Protected action | Where the PIN goes |
+| --- | --- |
+| `reboot`, `golden_enter`, `clock_set` | First argument of the command |
+| Remote write of a parameter with mode letter `a` | After the libparam queue |
+| Upload to `/firmware.bin` over FTP | After the options of the extended PUT |
+| FWU-lite activation and Golden replacement | Payload of the request |
 
-**PIN.** Reboot, golden enter, FWU-lite START_FLASHING and Golden replacement need
-the target's PIN, `CONFIG_KFSW_NODE_PIN`: four digits, `1234` by default for
-testing, fixed in the build, which refuses `0000`. A request without a PIN is refused. Any node on any CSP link may quote it, directly or through the OBC, and
-so may the debug shell. Local procedures are refused even with the right PIN. The
-PIN travels in clear and has 10000 values, and wrong tries are counted but not
+The PIN has four digits, `1234` by default for testing, and is fixed in the
+build, which refuses `0000`. A request with no PIN, a short one or a wrong one is
+refused. Local procedures and limits actions are refused even with the right PIN.
+It travels in clear and has 10000 values, and wrong tries are counted but not
 slowed down, so it stops mistakes and not an attacker on the link.
-`KFSW_GOLDEN_UPDATE=n` locks Golden whatever the PIN. A registry command asks for
-the PIN with `KFSW_COMMAND_FLAG_PIN`; it is then the first argument.
+`KFSW_GOLDEN_UPDATE=n` locks Golden whatever the PIN.
+
+Definitions with `KFSW_COMMAND_FLAG_IRREVERSIBLE` also need
+`KFSW_COMMAND_FLAG_PIN`, and the registry refuses one without it. Their
+`authority` field names the kind of action in the refusal record.
+
+A person at the debug shell of the node needs the PIN only to reboot it or enter
+Golden. Shell FWU finish, table load and revert, `csp clock set` and local
+parameter writes take none; procedures and capture shells cannot run the first
+three. Uploading a table file over FTP does not adopt it. The libcsp reboot
+service is not bound by this composition.
+
+The shell replaces a typed PIN with stars in its history. The PIN is still
+visible on the terminal while it is typed, and in anything that records it.
+
+#### Protected parameter writes
+
+These are `boot_confirmed`, `boot_attempts_left`, `boot_attempts_max`,
+`gndwdt_enabled`, `ground_wtd_timeout` and `limits_enabled`. The write is a
+normal libparam PUSH with flag `0x10` in its second byte and the PIN as four
+ASCII digits at the end of the packet, after the hardware ID if there is one.
+Writes of other parameters, and all reads, keep the libparam format.
+
+| Sender | Target | Protected write |
+| --- | --- | --- |
+| Sends the PIN | Checks the PIN | Applied if it is right, else answered `denied` |
+| Sends no PIN | Checks the PIN | Answered `denied` |
+| Sends the PIN | v1.2.5 or earlier | Nothing applied: `denied`, or no answer from a node that trusts the sender |
+| Sends no PIN | v1.2.5 or earlier | Decided by the node list of the target |
+
+#### Clock writes
+
+A standard CMP clock request cannot carry a PIN, so a write is dropped without an
+answer, counted and logged. Reads stay open. `csp clock <node> sync <pin>` sends
+the time as the command `clock_set` instead. Without the PIN,
+`csp clock <node> sync` still sends the CMP request, for nodes that are not K-FSW or are older.
 
 The log names a scheduled command that takes a PIN, or that this node does not
 know, without its arguments. The schedule and `limits.txt` keep the whole line,
 so a PIN written there can be read by whoever can read those files.
 
-**Allowlist.** The rest is decided by node and link: standard FTP firmware activation,
-remote writes of parameters that need activation authority, remote clock writes,
-shell FWU finish and shell table load/revert. An ordinary FTP file upload does not adopt
-a table. The libcsp reboot service is not bound by this composition.
-
-Each class has a build-time allowlist:
-
-| Kconfig symbol | Effect |
-| --- | --- |
-| `KFSW_AUTHORITY_ACTIVATION` | FWU swap over FTP or the shell, and protected parameters |
-| `KFSW_AUTHORITY_TABLE` | Adoption of uploaded parameter tables |
-| `KFSW_AUTHORITY_IRREVERSIBLE` | Other irreversible registry commands |
-
-All default to `shell,ground@CAN,ground@KISS,ground@ZMQ,obc@CAN`.
-`ground` resolves to `KFSW_AUTHORITY_GROUND_NODE`; `obc` resolves to
-`KFSW_AUTHORITY_OBC_NODE`. The node defaults **16 (ground)** and **1 (OBC)** and
-the ground link names **CAN, KISS and ZMQ** are **PROVISIONAL**. Mission profiles
-must set the actual nodes and ingress names. The other reference ground nodes,
-`kfsw-gnd-can` (17) and `kfsw-ops` (19), are not on the list; @ref ground says
-what that means for an operator. OBC authority is CAN only.
-Unknown ingress, wrong node, wrong link, CSP LOOP, local service calls and
-procedures are refused by default. A call from the actual UART debug-shell instance supplies explicit
-shell provenance. Synthetic remote-execution/capture shells do not; node zero or a local procedure does not acquire shell access.
-
-Rules are comma-separated, without spaces: `shell`, `ground@INTERFACE`,
-`obc@INTERFACE` or a decimal `NODE@INTERFACE`. Names match the incoming interface
-exactly, independently of outgoing routes. The bound is eight rules, 159 bytes
-per class and 15 bytes per interface name. An empty list denies the class.
-Malformed rules deny the whole class; oversized strings fail the build.
-
-A bench exception must be built into an explicit profile, for example:
-
-```kconfig
-CONFIG_KFSW_AUTHORITY_ACTIVATION="shell,30@LOOP"
-```
-
-This replaces the activation defaults. There is no PARAM, command or other runtime
-policy override. A shared HMAC key proves possession of that key, not ownership
-of the source-node address; the deployment must protect its trusted links and
-nodes accordingly.
-
 Every authority refusal increments `28:0x1c` (`cmd_auth_refused`, read-only u32,
 modulo 2^32 since boot), emits command event 4 when events are enabled, and writes
 a warning log with class, command ID, node and ingress. The counter includes
-non-registry activation/table checks and ticket PREPARE refusals. It is separate
+non-registry checks and ticket PREPARE refusals. It is separate
 from dispatch-only outcome counters. Event 4 carries command ID and node as
 big-endian u16, DENIED at byte 4, class at 5 (other/reboot/activation/table =
-0/1/2/3, wrong PINs included), provenance flags at 6 (CSP/HMAC/shell = bits 0/1/2), then nine bytes of
+0/1/2/3, clock writes are other), provenance flags at 6 (CSP/HMAC/shell = bits 0/1/2), then nine bytes of
 the ingress name, truncated or zero padded. Non-registry operations use command
 ID zero. Existing PARAM offsets are unchanged.
 
@@ -1435,7 +1437,7 @@ final status, whether or not a handler ran.
 | `cmd_rejected` | DENIED outcomes since boot; wraps at 2^32 |
 | `cmd_registered` | Commands in the frozen registry |
 | `cmd_timeout_ms` | Timeout for new remote invocations |
-| `cmd_auth_refused` | Ingress authority refusals, including non-registry operations |
+| `cmd_auth_refused` | Protected actions refused since boot; wraps at 2^32 |
 
 ### Ticketed retries
 
@@ -1472,8 +1474,8 @@ The client reports `-EINPROGRESS` on that response or a lost activation reply,
 with no activation resend. Its warning log carries the request, transfer and
 generation. A successful activation response means accepted preparation; check
 image and boot feedback for completion. Standard FTP firmware PUT also reports
-`-EINPROGRESS` if its final receipt is lost. FTP wire status 15 means authority
-denied. Uploading the same image again is a new operation, not reconciliation.
+`-EINPROGRESS` if its final receipt is lost. FTP wire status 15 means that the
+PIN is missing or wrong. Uploading the same image again is a new operation, not reconciliation.
 
 The node keeps `CONFIG_KFSW_COMMAND_RETRY_SLOTS` tickets (8) for
 `CONFIG_KFSW_COMMAND_RETRY_WINDOW_MS` (60000) by default. A new call gets BUSY
@@ -1938,7 +1940,7 @@ Table 35 exposes:
 | `gndwdt_running` | r | Whether the service was started |
 
 Set the timeout with `param set ground_wtd_timeout 86400` locally or
-`param set 2 ground_wtd_timeout 86400` remotely. The timeout keeps wire ID
+`param set 2 ground_wtd_timeout 86400 <pin>` remotely. The timeout keeps wire ID
 `35:0x04`. The older name `gndwdt_timeout_s` is not accepted. The countdown uses
 `35:0x18`.
 

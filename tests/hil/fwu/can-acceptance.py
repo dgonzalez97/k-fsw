@@ -229,7 +229,7 @@ def define_remote_report(board, interface=None, attempts=3):
     raise RuntimeError(f"Expected 'defines 2 values', received:\n{reply}")
 
 
-def interruptions(board, ground, image, output):
+def interruptions(board, ground, image, output, pin="1234"):
     revision = bench.remote_revision(ground)
     bench.read_slot(ground, 1, "/original.bin")
     limit = boot_attempts_max(board)
@@ -239,7 +239,7 @@ def interruptions(board, ground, image, output):
             board.run("mcuboot", "confirmed: 1")
             board.run(f"golden attempts {limit}", f"attempts left: {limit} of {limit}")
             board.run(f"hil cut {operation} {count}", "Reset armed:")
-            command = (f"ftp put {bench.FLIGHT} /candidate.bin /firmware.bin" if protocol == "ftp"
+            command = (f"ftp put {bench.FLIGHT} /candidate.bin /firmware.bin {pin}" if protocol == "ftp"
                        else f"fwu_lite send {bench.FLIGHT} {image}")
             reply = ground.run(command, timeout=600)
             board.wait_for("@HIL_CUT ", timeout=30)
@@ -391,6 +391,7 @@ def main():
     parser.add_argument("--interface", default="can0")
     parser.add_argument("--seconds", type=int, default=3600)
     parser.add_argument("--interruptions", action="store_true")
+    parser.add_argument("--reboot-pin", default="1234", help="PIN of the board (default: 1234)")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -444,7 +445,8 @@ def main():
                     raise RuntimeError("Running revision changed during load")
             if args.interruptions:
                 with bench.other_traffic(args.interface):
-                    interruptions(board, ground, output / "candidate.bin", output)
+                    interruptions(board, ground, output / "candidate.bin", output,
+                                  args.reboot_pin)
             board.run("csp interfaces")
             ground.run("csp interfaces")
         for name in files:

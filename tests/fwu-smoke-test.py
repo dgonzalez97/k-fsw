@@ -471,6 +471,9 @@ class FtpRequestEvidence(unittest.TestCase):
         self.stats['requests']['9']['paths'].clear()
         self.observe(opcode=19, flags=1, length=12, path=b'firmware.bin')
         self.assertEqual(smoke.check_ftp_blocks(self.stats, 9, self.size), '9')
+        # With the PIN after the options.
+        self.observe(opcode=19, flags=1, length=16, path=b'firmware.bin')
+        self.assertEqual(smoke.check_ftp_blocks(self.stats, 9, self.size), '9')
 
     def test_wrong_endpoints_do_not_provide_coverage(self):
         for field in ('source', 'destination', 'dport'):

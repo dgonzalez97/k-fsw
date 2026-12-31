@@ -695,6 +695,19 @@ ZTEST(kfsw_ftp_server, test_extended_options_are_strict_and_readonly_stays_prote
 	link_fake.request.flags |= KFSW_FTP_FLAG_RESUME;
 	serve();
 	zassert_equal(link_fake.response[0].status, KFSW_FTP_STATUS_INVALID_REQUEST);
+	/* A PIN belongs to a firmware upload: not to a download or another file. */
+	given_range(0, 1, 0);
+	link_fake.request.data_size = KFSW_FTP_OPTIONS_PIN_SIZE;
+	serve();
+	zassert_equal(link_fake.response[0].status, KFSW_FTP_STATUS_INVALID_REQUEST);
+	for (uint16_t extra = 1U; extra <= KFSW_AUTHORITY_PIN_SIZE + 1U; extra++) {
+		given_request(KFSW_FTP_OP_PUT_EXT_REQUEST, "/plain.bin");
+		link_fake.request.data = link_fake.data;
+		link_fake.request.data_size = KFSW_FTP_OPTIONS_SIZE + extra;
+		serve();
+		zassert_equal(link_fake.response[0].opcode, KFSW_FTP_OP_PUT_RESULT);
+		zassert_equal(link_fake.response[0].status, KFSW_FTP_STATUS_INVALID_REQUEST);
+	}
 	given_request(KFSW_FTP_OP_PUT_EXT_REQUEST, "/hk/refuse");
 	link_fake.request.data = link_fake.data;
 	link_fake.request.data_size = KFSW_FTP_OPTIONS_SIZE;

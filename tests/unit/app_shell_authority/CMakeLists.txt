@@ -13,7 +13,7 @@ list(APPEND ZEPHYR_EXTRA_MODULES
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(kfsw_app_shell_authority_tests LANGUAGES C)
 
-target_sources(app PRIVATE src/main.c)
+target_sources(app PRIVATE src/main.c "${KFSW_WORKSPACE_ROOT}/k-fsw/app/src/shell/shell_pin.c")
 target_link_libraries(app PRIVATE kfsw::services)
 
 target_include_directories(app PRIVATE "${KFSW_WORKSPACE_ROOT}/k-fsw/app/src/shell")

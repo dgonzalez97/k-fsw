@@ -251,10 +251,17 @@ static int late_handler(const struct kfsw_command_arg *args, size_t count,
 	return -ETIME;
 }
 
+static const enum kfsw_command_type pin_types[] = {KFSW_COMMAND_TYPE_TEXT};
+
 static const struct kfsw_command_definition definitions[] = {
 	{.id = 1, .name = "count", .handler = handler},
 	{.id = 2, .name = "accept", .handler = accepting_handler},
-	{.id = 3, .name = "restart", .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE, .handler = handler},
+	{.id = 3,
+	 .name = "restart",
+	 .flags = KFSW_COMMAND_FLAG_IRREVERSIBLE | KFSW_COMMAND_FLAG_PIN,
+	 .arg_count = 1U,
+	 .arg_types = pin_types,
+	 .handler = handler},
 	{.id = 4, .name = "block", .handler = blocking_handler},
 	{.id = 5, .name = "late", .handler = late_handler},
 };
@@ -924,7 +931,7 @@ ZTEST(fbo_schedule, test_an_irreversible_command_for_this_node_is_refused_when_a
 {
 	uint16_t index = UINT16_MAX;
 
-	zassert_equal(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0U, "restart", &index),
+	zassert_equal(kfsw_fbo_schedule_add(KFSW_FBO_TIME_RELATIVE, 10, 0U, "restart 1234", &index),
 		      -EPERM, "authority would refuse this entry when it came due");
 	zassert_equal(read_status().entries, 0U, "a refused entry took a slot");
 }

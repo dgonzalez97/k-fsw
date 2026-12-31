@@ -16,6 +16,7 @@
 
 #include "shell_command.h"
 #endif
+#include "shell_pin.h"
 #include "shell_remote.h"
 
 /* libcsp's own timeout code, as the ping and identity exchanges return it. */
@@ -328,7 +329,33 @@ static int cmd_csp_reboot(const struct shell *sh, size_t argc, char **argv)
 }
 #endif
 
-/* Read or set a clock. Both use the same exchange. */
+/* The CSP clock request has no room for a pin, so the time goes as a command. */
+static int sync_with_pin(const struct shell *sh, const char *node_text, char *pin,
+			 const struct kfsw_csp_clock *mine)
+{
+#if CONFIG_KFSW_COMMAND
+	char seconds[11];
+	char nanoseconds[11];
+	char *arguments[] = {pin, seconds, nanoseconds};
+	uint16_t node;
+	int result = kfsw_shell_parse_node(sh, node_text, &node);
+
+	if (result != 0) {
+		return result;
+	}
+	(void)snprintf(seconds, sizeof(seconds), "%" PRId32, mine->seconds);
+	(void)snprintf(nanoseconds, sizeof(nanoseconds), "%" PRIu32, mine->nanoseconds);
+	return kfsw_shell_run_command(sh, node, "clock_set", ARRAY_SIZE(arguments), arguments);
+#else
+	ARG_UNUSED(node_text);
+	ARG_UNUSED(pin);
+	ARG_UNUSED(mine);
+	shell_error(sh, "A pin needs CONFIG_KFSW_COMMAND");
+	return -ENOTSUP;
+#endif
+}
+
+/* Read or set a clock. */
 static int cmd_csp_clock(const struct shell *sh, size_t argc, char **argv)
 {
 	struct kfsw_csp_clock clock = {0};
@@ -379,15 +406,29 @@ static int cmd_csp_clock(const struct shell *sh, size_t argc, char **argv)
 	if ((argc > 2U) && (strcmp(argv[2], "sync") == 0)) {
 		struct kfsw_csp_clock mine = {0};
 
+		if (argc > 3U) {
+			result = kfsw_shell_take_pin(sh, KFSW_AUTHORITY_IRREVERSIBLE, argv[3]);
+			if (result != 0) {
+				return result;
+			}
+		}
+
 		kfsw_csp_clock_get(&mine);
 		if (!kfsw_csp_clock_is_set(&mine)) {
 			shell_error(sh, "This node's clock is not set; nothing to hand over");
 			return -EINVAL;
 		}
+		if (argc > 3U) {
+			return sync_with_pin(sh, argv[1], argv[3], &mine);
+		}
+		/* The standard CSP request, for a node that is not K-FSW or is older. */
 		clock = mine;
 		result = kfsw_csp_clock_write((uint16_t)node, KFSW_CSP_PING_TIMEOUT_MS, &clock);
 		if (result != 0) {
-			shell_error(sh, "clock node=%lu: %d", node, result);
+			shell_error(sh,
+				    "clock node=%lu: %d; a K-FSW node needs its pin: "
+				    "csp clock %lu sync <pin>",
+				    node, result, node);
 			return result;
 		}
 		/* Print what the node read back after the write. */
@@ -408,8 +449,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(csp_commands,
 	SHELL_CMD_ARG(ifstat, NULL, "Read remote counters: ifstat <node> <interface>",
 		      cmd_csp_ifstat, 3, 0),
 	SHELL_CMD_ARG(clock, NULL,
-		      "Time: clock [set <utc>|<node> [sync]]",
-		      cmd_csp_clock, 1, 2),
+		      "Time: clock [set <utc>|<node> [sync [pin]]]",
+		      cmd_csp_clock, 1, 3),
 	SHELL_CMD_ARG(counters, NULL, "Show libcsp error counters: counters [clear]",
 		      cmd_csp_counters, 1, 1),
 	SHELL_CMD_ARG(debug, NULL, "Trace packets in and out: debug [on|off]", cmd_csp_debug, 1,

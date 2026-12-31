@@ -84,9 +84,6 @@ def build_nodes(work, protocol, version, env, default_ground, interrupted=False)
         if name != 'kfsw-ops' or not default_ground:
             settings.update(KFSW_EXTRA_KCONFIG=common,
                             KFSW_EXTRA_OVERLAY=str(REPO / 'tests/support/fwu-native.overlay'))
-        if name == 'kfsw-gnd-uhf':
-            # This fixture uploads from node 19 through the target's KISS ingress.
-            settings['KFSW_EXTRA_KCONFIG'] += '\nCONFIG_KFSW_AUTHORITY_ACTIVATION="19@KISS"'
         if interrupted and name == 'kfsw-gnd-uhf':
             probes = (REPO / 'tests/hil/fwu/probes.conf').read_text()
             settings['KFSW_EXTRA_KCONFIG'] += '\n' + probes + '\nCONFIG_KFSW_FWU_STREAM_BUFFER_SIZE=512'
@@ -308,7 +305,7 @@ def interrupt_upload(source, target, protocol, path, boundary, geometry, baselin
         source.command('param set fwu_lite_timeout_ms 2000', r'fwu_lite_timeout_ms = 2000\b')
     target.command(f'hil cut {operation} {count}', rf'Reset armed: {operation} after {count}\b')
     target_offset = len(target.log.read_text())
-    command = ('ftp put 16 /build/image.bin firmware.bin' if protocol == 'ftp'
+    command = ('ftp put 16 /build/image.bin firmware.bin 1234' if protocol == 'ftp'
                else f'fwu_lite send 16 {path}')
     sender_offset = source.send(command)
 
@@ -569,7 +566,12 @@ def main():
                 target.command('fwu_lite status', r'state: ready')
             else:
                 progress = []
-                source.command('ftp put 16 /build/image.bin firmware.bin',
+                # Node 19 is on no list; the PIN of node 16 decides.
+                for refused in ('', ' 4321'):
+                    source.command('ftp put 16 /build/image.bin firmware.bin' + refused,
+                                   r'FTP put 16 firmware.bin: pin missing or wrong')
+                target.command('fwu status', r'state: idle')
+                source.command('ftp put 16 /build/image.bin firmware.bin 1234',
                                r'FTP put 16 /build/image.bin -> firmware.bin: PASS', timeout=600)
                 completed_ftp = completed_ftp_request(source, len(image))
                 target.command('fwu status', r'state: ready')

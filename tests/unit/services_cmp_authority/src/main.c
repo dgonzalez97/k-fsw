@@ -123,28 +123,26 @@ ZTEST(cmp_authority, test_route_writes_are_refused_including_loopback)
 	zassert_equal(route->via, CSP_NO_VIA_ADDRESS);
 }
 
-ZTEST(cmp_authority, test_clock_write_uses_source_and_actual_ingress)
+/* A CMP clock write has no field for the PIN. The command clock_set has one. */
+ZTEST(cmp_authority, test_clock_write_is_refused_from_every_node_and_link)
 {
-	const struct {
-		uint16_t node;
-		const char *interface;
-		bool allowed;
-	} cases[] = {{16, "CAN", true},   {16, "KISS", true},     {16, "ZMQ", true},
-		     {1, "CAN", true},    {1, "KISS", false},     {42, "CAN", false},
-		     {16, "LOOP", false}, {16, "UNKNOWN", false}, {16, NULL, false}};
+	const uint16_t nodes[] = {16, 1, 42, CONFIG_KFSW_CSP_ADDRESS};
+	const char *const interfaces[] = {"CAN", "KISS", "ZMQ", "LOOP", NULL};
 	struct csp_cmp_clock_msg message = {.type = CSP_CMP_REQUEST, .code = CSP_CMP_CLOCK};
+	uint32_t refused = kfsw_authority_refusals();
+	unsigned int before = writes;
+	int64_t old = seconds;
 
-	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
-		uint32_t value = 1900000000U + i;
-		unsigned int before = writes;
-		int64_t old = seconds;
-		bool allowed = cases[i].allowed && !IS_ENABLED(NO_POLICY);
-
-		sys_put_be32(value, (uint8_t *)&message.clock.tv_sec);
-		exchange(cases[i].node, cases[i].interface, &message, sizeof(message), allowed);
-		zassert_equal(writes, before + allowed);
-		zassert_equal(seconds, allowed ? value : old);
+	sys_put_be32(1900000000U, (uint8_t *)&message.clock.tv_sec);
+	for (size_t n = 0; n < ARRAY_SIZE(nodes); n++) {
+		for (size_t i = 0; i < ARRAY_SIZE(interfaces); i++) {
+			exchange(nodes[n], interfaces[i], &message, sizeof(message), false);
+		}
 	}
+	zassert_equal(writes, before);
+	zassert_equal(seconds, old);
+	zassert_equal(kfsw_authority_refusals() - refused,
+		      NO_POLICY ? 0U : ARRAY_SIZE(nodes) * ARRAY_SIZE(interfaces));
 }
 
 ZTEST(cmp_authority, test_clock_reads_and_local_setters_stay_open)
@@ -177,9 +175,6 @@ ZTEST(cmp_authority, test_malformed_management_requests_have_no_effect)
 	sys_put_be32(INT32_MAX + 1U, (uint8_t *)&message.clock.tv_sec);
 	exchange(16, "CAN", &message, sizeof(message), false);
 	zassert_equal(writes, before);
-	sys_put_be32(INT32_MAX, (uint8_t *)&message.clock.tv_sec);
-	exchange(16, "CAN", &message, sizeof(message), !NO_POLICY);
-	zassert_equal(writes, before + !NO_POLICY);
 }
 
 ZTEST(cmp_authority, test_local_clock_rejects_bad_times_and_reports_set_errors)

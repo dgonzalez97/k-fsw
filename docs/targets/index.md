@@ -87,7 +87,7 @@ Configure each node's CSP address separately. Start a reachable `zmqproxy`;
 the **PROVISIONAL** endpoints are `127.0.0.1:6000` for node TX and
 `127.0.0.1:7000` for node RX. Override `KFSW_CSP_ZMQ_HOST` and the two
 `KFSW_CSP_ZMQ_PROXY_*_PORT` options for a remote proxy. The profile uses
-`0/0 ZMQ`; persistent routes and ingress authority use that same name.
+`0/0 ZMQ`; persistent routes and refusal records use that same name.
 See the Linux ZMQ section of @ref communications for configuration and the
 hosted two-node smoke. The ordinary Linux composition keeps UART/KISS.
 

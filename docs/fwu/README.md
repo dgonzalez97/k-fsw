@@ -228,10 +228,10 @@ replacement, automatic confirmation and stable-run budget refill. If storage
 mount fails, FTP is unavailable; lite, parameters and commands still start.
 Unknown media is refused without formatting it.
 
-From an authorized ground node with a matching return route:
+From any ground node with a matching return route, with the PIN of the board last:
 
 ```text
-ftp put 3 /build/zephyr.signed.bin /firmware.bin
+ftp put 3 /build/zephyr.signed.bin /firmware.bin 1234
 ftp get 3 /boot/firmware_1.bin /build/readback.bin
 ```
 
@@ -317,8 +317,11 @@ before booting it.
 Place `zephyr.signed.bin` in the sending node's filesystem, then run:
 
 ```text
-ftp put 2 /build/zephyr.signed.bin /firmware.bin
+ftp put 2 /build/zephyr.signed.bin /firmware.bin 1234
 ```
+
+The last argument is the PIN of the receiving node. Leave it out only for a node
+from v1.2.5 or earlier, which accepts uploads from node 16.
 
 `/firmware.bin` is the reserved upload path
 (`CONFIG_KFSW_FTP_FIRMWARE_PATH`). It writes the secondary slot directly.
@@ -343,12 +346,11 @@ mcuboot
 
 Check the running version over the link with `csp ident 2`. A completed upload
 does not prove that the candidate booted. Check node health and read back the
-previous image before accepting the candidate. Confirm it through the boot table
-from ground node 16, `kfsw-gnd-uhf`. The node refuses this write from any other
-ground node unless its build allows it (@ref ground):
+previous image before accepting the candidate. Confirm it through the boot table,
+with the PIN of the node:
 
 ```text
-param set 2 boot_confirmed 1
+param set 2 boot_confirmed 1 1234
 param get 2 boot_attempts
 ```
 
@@ -559,13 +561,10 @@ sudo ip link set can0 txqueuelen 1000
    started. Do not go on to step 7. Read the log for the cause, then repeat from
    step 4.
 
-7. Confirm the application. The flight build has to allow the ground node to do
-   this: node 17, `kfsw-gnd-can`, needs `17@CAN` in
-   `CONFIG_KFSW_AUTHORITY_ACTIVATION`, as in `tests/hil/fwu/can-authority.conf`.
-   Without it the write is refused with `activation authority`.
+7. Confirm the application, with the PIN of the node.
 
    ```text
-   param set <node> boot_confirmed 1
+   param set <node> boot_confirmed 1 <pin>
    param get <node> boot_attempts
    ```
 

@@ -11,6 +11,7 @@
 #include <kfsw/services/command.h>
 
 #include "shell_command.h"
+#include "shell_pin.h"
 #if CONFIG_KFSW_COMMAND_CSP
 #include "shell_remote.h"
 #endif
@@ -141,11 +142,14 @@ int kfsw_shell_run_command(const struct shell *sh, uint16_t node, const char *na
 		shell_error(sh, "%s is not in this build", name);
 		return -ENOENT;
 	}
+	if (((info.flags & KFSW_COMMAND_FLAG_PIN) != 0U) && (argc > 0U)) {
+		kfsw_shell_forget_pin(sh, argv[0]);
+	}
 	const struct kfsw_command_source source = kfsw_shell_source(sh);
 	if (node != KFSW_SHELL_THIS_NODE && !source.shell &&
 	    (info.flags & KFSW_COMMAND_FLAG_IRREVERSIBLE) != 0U) {
-		(void)kfsw_authority_check(info.authority, info.id, &source);
-		shell_error(sh, "ingress authority refused");
+		(void)kfsw_authority_check_shell(info.authority, info.id, &source);
+		shell_error(sh, "only the debug shell may send this");
 		return -EACCES;
 	}
 	if (argc != info.arg_count) {

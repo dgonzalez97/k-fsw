@@ -22,10 +22,35 @@ def check(pair):
     flight('param get limits_interval_ms', 'limits_interval_ms = 8000')
     print('  [ok] remote PARAM write and fresh read agree with the serving node')
 
-    ground('param set 1 ground_wtd_timeout 8000',
-           'param set: node 1 refused write (activation authority)')
-    flight('param get ground_wtd_timeout', 'ground_wtd_timeout = 86400')
-    print('  [ok] node 19 has no activation authority, so the watchdog timeout stays')
+    for name, value, before in (('ground_wtd_timeout', 8000, 86400), ('gndwdt_enabled', 0, None),
+                                ('limits_enabled', 0, 1)):
+        ground(f'param set 1 {name} {value}',
+               f'param set: {name} is protected; end the line with the pin of node 1')
+        ground(f'param set 1 {name} {value} 4321',
+               'param set: node 1 refused write (wrong pin)')
+        ground(f'param set 1 {name} {value} 123', 'a pin has 4 digits')
+        if before is not None:
+            flight(f'param get {name}', f'{name} = {before}')
+        ground(f'param set 1 {name} {value} 1234', f'1:{name} = {value}')
+        flight(f'param get {name}', f'{name} = {value}')
+    ground('param set 1 limits_enabled 1 1234', '1:limits_enabled = 1')
+    print('  [ok] node 19 writes protected parameters with the pin and not without it')
+
+    # A pin after an ordinary write changes nothing.
+    ground('param set 1 limits_interval_ms 8000 1234', '1:limits_interval_ms = 8000')
+
+    assert '2030-03-17' in ground('csp clock set 1900000000', 'clock: ')
+    ground('csp clock 1 sync', 'a K-FSW node needs its pin: csp clock 1 sync <pin>')
+    ground('csp clock 1 sync 4321', 'clock_set: denied, wrong pin')
+    before = flight('csp clock', 'clock: ')
+    assert '2030-03-17' not in before, 'a refused clock write was applied'
+    ground('csp clock 1 sync 1234', 'outcome: completed')
+    assert '2030-03-17' in flight('csp clock', 'clock: '), 'the clock was not set'
+    print('  [ok] the clock is set over CSP with the pin and not without it')
+
+    log = flight('log history', 'Authority refused')
+    assert '1234' not in log and '4321' not in log, 'a pin was logged'
+    print('  [ok] refusals are logged without the pin')
 
     ground('param get 1 board_node_id', '1:board_node_id = 1')
     ground('param set 1 board_node_id 7', "set: parameter 'board_node_id' is read-only")
