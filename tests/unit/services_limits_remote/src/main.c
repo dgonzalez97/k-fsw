@@ -423,6 +423,9 @@ ZTEST(limits_remote, test_unfinished_rules_resume_next_sweep)
 	zassert_true(evaluated > 0 && evaluated < 8);
 	zassert_equal(status().remote_failures - failures, evaluated);
 	unsigned int calls = __wrap_kfsw_param_remote_get_many_until_fake.call_count;
+
+	/* A rejected replacement must preserve the rules and the next node to read. */
+	zassert_equal(load("40:new > 5 1 0 count\n40:bad\n"), -EINVAL);
 	(void)kfsw_limits_sweep();
 	zassert_equal(__wrap_kfsw_param_remote_get_many_until_fake.arg0_history[calls],
 		      20U + (unsigned int)evaluated);

@@ -21,6 +21,8 @@ struct fake_uart {
 	bool rx_enabled;
 	bool wire_idle;
 	int fill_limit;
+	int largest_request;
+	bool overreport;
 	int complete_error;
 	int poll_error;
 	int rx_error;
@@ -54,6 +56,7 @@ static K_SEM_DEFINE(encoder_release, 0, 1);
 static K_THREAD_STACK_DEFINE(locker_stack, 1024);
 static struct k_thread locker_thread;
 static int interrupt_send_result;
+static bool interrupt_during_encode;
 
 static struct fake_uart *fake(const struct device *device)
 {
@@ -97,6 +100,10 @@ static int fifo_fill(const struct device *device, const uint8_t *bytes, int size
 
 	zassert_true(k_is_in_isr() || state->synchronous_tx);
 	state->fifo_fill_calls++;
+	state->largest_request = MAX(state->largest_request, size);
+	if (state->overreport) {
+		return size + 1;
+	}
 	if (count > 0) {
 		zassert_true(state->wire_length + count <= sizeof(state->wire));
 		memcpy(&state->wire[state->wire_length], bytes, (size_t)count);
@@ -236,6 +243,18 @@ static void interrupt(size_t link)
 	irq_offload(invoke_irq, &devices[link]);
 }
 
+extern void __real_csp_id_prepend(csp_packet_t *packet);
+
+/* Service the published head after the sender selected its free tail. */
+void __wrap_csp_id_prepend(csp_packet_t *packet)
+{
+	__real_csp_id_prepend(packet);
+	if (interrupt_during_encode) {
+		interrupt_during_encode = false;
+		interrupt(0);
+	}
+}
+
 static void flush_rx(size_t link)
 {
 	k_work_flush(&transports[link].rx_work, &work_sync);
@@ -314,6 +333,34 @@ ZTEST(comms_uart_irq, test_whole_frame_matches_libcsp_and_completes_only_at_idle
 	zassert_equal(atomic_get(&transports[0].completed), 1);
 	zassert_false(hardware[0].tx_enabled);
 	zassert_equal(hardware[0].poll_out_calls, 0);
+}
+
+ZTEST(comms_uart_irq, test_deep_fifo_gets_bounded_requests_and_the_entire_frame)
+{
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+	const size_t length = CSP_BUFFER_SIZE - 4U;
+
+	hardware[0].fill_limit = sizeof(hardware[0].wire);
+	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(length), 1));
+	zassert_ok(send(0, length));
+	drain(0);
+	zassert_equal(hardware[0].largest_request, 32);
+	zassert_equal(hardware[0].fifo_fill_calls, DIV_ROUND_UP(reference_length, 32U));
+	zassert_equal(hardware[0].wire_length, reference_length);
+	zassert_mem_equal(hardware[0].wire, reference, reference_length);
+	zassert_equal(atomic_get(&transports[0].completed), 1);
+}
+
+ZTEST(comms_uart_irq, test_fifo_cannot_report_more_than_the_requested_chunk)
+{
+	hardware[0].overreport = true;
+	zassert_ok(send(0, CSP_BUFFER_SIZE - 4U));
+	interrupt(0);
+	zassert_equal(hardware[0].largest_request, 32);
+	zassert_equal(atomic_get(&transports[0].failed), 1);
+	zassert_equal(atomic_get(&transports[0].last_error), -EIO);
+	zassert_false(hardware[0].tx_enabled);
 }
 
 ZTEST(comms_uart_irq, test_pl011_busy_beyond_rx_fifo_time_allows_rx_and_completion)
@@ -483,14 +530,17 @@ ZTEST(comms_uart_irq, test_encoder_contention_has_a_bounded_wait_and_other_link_
 	int64_t start = k_uptime_get();
 	int result = send(0, 8);
 	int64_t elapsed = k_uptime_get() - start;
+	int forwarded = send_from(0, 8, 0);
 
 	k_sem_give(&encoder_release);
 	zassert_ok(k_thread_join(&locker_thread, K_SECONDS(1)));
 	zassert_equal(result, CSP_ERR_TX);
+	zassert_equal(forwarded, CSP_ERR_TX);
 	zassert_true(elapsed <=
 		     k_ticks_to_ms_ceil64(
 			     k_ms_to_ticks_ceil32(CONFIG_KFSW_CSP_UART_TX_CALLER_WAIT_MS) + 1U));
-	zassert_equal(atomic_get(&transports[0].rejected), 1);
+	zassert_equal(atomic_get(&transports[0].rejected), 2);
+	zassert_equal(transports[0].count, 0U);
 	zassert_ok(send(1, 8));
 	drain(1);
 	zassert_equal(atomic_get(&transports[1].completed), 1);
@@ -527,6 +577,59 @@ ZTEST(comms_uart_irq, test_queued_frames_keep_fifo_order)
 	zassert_equal(hardware[0].wire_length, reference_length);
 	zassert_mem_equal(hardware[0].wire, reference, reference_length);
 	zassert_equal(atomic_get(&transports[0].completed), CONFIG_KFSW_CSP_UART_TX_QUEUE_DEPTH);
+}
+
+ZTEST(comms_uart_irq, test_wrapped_tail_stays_private_during_irq)
+{
+	csp_kiss_interface_data_t reference_data = {.tx_func = reference_tx};
+	csp_iface_t reference_iface = {.interface_data = &reference_data};
+	const size_t depth = ARRAY_SIZE(transports[0].frames);
+	const size_t length = CSP_BUFFER_SIZE - 4U;
+
+	hardware[0].fill_limit = 32;
+	hardware[0].wire_idle = true;
+	for (size_t i = 0; i < depth; i++) {
+		zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(i + 1U), 1));
+		zassert_ok(send(0, i + 1U));
+	}
+	/* Free slot zero and leave the next head awaiting wire completion. */
+	interrupt(0);
+	interrupt(0);
+	zassert_equal(transports[0].count, depth - 1U);
+	if (depth > 1U) {
+		interrupt(0);
+	}
+	zassert_ok(csp_kiss_tx(&reference_iface, 8, packet(length), 1));
+	interrupt_during_encode = true;
+	zassert_ok(send_from(0, length, 0));
+	zassert_false(interrupt_during_encode);
+	zassert_equal(atomic_get(&transports[0].completed), MIN(depth, 2U));
+	drain(0);
+	zassert_equal(atomic_get(&transports[0].completed), depth + 1U);
+	zassert_equal(hardware[0].wire_length, reference_length);
+	zassert_mem_equal(hardware[0].wire, reference, reference_length);
+}
+
+ZTEST(comms_uart_irq, test_fault_prevents_publication_of_another_frame)
+{
+	int free_before = csp_buffer_remaining();
+
+	zassert_ok(send(0, 8));
+	hardware[0].fill_limit = -EIO;
+	if (ARRAY_SIZE(transports[0].frames) > 1U) {
+		interrupt_during_encode = true;
+	} else {
+		/* A one-slot queue cannot start encoding while the head is active. */
+		interrupt(0);
+	}
+	zassert_equal(send(0, 8), CSP_ERR_TX);
+	zassert_false(interrupt_during_encode);
+	zassert_equal(transports[0].count, 0U);
+	zassert_equal(atomic_get(&transports[0].admitted), 1);
+	zassert_equal(atomic_get(&transports[0].failed), 1);
+	zassert_equal(atomic_get(&transports[0].rejected), 1);
+	zassert_false(hardware[0].tx_enabled);
+	zassert_equal(csp_buffer_remaining(), free_before);
 }
 
 ZTEST(comms_uart_irq, test_zero_fifo_progress_is_a_counted_error)
@@ -892,6 +995,7 @@ static void before(void *fixture)
 	reference_length = 0U;
 	received_length = 0U;
 	largest_rx_batch = 0U;
+	interrupt_during_encode = false;
 	parse_received = false;
 	decoded_packets = 0U;
 	decoded_length = 0U;
