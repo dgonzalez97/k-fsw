@@ -187,6 +187,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 12 | `journal_admission` | 0 | - | - | Read journal admission losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 13 | `journal_retention` | 0 | - | - | Read journal rotation losses. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 14 | `clock_set` | 3 | yes | pin | Set this node's clock: clock_set &lt;pin&gt; &lt;utc seconds&gt; &lt;nanoseconds&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
+| 15 | `routes_keep` | 1 | yes | pin | Keep the routes on trial: routes_keep &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 16 | `ground_wtd` | 1 | yes | - | Ground watchdog: get, or KFSWWSFK to feed over CSP. | always | `kfsw-services/src/gndwdt/gndwdt.c` |
 | 20 | `fbo_run` | 1 | yes | - | Carry out a procedure: fbo_run &lt;name&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
 | 21 | `fbo_sched_add` | 3 | yes | - | Release a command later: fbo_sched_add &lt;+s\|&#64;utc&gt; &lt;node&gt; "&lt;command&gt;". | always | `kfsw-services/src/fbo/fbo_commands.c` |
@@ -208,7 +209,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 1 | `board` | 12 | Node identity and what the board carries | always | `k-fsw/app/src/parameters/board_table.c` |
 | 2 | `system` | 2 | Boot delay, report period | always | `k-fsw/app/src/parameters/system_table.c` |
 | 3 | `telemetry` | 5 | Uptime, storage and CSP buffers | always | `k-fsw/app/src/parameters/telemetry_table.c` |
-| 4 | `csp` | 17 | CSP counters and the route table | always | `k-fsw/app/src/parameters/csp_table.c` |
+| 4 | `csp` | 19 | CSP counters and the route table | always | `k-fsw/app/src/parameters/csp_table.c` |
 | 5 | `storage` | 4 | Filesystem size, free space, mount | always | `k-fsw/app/src/parameters/storage_table.c` |
 | 6 | `watchdog` | 7 | Hardware watchdog timing and feeds | always | `k-fsw/app/src/parameters/watchdog_table.c` |
 | 25 | `log` | 9 | Log levels, colour and counters | always | `kfsw-services/src/log.c` |
@@ -271,6 +272,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `csp` | 0x1d | `csp_rdp_trace` (was `rdp_trace`) | u8 | wcl | - | RDP detail: 0 off, 1 errors, 2 with the protocol |
 | `csp` | 0x1e | `csp_packet_trace` (was `packet_trace`) | u8 | wcl | - | Packet dump: 0 off, 1 on |
 | `csp` | 0x20 | `csp_route_table` (was `route_table`) | str | wpbc | - | Routes in libcsp CIDR syntax; applied at the next boot |
+| `csp` | 0x84 | `csp_routes_trial` | u8 | r | - | 1 while the routes wait for routes_keep |
 | `csp` | 0x15 | `csp_router_running` (was `router_running`) | u8 | r | - | Whether the CSP router thread is running |
 | `storage` | 0x00 | `storage_total_kb` (was `total_kb`) | u32 | r | kB | Filesystem capacity, or zero while unmounted |
 | `storage` | 0x04 | `storage_free_kb` (was `free_kb`) | u32 | r | kB | Filesystem space available, or zero while unmounted |

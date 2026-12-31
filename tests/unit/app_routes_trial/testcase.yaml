@@ -1,0 +1,8 @@
+common:
+  tags: [unit, csp, param]
+  platform_allow: [native_sim/native/64]
+  integration_platforms: [native_sim/native/64]
+tests:
+  kfsw.app.routes_trial: {}
+  kfsw.app.routes_trial.golden:
+    extra_args: TEST_GOLDEN=ON

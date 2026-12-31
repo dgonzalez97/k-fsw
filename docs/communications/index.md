@@ -549,7 +549,28 @@ to inspect the active static routes. At startup the table is checked with
 `csp_rtable_check()`, the interface names, the parser's 99-character limit and
 the table size, and only then loaded. A bad compiled table fails initialization;
 a rejected saved table logs an error and restores the compiled routes. An empty
-parameter selects the compiled routes. Golden uses only the compiled routes.
+parameter selects the compiled routes.
+
+On a node with a boot store (`CONFIG_KFSW_BOOT_STORE`) a changed table is on
+trial for one start, because a valid but wrong table can cut the node off:
+
+1. `param set <node> csp_route_table "<routes>"`, wait for the save, then `reboot`.
+2. The node starts on the new table and `csp_routes_trial` reads 1.
+3. `routes_keep <pin>` keeps it. Without it, the next start of any kind goes
+   back to the kept table and puts that value back in `csp_route_table`. The
+   same table can then be set and tried again.
+
+A node that the new table cut off returns when the ground watchdog restarts it.
+The kept table is in the boot store, outside the filesystem. Golden reads it
+there, so it uses the last confirmed table and never one on trial; when it
+cannot apply it, Golden uses its compiled routes. The first start of an image
+with this feature keeps the table that is already in use.
+
+A new table that is rejected, or whose link did not open, also goes back to the
+kept one. The kept table does not follow the compiled routes of a later image,
+and it is used when the parameter file is missing or damaged, also after `param
+clear`. If the boot store itself cannot be read, the value in `csp_route_table`
+is used without a trial and `routes_keep` reports the error.
 
 `comms uart test [interface]` does not use the route table. See the UART link
 test below. A ground process joins another local process only when `k-ground

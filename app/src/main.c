@@ -324,6 +324,11 @@ static void restore_parameters(struct startup *startup)
 	int result = kfsw_param_persist_load();
 
 	had_snapshot = (result == 0);
+#if CONFIG_KFSW_CSP && CONFIG_KFSW_BOOT_STORE && !CONFIG_KFSW_GOLDEN_IMAGE
+	if (!had_snapshot) {
+		kfsw_csp_parameters_without_snapshot();
+	}
+#endif
 
 	if (result == -ENOENT) {
 		kfsw_log_info("No parameter snapshot; using compiled defaults");
