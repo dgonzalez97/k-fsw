@@ -9,6 +9,7 @@
 #include <param/param_queue.h>
 #include <param/param_server.h>
 #include <kfsw/comms/csp.h>
+#include <kfsw/services/hk.h>
 #include <kfsw/services/parameter.h>
 #include "param_list.h"
 #include "parameter_internal.h"
@@ -30,6 +31,13 @@ enum response_mode {
 	LIST_NO_END,
 	LIST_BAD_CRC,
 	LIST_BAD_COUNT,
+	LIST_LARGE_BAD_INDEX,
+	LIST_LARGE_BAD_ITEM,
+	LIST_LARGE_CHANGED_COUNT,
+	LIST_TOO_LARGE,
+	LIST_LEGACY,
+	LIST_FOREIGN_TABLE,
+	LIST_LARGE_PEER,
 	VALUE_NO_END,
 	VALUE_MISSING,
 	VALUE_DUPLICATE,
@@ -44,6 +52,8 @@ static unsigned int reads;
 static unsigned int transactions;
 static uint8_t port;
 static uint16_t requested_index;
+static uint8_t requested_table;
+static uint16_t peer_count;
 static uint32_t list_crc;
 static uint8_t sent_push[64];
 static uint16_t sent_push_size;
@@ -78,9 +88,12 @@ void __wrap_csp_send(csp_conn_t *connection, csp_packet_t *packet)
 {
 	ARG_UNUSED(connection);
 	if (port == CONFIG_KFSW_PARAM_LIST_PORT) {
-		zassert_equal(packet->length, 7);
-		zassert_equal(packet->data[0], 4);
-		requested_index = sys_get_be16(&packet->data[1]);
+		bool by_table = packet->data[0] == 7U;
+
+		zassert_equal(packet->length, by_table ? 8U : 7U);
+		zassert_equal(packet->data[0], by_table ? 7U : 4U);
+		requested_table = by_table ? packet->data[1] : 0U;
+		requested_index = sys_get_be16(&packet->data[by_table ? 2 : 1]);
 	} else {
 		zassert_equal(packet->data[0], mode >= PUSH_OK && mode <= PUSH_TIMEOUT
 						       ? PARAM_PUSH_REQUEST_V2
@@ -99,22 +112,36 @@ int __wrap_csp_close(csp_conn_t *connection)
 
 static csp_packet_t *list_reply(void)
 {
-	if (mode == LIST_NO_END && requested_index == 2) {
+	if ((mode == LIST_NO_END && requested_index == 2) ||
+	    (mode == LIST_LEGACY && requested_table != 0U)) {
 		return NULL;
 	}
 	csp_packet_t *packet = csp_buffer_get(CSP_BUFFER_SIZE);
 
 	zassert_not_null(packet);
 	memset(packet->data, 0, CSP_BUFFER_SIZE);
-	packet->data[0] = 4;
+	packet->data[0] = requested_table == 0U ? 4U : 7U;
 	packet->data[1] = requested_index == 2 ? 1 : 0;
 	sys_put_be16(requested_index, &packet->data[2]);
 	sys_put_be16(mode == LIST_BAD_COUNT && requested_index == 1 ? 3 : 2, &packet->data[4]);
+	if (mode == LIST_TOO_LARGE || mode == LIST_LARGE_BAD_INDEX || mode == LIST_LARGE_BAD_ITEM ||
+	    (mode == LIST_LARGE_CHANGED_COUNT && requested_index == 1)) {
+		sys_put_be16(CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE + 1U, &packet->data[4]);
+	}
+	if (mode == LIST_LARGE_BAD_INDEX) {
+		sys_put_be16(1U, &packet->data[2]);
+	}
+	if (mode == LIST_LARGE_PEER && requested_table == 0U) {
+		sys_put_be16(peer_count, &packet->data[4]);
+	}
 	sys_put_be32(list_crc ^ (mode == LIST_BAD_CRC ? 1U : 0U), &packet->data[6]);
 	packet->length = LIST_HEADER;
-	if (requested_index < 2) {
+	if (requested_index < 2 && mode != LIST_LARGE_BAD_ITEM) {
 		memcpy(&packet->data[LIST_HEADER], &descriptors[requested_index],
 		       offsetof(param_transfer3_t, help) + 1);
+		if (mode == LIST_FOREIGN_TABLE) {
+			packet->data[LIST_HEADER] = 2U;
+		}
 		packet->length += offsetof(param_transfer3_t, help) + 1;
 	}
 	return packet;
@@ -193,6 +220,7 @@ static void *setup(void)
 
 	zassert_ok(kfsw_param_init(sets, 1));
 	zassert_ok(kfsw_csp_init());
+	zassert_ok(kfsw_hk_init());
 	for (size_t i = 0; i < 2; i++) {
 		descriptors[i].id = sys_cpu_to_be16(ID_A + i);
 		descriptors[i].type = PARAM_TYPE_UINT32;
@@ -364,6 +392,111 @@ ZTEST(param_replies, test_incomplete_list_never_enters_shared_cache)
 		zassert_is_null(param_list_find_id(PEER, ID_B));
 		mode = GOOD;
 		zassert_ok(kfsw_param_remote_refresh(PEER));
+	}
+}
+
+ZTEST(param_replies, test_only_a_valid_oversized_list_reports_capacity)
+{
+	const enum response_mode cases[] = {LIST_LARGE_BAD_INDEX, LIST_LARGE_BAD_ITEM,
+					    LIST_LARGE_CHANGED_COUNT, LIST_TOO_LARGE};
+	int buffers = csp_buffer_remaining();
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		mode = cases[i];
+		transactions = 0;
+		zassert_equal(kfsw_param_remote_refresh(PEER),
+			      mode == LIST_TOO_LARGE ? -ENOSPC : -EBADMSG, "case %zu", i);
+		zassert_equal(transactions, mode == LIST_LARGE_CHANGED_COUNT ? 2 : 1);
+		zassert_equal(csp_buffer_remaining(), buffers);
+		zassert_is_null(param_list_find_id(PEER, ID_A));
+		zassert_is_null(param_list_find_id(PEER, ID_B));
+		mode = GOOD;
+		zassert_ok(kfsw_param_remote_refresh(PEER));
+		zassert_not_null(param_list_find_id(PEER, ID_A));
+		zassert_not_null(param_list_find_id(PEER, ID_B));
+		zassert_equal(csp_buffer_remaining(), buffers);
+	}
+}
+
+static bool count_parameters(const struct kfsw_param_info *info, void *context)
+{
+	unsigned int *count = context;
+
+	zassert_equal(info->table, ID_A >> 8);
+	(*count)++;
+	return true;
+}
+
+ZTEST(param_replies, test_table_silence_falls_back_to_filtered_legacy_cache)
+{
+	unsigned int count = 0U;
+	int64_t deadline = k_uptime_get() + 1000;
+	int buffers = csp_buffer_remaining();
+
+	mode = LIST_TOO_LARGE;
+	zassert_equal(kfsw_param_remote_refresh(PEER), -ENOSPC);
+	transactions = 0U;
+	mode = LIST_LEGACY;
+	zassert_ok(
+		kfsw_param_remote_visit_table_until(PEER, 1U, count_parameters, &count, deadline));
+	zassert_equal(count, 2U);
+	/* Two v7 probes followed by two descriptors and the v4 end marker. */
+	zassert_equal(transactions, 5U);
+	zassert_ok(
+		kfsw_param_remote_visit_table_until(PEER, 2U, count_parameters, &count, deadline));
+	zassert_equal(count, 2U);
+	zassert_equal(transactions, 5U);
+	zassert_equal(csp_buffer_remaining(), buffers);
+}
+
+ZTEST(param_replies, test_table_reply_with_foreign_id_is_never_cached)
+{
+	unsigned int count = 0U;
+	int buffers = csp_buffer_remaining();
+
+	mode = LIST_TOO_LARGE;
+	zassert_equal(kfsw_param_remote_refresh(PEER), -ENOSPC);
+	mode = LIST_FOREIGN_TABLE;
+	transactions = 0U;
+	zassert_equal(kfsw_param_remote_visit_table_until(PEER, 1U, count_parameters, &count,
+							  k_uptime_get() + 1000),
+		      -EBADMSG);
+	zassert_equal(count, 0U);
+	zassert_equal(transactions, 1U);
+	zassert_is_null(param_list_find_id(PEER, 0x200));
+	zassert_equal(csp_buffer_remaining(), buffers);
+}
+
+ZTEST(param_replies, test_hk_collects_from_nodes_larger_than_the_pool)
+{
+	const uint16_t sizes[] = {65U, 189U};
+	const struct kfsw_hk_entry entries[] = {
+		{.node = PEER, .param_id = ID_A},
+		{.node = PEER, .param_id = ID_B},
+	};
+	struct kfsw_hk_sample sample;
+	int buffers = csp_buffer_remaining();
+
+	mode = LIST_LARGE_PEER;
+	for (size_t i = 0U; i < ARRAY_SIZE(sizes); i++) {
+		peer_count = sizes[i];
+		zassert_equal(kfsw_param_remote_refresh(PEER), -ENOSPC);
+		transactions = 0U;
+		zassert_ok(kfsw_hk_define(0U, entries, ARRAY_SIZE(entries)));
+		zassert_equal(requested_table, 1U);
+		zassert_equal(transactions, 3U);
+		/* Evict the descriptors to exercise discovery during collection too. */
+		zassert_equal(kfsw_param_remote_refresh(PEER), -ENOSPC);
+		transactions = 0U;
+		zassert_ok(kfsw_hk_collect(0U));
+		zassert_equal(transactions, 4U);
+		zassert_ok(kfsw_hk_get(0U, 0U, &sample));
+		zassert_false(sample.flags & KFSW_HK_FLAG_INCOMPLETE);
+		zassert_equal(sys_get_be32(&sample.data[KFSW_HK_HEADER_SIZE]), value_a);
+		zassert_equal(sys_get_be32(&sample.data[KFSW_HK_HEADER_SIZE + 4U]), value_b);
+		zassert_ok(kfsw_hk_collect(0U));
+		zassert_equal(transactions, 5U, "a complete table should be reused");
+		zassert_equal(csp_buffer_remaining(), buffers);
 	}
 }
 

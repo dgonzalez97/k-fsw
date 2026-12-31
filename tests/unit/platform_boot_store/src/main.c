@@ -169,4 +169,70 @@ ZTEST(boot_store, test_with_valid_crc_a_foreign_record_is_passed_over)
 	}
 }
 
+ZTEST(boot_store_writers, test_route_history_does_not_replay_a_trial)
+{
+	const struct kfsw_boot_routes kept = {.kept = "17 CAN,16 KISS"};
+	struct kfsw_boot_routes routes = {.kept = "unchanged"};
+	const uint8_t damaged[] = {'R', 1U, 0U};
+
+	zassert_ok(kfsw_boot_store_open());
+	zassert_ok(kfsw_boot_store_write_routes(&kept));
+	zassert_equal(nvs_write(mounted, 4U, damaged, sizeof(damaged)), sizeof(damaged));
+	zassert_equal(kfsw_boot_store_read_routes(&routes), -EBADMSG);
+	zassert_str_equal(routes.kept, "unchanged");
+	zassert_ok(kfsw_boot_store_write_routes(&kept));
+	zassert_ok(kfsw_boot_store_read_routes(&routes));
+	zassert_str_equal(routes.kept, kept.kept);
+}
+
+static K_THREAD_STACK_DEFINE(budget_stack, 3072);
+static struct k_thread budget_writer;
+static int budget_result;
+
+static void change_budget(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	for (int i = 0; i < 48; i++) {
+		budget_result = kfsw_boot_store_write(i % 5, 5U);
+		if (budget_result != 0) {
+			return;
+		}
+		k_yield();
+	}
+}
+
+ZTEST(boot_store_writers, test_route_and_budget_writers_share_the_store)
+{
+	struct kfsw_boot_routes requested = {.kept = "17 CAN,16 KISS"};
+	struct kfsw_boot_routes readback;
+	uint8_t left, maximum;
+	int route_result = 0;
+
+	zassert_ok(kfsw_boot_store_open());
+	k_thread_create(&budget_writer, budget_stack, K_THREAD_STACK_SIZEOF(budget_stack),
+			change_budget, NULL, NULL, NULL, k_thread_priority_get(k_current_get()), 0,
+			K_NO_WAIT);
+	for (int i = 0; i < 48; i++) {
+		strcpy(requested.tried, i % 2 == 0 ? "0/0 CAN" : "0/0 KISS");
+		route_result = kfsw_boot_store_write_routes(&requested);
+		if (route_result != 0) {
+			break;
+		}
+		k_yield();
+	}
+	zassert_ok(k_thread_join(&budget_writer, K_SECONDS(5)));
+	zassert_ok(budget_result);
+	zassert_ok(route_result);
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_equal(left, 2U);
+	zassert_equal(maximum, 5U);
+	zassert_ok(kfsw_boot_store_read_routes(&readback));
+	zassert_str_equal(readback.kept, requested.kept);
+	zassert_str_equal(readback.tried, requested.tried);
+}
+
 ZTEST_SUITE(boot_store, NULL, NULL, NULL, NULL, NULL);
+
+ZTEST_SUITE(boot_store_writers, NULL, NULL, NULL, NULL, NULL);

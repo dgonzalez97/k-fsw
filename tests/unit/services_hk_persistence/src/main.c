@@ -757,8 +757,9 @@ ZTEST(kfsw_hk_persistence, test_class_survives_snapshot_and_bad_class_is_refused
 static bool other_answers;
 static unsigned int other_asked;
 
-int __wrap_kfsw_param_remote_visit_until(uint16_t node, kfsw_param_visitor_t visitor, void *context,
-					 int64_t deadline)
+int __wrap_kfsw_param_remote_visit_table_until(uint16_t node, uint8_t table,
+					       kfsw_param_visitor_t visitor, void *context,
+					       int64_t deadline)
 {
 	const struct kfsw_param_info info = {
 		.node = node,
@@ -770,6 +771,7 @@ int __wrap_kfsw_param_remote_visit_until(uint16_t node, kfsw_param_visitor_t vis
 	};
 
 	ARG_UNUSED(deadline);
+	zassert_equal(table, info.table);
 	other_asked++;
 	if (!other_answers) {
 		return -ETIMEDOUT;

@@ -225,6 +225,7 @@ static const struct kfsw_param_definition migration_current[] = {
 	 .type = KFSW_PARAM_U32,
 	 .flags = KFSW_PARAM_FLAG_PERSISTENT,
 	 .name = "m_same",
+	 .former_name = "m_prev",
 	 .value = &m_same,
 	 .default_value = {.u32 = M_DEFAULT},
 	 .changed = on_same_changed},
@@ -383,6 +384,83 @@ ZTEST(param_persistence, test_no_file_uses_compiled_defaults)
 {
 	zassert_equal(kfsw_param_persist_load(), -ENOENT, "missing snapshot was accepted");
 	zassert_equal(get_u32("test_u32"), 42U, "compiled default changed");
+}
+
+ZTEST(param_persistence, test_only_saved_entries_are_restored)
+{
+	struct kfsw_param_value edit;
+
+	set_u32("test_u32", 100U);
+	zassert_ok(kfsw_param_get("test_u32", &edit));
+	edit.scalar.u32 = 200U;
+	zassert_ok(kfsw_param_set_volatile("test_u32", &edit));
+	set_i32("test_i32", -77);
+	zassert_ok(kfsw_param_persist_save_one("m_same"));
+	zassert_ok(kfsw_param_persist_verify("m_prev"));
+	zassert_equal(kfsw_param_persist_verify("test_u32"), -ESTALE);
+	zassert_equal(kfsw_param_persist_verify("m_owner"), -ENOENT);
+	zassert_equal(kfsw_param_persist_save_one("m_owner"), -ENOENT);
+	zassert_equal(kfsw_param_persist_verify("m_added"), -ENOENT);
+	zassert_equal(get_u32("test_u32"), 200U);
+	zassert_ok(kfsw_param_persist_load());
+	zassert_equal(get_u32("test_u32"), 100U);
+	zassert_equal(get_i32("test_i32"), -77);
+	zassert_true(kfsw_param_persist_restored("m_same"));
+	zassert_true(kfsw_param_persist_restored("m_prev"));
+	zassert_false(kfsw_param_persist_restored("m_added"));
+	zassert_ok(kfsw_param_persist_clear());
+	zassert_equal(kfsw_param_persist_load(), -ENOENT);
+	zassert_false(kfsw_param_persist_restored("m_same"));
+}
+
+ZTEST(param_persistence, test_duplicate_and_ambiguous_names_fail_before_callbacks)
+{
+	static const char *const invalid[] = {"m_same", "m_prev", "m\0same"};
+
+	for (size_t i = 0U; i < ARRAY_SIZE(invalid); i++) {
+		zassert_ok(kfsw_param_persist_save());
+		size_t size = read_snapshot();
+		size_t offset = find_snapshot_entry("m_same", size);
+		size_t bytes = SNAPSHOT_ENTRY_HEADER_SIZE + 6U + 4U;
+
+		zassert_not_equal(offset, SIZE_MAX);
+		zassert_true(size + bytes <= sizeof(snapshot));
+		memcpy(snapshot + size, snapshot + offset, bytes);
+		memcpy(snapshot + size + SNAPSHOT_ENTRY_HEADER_SIZE, invalid[i], 6U);
+		sys_put_be16(sys_get_be16(snapshot + 12U) + 1U, snapshot + 12U);
+		size += bytes;
+		sys_put_be32(size - SNAPSHOT_HEADER_SIZE, snapshot + 8U);
+		update_snapshot_crc(size);
+		write_snapshot(size);
+		unsigned int calls = same_changed;
+
+		zassert_equal(kfsw_param_persist_load(), -EBADMSG);
+		zassert_equal(kfsw_param_persist_verify("m_same"), -EBADMSG);
+		zassert_equal(kfsw_param_persist_save_one("test_u32"), -EBADMSG);
+		zassert_equal(same_changed, calls);
+		zassert_equal(read_snapshot(), size);
+	}
+}
+
+ZTEST(param_persistence, test_scoped_update_preserves_unknown_and_incompatible_entries)
+{
+	set_u32("test_u32", 20U);
+	set_u32("m_same", 12U);
+	size_t size = read_snapshot();
+	size_t offset = find_snapshot_entry("m_same", size);
+
+	zassert_not_equal(offset, SIZE_MAX);
+	snapshot[offset + SNAPSHOT_ENTRY_HEADER_SIZE] = 'z';
+	update_snapshot_crc(size);
+	write_snapshot(size);
+	set_u32("test_u32", 40U);
+	size = read_snapshot();
+	zassert_not_equal(find_snapshot_entry("z_same", size), SIZE_MAX);
+	zassert_equal(find_snapshot_entry("m_same", size), SIZE_MAX);
+	zassert_ok(kfsw_param_persist_load());
+	zassert_false(kfsw_param_persist_restored("m_same"));
+	zassert_true(kfsw_param_persist_restored("test_u32"));
+	zassert_equal(get_u32("test_u32"), 40U);
 }
 
 ZTEST(param_persistence, test_pre_refactor_kpar_v1_snapshot_is_restored)

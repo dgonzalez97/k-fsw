@@ -328,7 +328,7 @@ static void restore_parameters(struct startup *startup)
 
 	had_snapshot = (result == 0);
 #if CONFIG_KFSW_CSP && CONFIG_KFSW_BOOT_STORE && !CONFIG_KFSW_GOLDEN_IMAGE
-	if (!had_snapshot) {
+	if (!had_snapshot || !kfsw_param_persist_restored("csp_route_table")) {
 		kfsw_csp_parameters_without_snapshot();
 	}
 #endif
@@ -352,7 +352,7 @@ static void restore_parameters(struct startup *startup)
 	 * so a cleared one stays cleared and the node keeps its defaults.
 	 */
 	if (had_snapshot) {
-		result = kfsw_param_persist_save();
+		result = kfsw_param_persist_save_one("boot_count");
 		if (result != 0) {
 			startup->failures++;
 			kfsw_log_error("Could not record the restart count (%d)", result);

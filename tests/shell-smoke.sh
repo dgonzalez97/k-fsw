@@ -65,6 +65,12 @@ fi
 		'param get mounted' \
 		'param set csp_route_table "9/9 KISS"' \
 		'csp routes' \
+		'csp routes keep 0 1234' \
+		$'\033[A\025' \
+		'storage format 0 1234' \
+		$'\033[A\025' \
+		'param clear 0 1234' \
+		$'\033[A\025' \
 		'csp rdp 2' \
 		'csp rdp 256' \
 		'csp rdp' \
@@ -97,7 +103,9 @@ fi
 		'param set board_node_id 2' \
 		'param get missing' \
 		'param save' \
+		'param verify test_u32' \
 		'param defaults' \
+		'param verify test_u32' \
 		'param get test_u32' \
 		'param load' \
 		'param get test_u32' \
@@ -197,18 +205,22 @@ expected_output=(
     'board_uid = "kfsw-1"'
     # A renamed parameter still answers to its former name (storage_mounted).
     'mounted = 1'
-    # Runtime writes are rejected; the compiled route remains active.
-    # Routes are stored for the next boot (B051); the live table is unchanged
-    # and malformed text is refused before it is stored.
+    # Staging a route leaves the active table alone.
     'csp_route_table = "9/9 KISS"'
-    'stored; takes effect after reboot'
+    'Takes effect after reboot if saved.'
     '0/0 -> KISS direct'
+    # Invalid remote targets still need the PIN masked in recalled lines.
+    'csp routes keep 0 ****'
+    'storage format 0 ****'
+    'param clear 0 ****'
     "set: parameter 'csp_route_table' failed (-22)"
     '0/0 -> KISS direct'
     "1/$csp_host_bits -> LOOP direct"
     'CSP ping 1: success'
     'rtt_ms: '
 	'Parameter snapshot save: PASS'
+	'snapshot: matches'
+	'Parameter snapshot verify: FAIL'
 	'Parameter defaults: PASS (saved snapshot unchanged)'
 	'test_u32 = 42'
 	'Parameter snapshot load: PASS'
