@@ -121,6 +121,21 @@ static int cmd_csp_routes(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if CONFIG_KFSW_COMMAND && CONFIG_KFSW_PARAM && CONFIG_KFSW_BOOT_STORE && !CONFIG_KFSW_GOLDEN_IMAGE
+static int cmd_csp_routes_keep(const struct shell *sh, size_t argc, char **argv)
+{
+	const char *target = argc == 3U ? argv[1] : NULL;
+
+	return kfsw_shell_run_pin_command(sh, "routes_keep", target, argv[argc - 1U]);
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(
+	csp_route_commands,
+	SHELL_CMD_ARG(keep, NULL, "Confirm the current route trial: keep [node] <pin>",
+		      cmd_csp_routes_keep, 2, 1),
+	SHELL_SUBCMD_SET_END);
+#endif
+
 static int cmd_csp_ping(const struct shell *sh, size_t argc, char **argv)
 {
 	struct kfsw_csp_info info;
@@ -467,7 +482,13 @@ SHELL_STATIC_SUBCMD_SET_CREATE(csp_commands,
 		      cmd_csp_reboot, 3, 1),
 #endif
 	SHELL_CMD_ARG(rdp, NULL, "Reliable transport detail: rdp [0..2]", cmd_csp_rdp, 1, 1),
-	SHELL_CMD_ARG(routes, NULL, "Show the CSP static routing table", cmd_csp_routes, 1, 0),
+	SHELL_CMD_ARG(routes,
+#if CONFIG_KFSW_COMMAND && CONFIG_KFSW_PARAM && CONFIG_KFSW_BOOT_STORE && !CONFIG_KFSW_GOLDEN_IMAGE
+		      &csp_route_commands,
+#else
+		      NULL,
+#endif
+		      "Show the CSP static routing table", cmd_csp_routes, 1, 0),
 	SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(csp, &csp_commands, "CSP commands.", NULL);

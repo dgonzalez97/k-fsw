@@ -853,6 +853,23 @@ tests:
       - "Pass marker GROUND SERVICES RESULT: PASS."
       - "Process log ground-services.out."
 
+  - id: ground-services.routes
+    suite: Ground-Services
+    test: Route Confirmation And Rollback Survive Hosted Restarts
+    purpose: >
+      Stage a route without a PIN, verify the saved value, reject a wrong PIN
+      and confirm the trial. A later unconfirmed request for compiled routes
+      must roll back to the confirmed table after one restart.
+    tags: [software, ground, ground-services, csp, persistence, recovery]
+    requirements: []
+    hardware: ["none"]
+    duration_s: null
+    destructive: false
+    preconditions:
+      - "Hosted ground dependencies and the default Linux flight build are available."
+    evidence:
+      - "Process log routes.out with active routes, trial status, PIN rejection and saved readback."
+
   - id: ground-services.ftp-replacement
     suite: Ground-Services
     test: FTP Replacement Survives A Hosted Restart

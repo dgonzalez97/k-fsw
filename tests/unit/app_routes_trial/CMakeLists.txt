@@ -24,7 +24,7 @@ project(kfsw_app_routes_trial_tests LANGUAGES C)
 target_sources(app PRIVATE src/main.c)
 target_include_directories(app PRIVATE ../../../app/src ../../../app/src/parameters)
 target_link_libraries(app PRIVATE kfsw::services kfsw::comms)
-zephyr_link_libraries(-Wl,--wrap=kfsw_csp_route_table_apply)
+zephyr_link_libraries(-Wl,--wrap=kfsw_csp_route_table_apply -Wl,--wrap=kfsw_param_set_volatile)
 # The boot store and the parameter file are stand-ins.
 target_compile_definitions(app PRIVATE CONFIG_KFSW_BOOT_STORE=1 CONFIG_KFSW_PARAM_PERSISTENCE=1)
 if(TEST_GOLDEN)

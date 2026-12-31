@@ -318,6 +318,22 @@ ZTEST(services_gndwdt, test_wrong_id_count_and_type_do_not_feed)
 	zassert_equal(kfsw_gndwdt_evaluate(), -ETIMEDOUT);
 }
 
+ZTEST(services_gndwdt, test_weekend_contact_gap)
+{
+	struct kfsw_gndwdt_status status;
+
+	zassert_ok(kfsw_gndwdt_set_timeout_s(96U * 3600U));
+	zassert_ok(kfsw_gndwdt_start());
+	now_ms += 72ULL * 3600000ULL;
+	zassert_ok(kfsw_gndwdt_evaluate());
+	zassert_ok(kfsw_gndwdt_get_status(&status));
+	zassert_equal(status.remaining_s, 24U * 3600U);
+	now_ms += 24ULL * 3600000ULL - 1U;
+	zassert_ok(kfsw_gndwdt_evaluate());
+	now_ms++;
+	zassert_equal(kfsw_gndwdt_evaluate(), -ETIMEDOUT);
+}
+
 ZTEST(services_gndwdt, test_disarming_and_configuration_do_not_feed)
 {
 	struct kfsw_gndwdt_status status;

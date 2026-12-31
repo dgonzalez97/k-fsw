@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include <csp/csp_error.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
 #include <kfsw/comms/csp.h>
@@ -36,14 +37,15 @@ static uint32_t csp_dropped;
 static uint8_t csp_interfaces;
 static uint8_t csp_router_running;
 
-/*
- * Routes. libcsp's active CIDR table cannot be replaced while routing, so a write
- * is stored and takes effect at the next boot (kfsw_csp_parameters_apply_routes()).
- * With a boot store a new table gets one start. kfsw_csp_parameters_keep_routes()
- * during that start makes it the kept table; otherwise the next start goes back to
- * the kept one. Golden has no parameter file and uses the kept table.
+/* PARAM holds the request for next boot. The boot record independently names
+ * the confirmed table and the request that already used its one trial boot.
  */
 static char csp_route_table[KFSW_CSP_ROUTE_TABLE_MAX_LENGTH + 1U] = CONFIG_KFSW_CSP_ROUTE_TABLE;
+
+BUILD_ASSERT(KFSW_PARAM_STRING_MAX >= sizeof(csp_route_table),
+	     "KFSW_PARAM_STRING_MAX must fit the CSP route table including its terminator");
+BUILD_ASSERT(sizeof(CONFIG_KFSW_CSP_ROUTE_TABLE) <= sizeof(csp_route_table),
+	     "KFSW_CSP_ROUTE_TABLE is too long");
 
 static const char *compiled_routes(void)
 {
@@ -51,12 +53,26 @@ static const char *compiled_routes(void)
 }
 
 #if CONFIG_KFSW_BOOT_STORE
-BUILD_ASSERT(KFSW_BOOT_STORE_ROUTES_SIZE >= sizeof(csp_route_table));
-
+BUILD_ASSERT(KFSW_BOOT_STORE_ROUTES_SIZE == sizeof(csp_route_table),
+	     "Boot and PARAM route capacities must match");
 static struct kfsw_boot_routes boot_routes;
-#if !CONFIG_KFSW_GOLDEN_IMAGE
-static uint8_t csp_routes_trial;
-#endif
+
+/* Only a successful mount followed by an absent record permits migration. */
+static int read_history(void)
+{
+	int result = kfsw_boot_store_open();
+
+	if (result == 0) {
+		result = kfsw_boot_store_read_routes(&boot_routes);
+		if (result == -ENOENT) {
+			return result;
+		}
+	}
+	if (result != 0) {
+		kfsw_log_error("Route history unreadable (%d), keeping compiled routes", result);
+	}
+	return result == -ENOENT ? -ENODEV : result;
+}
 #endif
 
 #if !CONFIG_KFSW_GOLDEN_IMAGE
@@ -69,17 +85,17 @@ static int validate_route_table(const char *text)
 	return kfsw_csp_route_table_syntax_check(text, NULL) == CSP_ERR_NONE ? 0 : -EINVAL;
 }
 
-static void set_wanted_routes(const char *text)
+static int set_wanted_routes(const char *text)
 {
 	struct kfsw_param_value value = {.type = KFSW_PARAM_STRING};
 
 	value.size = strlen(text) + 1U;
 	memcpy(value.text, text, value.size);
-	(void)kfsw_param_set("csp_route_table", &value);
+	return kfsw_param_set_volatile("csp_route_table", &value);
 }
 #endif
 
-/* kfsw_csp_init() has loaded the compiled routes. */
+/* kfsw_csp_init() has already loaded the compiled routes. */
 static bool is_compiled(const char *table)
 {
 	return table[0] == '\0' || strcmp(table, compiled_routes()) == 0;
@@ -90,9 +106,14 @@ static int apply_table(const char *table)
 	int result = is_compiled(table) ? CSP_ERR_NONE : kfsw_csp_route_table_apply(table);
 
 	if (result == CSP_ERR_NONE) {
-		if (!is_compiled(table)) {
-			kfsw_log_info("Stored routes applied: %s", table);
+#if CONFIG_KFSW_BOOT_STORE
+		struct kfsw_csp_info info;
+
+		if (kfsw_csp_get_info(&info) != 0 || info.skipped_routes != 0U) {
+			kfsw_log_error("Stored routes were only partially loaded");
+			return -EINVAL;
 		}
+#endif
 		return 0;
 	}
 	if (result == CSP_ERR_DRIVER) {
@@ -103,8 +124,7 @@ static int apply_table(const char *table)
 	return -EINVAL;
 }
 
-/* A refusal for a missing link comes before anything is loaded, so the compiled
-   routes from kfsw_csp_init() are still there. */
+/* A missing link is refused before libcsp changes the original table. */
 static int use_compiled(int refusal)
 {
 	int result =
@@ -119,85 +139,139 @@ static int use_compiled(int refusal)
 }
 
 #if CONFIG_KFSW_BOOT_STORE && !CONFIG_KFSW_GOLDEN_IMAGE
-static bool no_snapshot;
+static bool no_snapshot = !IS_ENABLED(CONFIG_KFSW_PARAM_PERSISTENCE);
 static int store_result;
+static atomic_t trial_pending;
+static uint8_t csp_routes_trial;
+
+static void sample_routes_trial(void *value)
+{
+	*(uint8_t *)value = (uint8_t)atomic_get(&trial_pending);
+}
 
 void kfsw_csp_parameters_without_snapshot(void)
 {
 	no_snapshot = true;
 }
 
-/* The full text, so a later image with other compiled routes changes nothing. */
-static const char *wanted_routes(void)
+static void clear_trial(void)
 {
-	return csp_route_table[0] == '\0' ? compiled_routes() : csp_route_table;
-}
-
-static void back_to_kept_routes(void)
-{
-	set_wanted_routes(boot_routes.kept);
-#if CONFIG_KFSW_PARAM_PERSISTENCE
-	/* Once the file asks for the kept table, the refused one may be tried again.
-	   Until then its note stops it from coming back by itself. */
-	if (kfsw_param_persist_save() == 0) {
+	if (boot_routes.tried[0] != '\0') {
 		boot_routes.tried[0] = '\0';
-		(void)kfsw_boot_store_write_routes(&boot_routes);
+		int result = kfsw_boot_store_write_routes(&boot_routes);
+
+		if (result != 0) {
+			kfsw_log_error("Route trial record could not be cleared: %d", result);
+		}
 	}
-#endif
 }
 
-/* Decide which table this start uses. Copies the kept one back when a table had
-   its start and nobody confirmed it. */
-static void choose_routes(void)
+static int update_request(const char *table, bool save)
 {
-	const char *wanted = wanted_routes();
+	int result = set_wanted_routes(table);
 
-	store_result = kfsw_boot_store_open();
-	if (store_result == 0) {
-		store_result = kfsw_boot_store_read_routes(&boot_routes);
+#if CONFIG_KFSW_PARAM_PERSISTENCE
+	if (result == 0 && save) {
+		result = kfsw_param_persist_save_one("csp_route_table");
 	}
-	if (store_result == -ENOENT || store_result == -EBADMSG) {
-		/* No history: the table in use until now is the kept one. */
-		memset(&boot_routes, 0, sizeof(boot_routes));
-		strcpy(boot_routes.kept, wanted);
-		store_result = kfsw_boot_store_write_routes(&boot_routes);
-		if (store_result != 0) {
-			kfsw_log_error("Routes not saved for Golden: %d", store_result);
+#else
+	ARG_UNUSED(save);
+#endif
+	if (result != 0) {
+		kfsw_log_error("Route parameter update failed: %d", result);
+	}
+	return result;
+}
+
+/* Route selection must survive a refused RAM write or a full filesystem. */
+static int use_kept(bool rollback)
+{
+	int result = apply_table(boot_routes.kept);
+
+	if (result != 0) {
+		return use_compiled(result);
+	}
+	if (strcmp(csp_route_table, boot_routes.kept) == 0) {
+		return 0;
+	}
+	result = update_request(boot_routes.kept, rollback);
+	if (result == 0 && rollback) {
+		clear_trial();
+	}
+	return 0;
+}
+
+/* An unusable legacy request must not leave the next change exempt from trial. */
+static int adopt_routes(const char *wanted)
+{
+	int result = apply_table(wanted);
+
+	if (result != 0) {
+		if (use_compiled(result) != 0) {
+			return -EIO;
 		}
-		return;
+		wanted = compiled_routes();
 	}
+	strcpy(boot_routes.kept, wanted);
+	boot_routes.tried[0] = '\0';
+	store_result = kfsw_boot_store_write_routes(&boot_routes);
 	if (store_result != 0) {
-		kfsw_log_error("Kept routes not readable: %d", store_result);
-		return;
+		kfsw_log_error("Initial routes not recorded: %d", store_result);
+		return use_compiled(-EIO);
 	}
+	return 0;
+}
+
+static int flight_routes(void)
+{
+	store_result = read_history();
+	if (store_result != 0 && store_result != -ENOENT) {
+		return 0;
+	}
+	bool first = store_result == -ENOENT;
+
 	if (no_snapshot) {
-		/* Nobody asked for the defaults that a lost file leaves here. */
-		strcpy(csp_route_table, boot_routes.kept);
-		return;
+		return first ? adopt_routes(compiled_routes()) : use_kept(false);
+	}
+	/* Freeze an explicit default request before marking the trial. A cut
+	 * between these writes leaves a staged request for the next start.
+	 */
+	if (csp_route_table[0] == '\0' && update_request(compiled_routes(), true) != 0) {
+		return first ? adopt_routes(compiled_routes()) : use_kept(false);
+	}
+	const char *wanted = csp_route_table;
+
+	if (first) {
+		return adopt_routes(wanted);
 	}
 	if (strcmp(wanted, boot_routes.kept) == 0) {
-		if (boot_routes.tried[0] != '\0') {
-			boot_routes.tried[0] = '\0';
-			(void)kfsw_boot_store_write_routes(&boot_routes);
-		}
-		return;
+		clear_trial();
+		return use_kept(false);
 	}
-	if (strcmp(wanted, boot_routes.tried) != 0) {
-		strcpy(boot_routes.tried, wanted);
-		const int result = kfsw_boot_store_write_routes(&boot_routes);
+	if (strcmp(wanted, boot_routes.tried) == 0) {
+		kfsw_log_warning("Routes unconfirmed, returning to the kept table");
+		return use_kept(true);
+	}
 
-		if (result == 0) {
-			csp_routes_trial = 1U;
-			kfsw_log_warning("New routes on trial for this start; confirm with "
-					 "routes_keep");
-			return;
-		}
-		/* Without the note a bad table would come back at every start. */
+	strcpy(boot_routes.tried, wanted);
+	int result = kfsw_boot_store_write_routes(&boot_routes);
+
+	if (result != 0) {
+		store_result = result;
 		kfsw_log_error("Route trial not recorded: %d", result);
-	} else {
-		kfsw_log_warning("New routes were not confirmed; back to the kept ones");
+		return use_kept(true);
 	}
-	back_to_kept_routes();
+	result = apply_table(wanted);
+	if (result != 0) {
+		/* A partial load may have displaced the compiled table. */
+		if (use_compiled(result) != 0) {
+			return -EIO;
+		}
+		return use_kept(true);
+	}
+	atomic_set(&trial_pending, 1);
+	kfsw_log_warning("Routes on trial for one start, confirm with routes_keep");
+	return 0;
 }
 
 int kfsw_csp_parameters_keep_routes(void)
@@ -205,10 +279,10 @@ int kfsw_csp_parameters_keep_routes(void)
 	struct kfsw_boot_routes routes = boot_routes;
 	int result;
 
-	if (csp_routes_trial == 0U) {
-		/* Without the store at start nothing is known to be kept. */
+	if (!atomic_get(&trial_pending)) {
 		return store_result != 0 ? store_result : -ENOENT;
 	}
+	/* A later PARAM write may already be waiting for the next boot. */
 	strcpy(routes.kept, routes.tried);
 	routes.tried[0] = '\0';
 	result = kfsw_boot_store_open();
@@ -217,9 +291,75 @@ int kfsw_csp_parameters_keep_routes(void)
 	}
 	if (result == 0) {
 		boot_routes = routes;
-		csp_routes_trial = 0U;
+		atomic_clear(&trial_pending);
 	}
 	return result;
+}
+#endif
+
+#if CONFIG_KFSW_BOOT_STORE && CONFIG_KFSW_GOLDEN_IMAGE
+struct recovery_check {
+	bool loaded;
+	bool has_destination;
+	bool default_matches;
+	int result;
+};
+
+/* The visitor walks a snapshot of the compiled routes outside the router lock.
+ * Load once, then check the actual outgoing path for each recovery destination.
+ */
+static bool check_recovery_path(const struct kfsw_csp_route_info *required, void *context)
+{
+	struct recovery_check *check = context;
+	struct kfsw_csp_route_info path;
+
+	if (!check->loaded) {
+		check->result = apply_table(boot_routes.kept);
+		if (check->result != 0) {
+			return false;
+		}
+		check->loaded = true;
+	}
+	bool matches =
+		kfsw_csp_route_lookup(required->address, &path) == 0 && !path.multiple_interfaces &&
+		strcmp(path.interface_name, required->interface_name) == 0 &&
+		path.has_via == required->has_via && (!path.has_via || path.via == required->via);
+
+	/* Host routes define the recovery peers. A default-only profile
+	 * needs its default link. A subnet cannot be proven from one lookup.
+	 */
+	if (required->prefix_length == 0U) {
+		check->default_matches = matches && path.prefix_length == 0U;
+		return true;
+	}
+	check->has_destination = true;
+	if (!matches || required->prefix_length != KFSW_CSP_HOST_BITS) {
+		check->result = -EHOSTUNREACH;
+		return false;
+	}
+	return true;
+}
+
+static int golden_routes(void)
+{
+	struct recovery_check check = {0};
+	struct kfsw_csp_info info;
+
+	if (read_history() != 0 || is_compiled(boot_routes.kept)) {
+		return 0;
+	}
+	if (kfsw_csp_get_info(&info) != 0 || info.skipped_routes != 0U) {
+		kfsw_log_warning("Compiled recovery routes incomplete, ignoring stored routes");
+		return 0;
+	}
+	kfsw_csp_visit_routes(check_recovery_path, &check);
+	if (check.result != 0 || !check.loaded ||
+	    (!check.has_destination && !check.default_matches)) {
+		kfsw_log_error("Stored routes do not preserve Golden recovery paths");
+		return use_compiled(check.result);
+	}
+	strcpy(csp_route_table, boot_routes.kept);
+	return 0;
 }
 #endif
 
@@ -227,48 +367,19 @@ int kfsw_csp_parameters_apply_routes(void)
 {
 #if CONFIG_KFSW_GOLDEN_IMAGE
 #if CONFIG_KFSW_BOOT_STORE
-	if (kfsw_boot_store_open() != 0 || kfsw_boot_store_read_routes(&boot_routes) != 0 ||
-	    is_compiled(boot_routes.kept)) {
-		return 0;
-	}
-	const int result = apply_table(boot_routes.kept);
-
-	if (result != 0) {
-		return use_compiled(result);
-	}
-	strcpy(csp_route_table, boot_routes.kept);
-#endif
-	return 0;
+	return golden_routes();
 #else
-	int result;
+	return 0;
+#endif
+#elif CONFIG_KFSW_BOOT_STORE
+	return flight_routes();
+#else
+	int result = apply_table(csp_route_table);
 
-#if CONFIG_KFSW_BOOT_STORE
-	choose_routes();
-#endif
-	result = apply_table(csp_route_table);
-	if (result == 0) {
-		return 0;
-	}
-#if CONFIG_KFSW_BOOT_STORE
-	if (csp_routes_trial != 0U) {
-		csp_routes_trial = 0U;
-		back_to_kept_routes();
-		if (is_compiled(csp_route_table)) {
-			return use_compiled(result);
-		}
-		result = apply_table(csp_route_table);
-		if (result == 0) {
-			return 0;
-		}
-	}
-#endif
 	if (result == -EINVAL) {
-		/* Put the stored value back to the compiled one, so the pending value says
-		   what is in effect; a persistent write is saved by the usual autosave.
-		   A table whose link did not open is kept: it may open next time. */
-		set_wanted_routes(CONFIG_KFSW_CSP_ROUTE_TABLE);
+		(void)set_wanted_routes(CONFIG_KFSW_CSP_ROUTE_TABLE);
 	}
-	return use_compiled(result);
+	return result == 0 ? 0 : use_compiled(result);
 #endif
 }
 
@@ -661,6 +772,7 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.name = "csp_routes_trial",
 		.description = "1 while the routes wait for routes_keep",
 		.value = &csp_routes_trial,
+		.sample = sample_routes_trial,
 		.default_value = {.u8 = 0U},
 	},
 #endif

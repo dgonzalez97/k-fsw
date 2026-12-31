@@ -6,3 +6,7 @@ tests:
   kfsw.app.routes_trial: {}
   kfsw.app.routes_trial.golden:
     extra_args: TEST_GOLDEN=ON
+  kfsw.app.routes_trial.golden.csp1:
+    extra_args: TEST_GOLDEN=ON
+    extra_configs:
+      - CONFIG_KFSW_CSP_VERSION_1=y

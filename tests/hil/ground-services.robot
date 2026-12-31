@@ -12,6 +12,13 @@ Ground Parameters And Remote Housekeeping Keep Their Reply Checks
     ...    --only    param-and-hk    stdout=${OUTPUT DIR}/ground-services.out    stderr=STDOUT    timeout=420
     HIL Command Should Pass    ${result}    GROUND SERVICES RESULT: PASS
 
+Route Confirmation And Rollback Survive Hosted Restarts
+    [Tags]    software    ground    ground-services    csp    persistence    recovery
+    Require Hosted Ground Dependencies
+    ${result}=    Run Process    ${KFSW_PYTHON}    ${KFSW_REPO_DIR}/tests/ground-services-smoke.py
+    ...    --only    routes    stdout=${OUTPUT DIR}/routes.out    stderr=STDOUT    timeout=420
+    HIL Command Should Pass    ${result}    GROUND SERVICES RESULT: PASS
+
 FTP Replacement Survives A Hosted Restart
     [Tags]    software    ground    ground-services    ftp    persistence
     Require Hosted Ground Dependencies
