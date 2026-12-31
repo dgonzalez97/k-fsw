@@ -571,6 +571,9 @@ ZTEST(limits, test_the_table_reports_what_the_service_counted)
 	struct kfsw_param_info info;
 	zassert_ok(kfsw_param_get_info("limits_enabled", &info));
 	zassert_true(info.flags & KFSW_PARAM_FLAG_ACTIVATION);
+	/* An interval of 0 stops the sweeps too, so it takes the PIN as well. */
+	zassert_ok(kfsw_param_get_info("limits_interval_ms", &info));
+	zassert_true(info.flags & KFSW_PARAM_FLAG_ACTIVATION);
 	zassert_ok(load("t_counter > 10 1 0 count\n"));
 	zassert_ok(kfsw_param_get("limits_rules", &value));
 	zassert_equal(value.scalar.u8, 1U);

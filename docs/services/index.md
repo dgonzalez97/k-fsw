@@ -1408,8 +1408,9 @@ visible on the terminal while it is typed, and in anything that records it.
 #### Protected parameter writes
 
 These are `boot_confirmed`, `boot_attempts_left`, `boot_attempts_max`,
-`gndwdt_enabled`, `ground_wtd_timeout` and `limits_enabled`. The write is a
-normal libparam PUSH with flag `0x10` in its second byte and the PIN as four
+`gndwdt_enabled`, `ground_wtd_timeout`, `limits_enabled` and
+`limits_interval_ms`. The write is a normal libparam PUSH with flag `0x10` in its
+second byte and the PIN as four
 ASCII digits at the end of the packet, after the hardware ID if there is one.
 Writes of other parameters, and all reads, keep the libparam format.
 

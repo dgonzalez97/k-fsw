@@ -20,13 +20,13 @@ def check(pair):
     flight = pair.flight_command
 
     ground('param get 1 limits_interval_ms', '1:limits_interval_ms = 10000')
-    ground('param set 1 limits_interval_ms 8000', '1:limits_interval_ms = 8000')
+    ground('param set 1 limits_interval_ms 8000 1234', '1:limits_interval_ms = 8000')
     ground('param get 1 limits_interval_ms', '1:limits_interval_ms = 8000')
     flight('param get limits_interval_ms', 'limits_interval_ms = 8000')
     print('  [ok] remote PARAM write and fresh read agree with the serving node')
 
     for name, value, before in (('ground_wtd_timeout', 8000, 86400), ('gndwdt_enabled', 0, None),
-                                ('limits_enabled', 0, 1)):
+                                ('limits_enabled', 0, 1), ('limits_interval_ms', 0, 8000)):
         ground(f'param set 1 {name} {value}',
                f'param set: {name} is protected; end the line with the pin of node 1')
         ground(f'param set 1 {name} {value} 4321',
@@ -37,10 +37,11 @@ def check(pair):
         ground(f'param set 1 {name} {value} 1234', f'1:{name} = {value}')
         flight(f'param get {name}', f'{name} = {value}')
     ground('param set 1 limits_enabled 1 1234', '1:limits_enabled = 1')
+    ground('param set 1 limits_interval_ms 8000 1234', '1:limits_interval_ms = 8000')
     print('  [ok] node 19 writes protected parameters with the pin and not without it')
 
     # A pin after an ordinary write changes nothing.
-    ground('param set 1 limits_interval_ms 8000 1234', '1:limits_interval_ms = 8000')
+    ground('param set 1 csp_packet_trace 0 1234', '1:csp_packet_trace = 0')
 
     assert '2030-03-17' in ground('csp clock set 1900000000', 'clock: ')
     ground('csp clock 1 sync', 'a K-FSW node needs its pin: csp clock 1 sync <pin>')
@@ -69,7 +70,7 @@ def check(pair):
     ground('param get 1 node_id', '1:node_id = 1')
     print('  [ok] the former name node_id still answers over CSP')
 
-    refused = ground('param set 1 limits_interval_ms 50', 'param set: node 1 refused the value')
+    refused = ground('param set 1 limits_interval_ms 50 1234', 'param set: node 1 refused the value')
     assert '1:limits_interval_ms = 50' not in refused, 'rejected write reported success'
     ground('csp ping 1', 'CSP ping 1: success')
     ground('param get 1 limits_interval_ms', '1:limits_interval_ms = 8000')

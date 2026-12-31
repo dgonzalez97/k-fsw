@@ -468,7 +468,7 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | `limits` | 0x00 | `limits_rules` | u8 | r | - | Rules in force |
 | `limits` | 0x01 | `limits_running` | u8 | r | - | Whether the periodic sweep is scheduled |
 | `limits` | 0x02 | `limits_enabled` | u8 | wpla | - | 0 stops the sweeps and keeps the loaded rules |
-| `limits` | 0x04 | `limits_interval_ms` | u32 | wpl | ms | Between periodic sweeps; 0 or 100 to 3600000 |
+| `limits` | 0x04 | `limits_interval_ms` | u32 | wpla | ms | Between periodic sweeps; 0 or 100 to 3600000 |
 | `limits` | 0x08 | `limits_sweeps` | u32 | r | - | Sweeps completed while enabled |
 | `limits` | 0x0c | `limits_fires` | u32 | r | - | Actions released |
 | `limits` | 0x10 | `limits_failures` | u32 | r | - | Parameter reads and releases that failed |
