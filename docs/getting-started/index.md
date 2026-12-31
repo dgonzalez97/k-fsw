@@ -69,7 +69,7 @@ In an empty directory, clone the manifest repository:
 ```bash
 mkdir k-fsw-workspace
 cd k-fsw-workspace
-git clone https://github.com/dgonzalez97/k-fsw.git
+git clone --branch develop https://github.com/dgonzalez97/k-fsw.git
 ```
 
 Create the Python environment and install west:
@@ -382,29 +382,68 @@ example in `kfsw-modules/temperature-sensor-example/`: it runs on KFSW-Linux
 without hardware and has a parameter table, a command, a shell group and
 events. Its `README.md` lists the files.
 
-### Run the example first
+### Trace a temperature setting into housekeeping
 
-The example is off in the default Linux build. Its profile turns it on:
+Use one Linux node to check that the module and ground teams agree on
+the field order, units and representation of an absent sensor. From the
+workspace root, build the example in its own directory. Run with simulated
+flash in RAM so this exercise leaves saved settings and reports untouched.
 
 ```bash
-KFSW_PRISTINE=always \
-  KFSW_EXTRA_CONF_FILE="$PWD/k-fsw/config/profiles/linux-temperature.conf" \
-  ./k-fsw/tools/build.sh linux
-./k-fsw/tools/kfsw-linux run
+./k-fsw/tools/kfsw-linux run --profile linux-temperature -flash_in_ram
 ```
 
-After `@READY`:
+The launcher builds a missing image once. Run
+`./k-fsw/tools/kfsw-linux build --profile linux-temperature` to rebuild it
+after a source change. Wait for `@SERVICES ok failures=0` and `@READY`
+before entering these commands at the node prompt.
 
 ```text
-kfsw:~$ temp status
-kfsw:~$ param table 51
-kfsw:~$ cmd list
+temp status
+param table 51
+cmd show temp_clear
+hk define 0 51:0 51:16 51:24
+hk collect 0
+hk get 0
 ```
 
-native_sim has no temperature sensor, so the reading is the reserved invalid
-value and `temp_valid` is 0. The table, the counters, the alarm setting, the
-command and the events behave as on a board. To turn the example off, build
-again with `KFSW_PRISTINE=always` and without the profile.
+Expect `die: absent`. This profile has no physical sensor. `cmd show`
+checks that `temp_clear` is registered as command 64 without running it.
+Report 0 takes three values from table 51. The offsets in `hk define`
+are decimal. Read the nine payload bytes in order, most significant byte first.
+
+| Offset | Parameter | Hex bytes | Meaning |
+| --- | --- | --- | --- |
+| 0 | `temp_mcu_mc` | `80000000` | Reserved invalid reading |
+| 16 | `temp_valid` | `00` | Discard this reading |
+| 24 | `temp_alarm_mc` | `00014c08` | 85000 m°C, or 85 °C |
+
+Change the alarm threshold to 80 °C, collect another sample, then try
+one unit above the allowed maximum of 125000 m°C.
+
+```text
+param set temp_alarm_mc 80000
+hk collect 0
+hk get 0
+param set temp_alarm_mc 125001
+param get temp_alarm_mc
+```
+
+The payload should change from `800000000000014c08` to
+`800000000000013880`. Only the last four bytes change. The second write
+should fail with `-34` and the final read should show `temp_alarm_mc = 80000`.
+Press `Ctrl-C` to discard the simulated flash. Checking real samples and
+alarm crossings still requires a sensor or a test fixture.
+
+To test the payload interface from a second node, stop the simulator.
+The following check starts a fresh process with its own flash, sends
+`temp_clear` over CSP with and without an extra argument, and verifies the
+alarm threshold and report after each reply.
+
+```bash
+.venv/bin/python k-fsw/tests/temperature-smoke.py \
+  --executable build/linux+linux-temperature/zephyr/zephyr.exe
+```
 
 ### Copy it
 
