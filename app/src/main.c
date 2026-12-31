@@ -63,6 +63,9 @@ BUILD_ASSERT(CONFIG_KFSW_HEALTH_INTERVAL_MS <=
 #if CONFIG_KFSW_LIMITS
 #include <kfsw/services/limits.h>
 #endif
+#if CONFIG_KFSW_COMMAND && CONFIG_KFSW_STORAGE
+#include <kfsw/services/storage_commands.h>
+#endif
 #if CONFIG_KFSW_HK
 #include <kfsw/services/hk.h>
 #endif
@@ -399,6 +402,9 @@ static const struct kfsw_command_definition_set *const command_sets[] = {
 #endif
 #if CONFIG_KFSW_LIMITS
 	&kfsw_limits_command_definitions,
+#endif
+#if CONFIG_KFSW_STORAGE
+	&kfsw_storage_command_definitions,
 #endif
 #if CONFIG_KFSW_GNDWDT
 	&kfsw_gndwdt_command_definitions,

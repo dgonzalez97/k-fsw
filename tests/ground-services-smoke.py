@@ -166,9 +166,35 @@ def check_ftp_replacement(pair):
     print('  [ok] shorter FTP replacement survived receiver restart with exact length and bytes')
 
 
+def check_saved_data(pair):
+    ground = pair.ground_command
+    flight = pair.flight_command
+
+    flight('param set limits_interval_ms 9000', 'limits_interval_ms = 9000')
+    flight('param save', 'Parameter snapshot save: PASS')
+    ground('param clear 1 4321', 'param_clear: denied, wrong pin')
+    ground('param clear 1', 'param_clear takes 1 argument(s), got 0')
+    flight('param load', 'Parameter snapshot load: PASS')
+    ground('param clear 1 1234', 'snapshot: deleted')
+    flight('param load', 'no saved snapshot')
+    flight('param get limits_interval_ms', 'limits_interval_ms = 9000')
+    print('  [ok] saved parameters are deleted with the pin, and RAM keeps its values')
+
+    ground('ftp generate /build/keep.bin 127', 'FTP generate /build/keep.bin: PASS')
+    ground('ftp put 1 /build/keep.bin /build/keep.bin', 'PASS')
+    ground('storage format 1 4321', 'storage_format: denied, wrong pin')
+    ground('ftp stat 1 /build/keep.bin', 'bytes: 127')
+    ground('storage format 1 1234', 'storage: formatted')
+    ground('ftp stat 1 /build/keep.bin', 'not found')
+    ground('ftp put 1 /build/keep.bin /build/keep.bin', 'PASS')
+    flight('storage test', 'Storage test: PASS')
+    print('  [ok] a format with the pin empties the storage and leaves it usable')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--only', choices=('param-and-hk', 'procedure', 'ftp-replacement'))
+    parser.add_argument('--only', choices=('param-and-hk', 'procedure', 'ftp-replacement',
+                                            'saved-data'))
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError('Ground reply checks require Python assertions')
@@ -187,6 +213,9 @@ def main():
                 check_exclusive_procedure(pair)
             if args.only in (None, 'ftp-replacement'):
                 check_ftp_replacement(pair)
+            # Last, since the format deletes the files of the other checks.
+            if args.only in (None, 'saved-data'):
+                check_saved_data(pair)
         except BaseException:
             print('GROUND SERVICES RESULT: FAIL')
             if hasattr(pair, 'output'):

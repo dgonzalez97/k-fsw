@@ -440,9 +440,9 @@ without replying. In that case the ground station prints `did not answer`.
 | `param persist <table>` | Write the entire snapshot and show that table's share |
 | `param load` | Apply the saved snapshot |
 | `param defaults` | Reset snapshot values to their defaults in RAM only |
-| `param clear` | Delete the snapshot and leave RAM unchanged |
+| `param clear [<node> <pin>]` | Delete the snapshot and leave RAM unchanged, here or on another node |
 
-These commands act on the local node and leave the boot attempt budget
+Without a node these commands act on the local one. They leave the boot attempt budget
 and other owner-managed values alone. With `param_autosave` on, changing
 a snapshot value triggers a save. If the save fails, the new value stays
 in RAM. Check `param get param_save_failures` and the log. See @ref services.
@@ -452,6 +452,7 @@ in RAM. Check `param get param_save_failures` and the log. See @ref services.
 | Command | Arguments | Meaning |
 | --- | --- | --- |
 | `storage info` | none | Filesystem, backend, mount point, state, total and free bytes |
+| `storage format` | `<node> <pin>` | Delete every file of a node, or repair a filesystem that does not mount |
 | `storage test` | none | Create, write, read, overwrite and delete a test file |
 | `storage test write` | `<value>` | Write the persistence test value |
 | `storage test read` | `<value>` | Read and compare the persistence test value |
@@ -473,6 +474,13 @@ tmp_free_bytes: 31744
 
 `storage test` writes to flash. The `tmp_` lines are the RAM volume,
 formatted at every boot.
+
+`storage format <node> <pin>` sends the command `storage_format <pin>`; the
+node checks the PIN. It is refused as busy while a file is open, a file
+transfer runs or an HK report is being stored, so stop those first. Values in
+RAM, the boot store, the firmware slots and Golden are not touched. It also
+works on a node whose storage did not mount at boot. Restart that node
+afterwards, since services such as file transfer start only with storage.
 
 ## File transfer
 
@@ -611,6 +619,7 @@ the service's header.
 | 24 | `golden_enter` | `kfsw-services`, `golden.h`; registered by the composition |
 | 25 | `limits_load` | `kfsw-services`, `limits.h` |
 | 26 | `fbo_stop` | `kfsw-services`, `fbo.h` |
+| 27, 28 | `storage_format`, `param_clear` | `kfsw-services`, `storage_commands.h` |
 | 40 to 43 | `gpredict_select`, `gpredict_enable`, `gpredict_park`, `gpredict_clear` | `kfsw-modules`, `gpredict.h` |
 | 64 | `temp_clear` | `kfsw-modules`, `temperature_sensor_example.h` |
 

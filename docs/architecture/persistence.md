@@ -56,6 +56,10 @@ reports the block to LittleFS as bad, and LittleFS writes the data to another
 one. If no block takes the data, the save fails with an error and the last
 saved file stays.
 
+A volume that is damaged and not erased stays unmounted. `kfsw_storage_format()`,
+behind the PIN command `storage_format`, empties the volume or repairs it, and
+leaves it mounted. It refuses while a file is open.
+
 On a board whose flash has only a few large sectors, LittleFS cannot hold a
 directory tree directly. There the platform puts a ZMS disk between the
 partition and LittleFS (`src/storage_zms_disk.c`): many small logical sectors

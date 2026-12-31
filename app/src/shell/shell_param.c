@@ -15,6 +15,9 @@
 
 #include "shell_pin.h"
 #include "shell_remote.h"
+#if CONFIG_KFSW_COMMAND
+#include "shell_command.h"
+#endif
 #endif
 
 /* Node 0 in this file is the local parameter table. */
@@ -942,8 +945,21 @@ static int cmd_param_clear(const struct shell *sh, size_t argc, char **argv)
 {
 	int result;
 
-	ARG_UNUSED(argc);
-	ARG_UNUSED(argv);
+	if (argc > 1U) {
+#if CONFIG_KFSW_COMMAND
+		uint16_t node;
+
+		/* The pin is checked on the node that deletes its snapshot. */
+		result = kfsw_shell_parse_node(sh, argv[1], &node);
+		if (result != 0) {
+			return result;
+		}
+		return kfsw_shell_run_command(sh, node, "param_clear", argc - 2U, &argv[2]);
+#else
+		shell_error(sh, "This build sends no commands to other nodes");
+		return -ENOTSUP;
+#endif
+	}
 
 	result = kfsw_param_persist_clear();
 	if (result != 0) {
@@ -958,8 +974,9 @@ static int cmd_param_clear(const struct shell *sh, size_t argc, char **argv)
 SHELL_STATIC_SUBCMD_SET_CREATE(
 	param_commands,
 #if CONFIG_KFSW_PARAM_PERSISTENCE
-	SHELL_CMD_ARG(clear, NULL, "Delete the saved snapshot; RAM is unchanged", cmd_param_clear,
-		      1, 0),
+	SHELL_CMD_ARG(clear, NULL,
+		      "Delete the saved snapshot; RAM is unchanged: clear or clear <node> <pin>",
+		      cmd_param_clear, 1, 2),
 	SHELL_CMD_ARG(defaults, NULL, "Restore compiled defaults in RAM only", cmd_param_defaults,
 		      1, 0),
 #endif

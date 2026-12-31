@@ -9,6 +9,9 @@
 #include <kfsw/platform/storage.h>
 
 #include "diagnostics/storage_diagnostics.h"
+#if CONFIG_KFSW_COMMAND
+#include "shell_command.h"
+#endif
 
 #define KFSW_STORAGE_TEST_PATH KFSW_STORAGE_MOUNT_POINT "/.storage-test"
 #define KFSW_STORAGE_PERSISTENCE_PATH KFSW_STORAGE_MOUNT_POINT "/.persistence-test"
@@ -125,8 +128,25 @@ static int cmd_storage_test(const struct shell *sh, size_t argc, char **argv)
 	return -EINVAL;
 }
 
+#if CONFIG_KFSW_COMMAND
+static int cmd_storage_format(const struct shell *sh, size_t argc, char **argv)
+{
+	uint16_t node;
+	int result = kfsw_shell_parse_node(sh, argv[1], &node);
+
+	/* The pin is checked on the node that formats its storage. */
+	return (result != 0)
+		       ? result
+		       : kfsw_shell_run_command(sh, node, "storage_format", argc - 2U, &argv[2]);
+}
+#endif
+
 SHELL_STATIC_SUBCMD_SET_CREATE(
 	storage_commands,
+#if CONFIG_KFSW_COMMAND
+	SHELL_CMD_ARG(format, NULL, "Delete every file of a node: format <node> <pin>",
+		      cmd_storage_format, 3, 0),
+#endif
 	SHELL_CMD_ARG(info, NULL, "Show filesystem storage status", cmd_storage_info, 1,
 		      0),
 	SHELL_CMD_ARG(test, NULL, "Run storage test: test [write|read <value>]",

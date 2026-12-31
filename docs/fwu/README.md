@@ -483,7 +483,7 @@ stays running. These software checks provide no physical boot evidence.
 
 A node that is running Golden stays on the recovery image until its boot
 attempts are refilled or an application is installed. To start the image it
-already has, see @ref architecture_fault_recovery. These steps install a new one over CAN from a ground node. The reboot
+already has, see @ref fault_recovery. These steps install a new one over CAN from a ground node. The reboot
 and swap times were measured on a NUCLEO-L496ZG on 20 November 2026, with CAN at
 1 Mbit/s and CSP v1. The upload was measured there on 21 November at 500 kbit/s,
 in one pass with no block resent.

@@ -124,7 +124,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `log remote` | 1-3 | Another node's recent messages: remote &lt;node&gt; [count] [level] | always | `k-fsw/app/src/shell/shell_system.c` |
 | `log test` | 0 | Exercise all log levels | always | `k-fsw/app/src/shell/shell_system.c` |
 | `param` | - | Parameter commands. | always | `k-fsw/app/src/shell/shell_param.c` |
-| `param clear` | 0 | Delete the saved snapshot; RAM is unchanged | always | `k-fsw/app/src/shell/shell_param.c` |
+| `param clear` | 0-2 | Delete the saved snapshot; RAM is unchanged: clear or clear &lt;node&gt; &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_param.c` |
 | `param defaults` | 0 | Restore compiled defaults in RAM only | always | `k-fsw/app/src/shell/shell_param.c` |
 | `param get` | 1-2 | Get local or remote value: get [node] &lt;name&gt; | always | `k-fsw/app/src/shell/shell_param.c` |
 | `param load` | 0 | Reload the saved snapshot into RAM | always | `k-fsw/app/src/shell/shell_param.c` |
@@ -148,6 +148,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 | `scrub learn` | 1 | Take what is on flash now as the reference: learn &lt;region&gt; | always | `k-fsw/app/src/shell/shell_scrub.c` |
 | `status` | 0-1 | Show status, here or on a node: status [node] | always | `k-fsw/app/src/shell/shell_system.c` |
 | `storage` | - | Filesystem storage commands. | always | `k-fsw/app/src/shell/shell_storage.c` |
+| `storage format` | 2 | Delete every file of a node: format &lt;node&gt; &lt;pin&gt; | always | `k-fsw/app/src/shell/shell_storage.c` |
 | `storage info` | 0 | Show filesystem storage status | always | `k-fsw/app/src/shell/shell_storage.c` |
 | `storage test` | 0-2 | Run storage test: test [write\|read &lt;value&gt;] | always | `k-fsw/app/src/shell/shell_storage.c` |
 | `table` | - | Parameter tables uploaded as files. | always | `k-fsw/app/src/shell/shell_table.c` |
@@ -196,6 +197,8 @@ What a ground station or another node can ask this one to run over CSP. `Claim` 
 | 24 | `golden_enter` | 1 | yes | pin | Enter recovery in place and restart: golden_enter &lt;pin&gt;. | always | `k-fsw/app/src/commands/command_definitions.c` |
 | 25 | `limits_load` | 2 | yes | pin | Replace the limits rules: limits_load &lt;pin&gt; &lt;file&gt;. | always | `kfsw-services/src/limits/limits_commands.c` |
 | 26 | `fbo_stop` | 1 | yes | pin | Stop the running procedure: fbo_stop &lt;pin&gt;. | always | `kfsw-services/src/fbo/fbo_commands.c` |
+| 27 | `storage_format` | 1 | yes | pin | Delete every file and repair the filesystem: storage_format &lt;pin&gt;. | always | `kfsw-services/src/storage_commands.c` |
+| 28 | `param_clear` | 1 | yes | pin | Delete the saved parameters, RAM unchanged: param_clear &lt;pin&gt;. | always | `kfsw-services/src/storage_commands.c` |
 | 40 | `gpredict_select` | 1 | yes | - | Judge the next bearing by a profile: gpredict_select &lt;index&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 41 | `gpredict_enable` | 2 | yes | - | Allow or forbid selecting a profile: gpredict_enable &lt;index&gt; &lt;1\|0&gt;. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |
 | 42 | `gpredict_park` | 0 | yes | - | Send the antenna to its park position now. | always | `kfsw-modules/gpredict/src/gpredict_commands.c` |

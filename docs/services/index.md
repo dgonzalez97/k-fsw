@@ -1380,7 +1380,7 @@ and no node is on a list. There is no session either: every request carries it.
 
 | Protected action | Where the PIN goes |
 | --- | --- |
-| `reboot`, `golden_enter`, `clock_set`, `limits_load`, `fbo_stop` | First argument of the command |
+| `reboot`, `golden_enter`, `clock_set`, `limits_load`, `fbo_stop`, `storage_format`, `param_clear` | First argument of the command |
 | Remote write of a parameter with mode letter `a` | After the libparam queue |
 | Upload to `/firmware.bin` over FTP | After the options of the extended PUT |
 | FWU-lite activation and Golden replacement | Payload of the request |

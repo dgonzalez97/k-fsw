@@ -746,4 +746,37 @@ ZTEST(storage_zms, test_shared_budget_history_and_failure_recovery)
 	fail_zms_read_length = 0U;
 }
 
+/* The boot store shares the partition, and a format repairs only the files. */
+ZTEST(storage_zms, test_format_repairs_the_files_and_keeps_the_boot_store)
+{
+	uint8_t left;
+	uint8_t maximum;
+
+	reset_media();
+	zassert_ok(kfsw_boot_store_open());
+	zassert_ok(kfsw_boot_store_write(2U, 3U));
+	zassert_ok(disk_access_init(NAME));
+	memset(data, 0, SIZE);
+	for (uint32_t sector = 0U; sector < COUNT; sector++) {
+		zassert_ok(disk_access_write(NAME, data, sector, 1));
+	}
+	remount();
+	zassert_equal(kfsw_storage_mount(), -EFAULT);
+
+	zassert_ok(kfsw_storage_format());
+	zassert_ok(save(1U));
+	zassert_ok(kfsw_storage_format());
+	zassert_true(kfsw_storage_is_ready());
+	zassert_ok(save(2U));
+	zassert_ok(kfsw_storage_unmount());
+	zassert_ok(kfsw_storage_mount());
+	check_saved(2U, 2U);
+	zassert_ok(kfsw_storage_unmount());
+
+	zassert_ok(kfsw_boot_store_open());
+	zassert_ok(kfsw_boot_store_read(&left, &maximum));
+	zassert_equal(left, 2U);
+	zassert_equal(maximum, 3U);
+}
+
 ZTEST_SUITE(storage_zms, NULL, setup, NULL, NULL, NULL);
