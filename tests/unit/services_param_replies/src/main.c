@@ -30,6 +30,10 @@ enum response_mode {
 	LIST_NO_END,
 	LIST_BAD_CRC,
 	LIST_BAD_COUNT,
+	LIST_LARGE_BAD_INDEX,
+	LIST_LARGE_BAD_ITEM,
+	LIST_LARGE_CHANGED_COUNT,
+	LIST_TOO_LARGE,
 	VALUE_NO_END,
 	VALUE_MISSING,
 	VALUE_DUPLICATE,
@@ -110,9 +114,16 @@ static csp_packet_t *list_reply(void)
 	packet->data[1] = requested_index == 2 ? 1 : 0;
 	sys_put_be16(requested_index, &packet->data[2]);
 	sys_put_be16(mode == LIST_BAD_COUNT && requested_index == 1 ? 3 : 2, &packet->data[4]);
+	if (mode == LIST_TOO_LARGE || mode == LIST_LARGE_BAD_INDEX || mode == LIST_LARGE_BAD_ITEM ||
+	    (mode == LIST_LARGE_CHANGED_COUNT && requested_index == 1)) {
+		sys_put_be16(CONFIG_KFSW_PARAM_REMOTE_POOL_SIZE + 1U, &packet->data[4]);
+	}
+	if (mode == LIST_LARGE_BAD_INDEX) {
+		sys_put_be16(1U, &packet->data[2]);
+	}
 	sys_put_be32(list_crc ^ (mode == LIST_BAD_CRC ? 1U : 0U), &packet->data[6]);
 	packet->length = LIST_HEADER;
-	if (requested_index < 2) {
+	if (requested_index < 2 && mode != LIST_LARGE_BAD_ITEM) {
 		memcpy(&packet->data[LIST_HEADER], &descriptors[requested_index],
 		       offsetof(param_transfer3_t, help) + 1);
 		packet->length += offsetof(param_transfer3_t, help) + 1;
@@ -364,6 +375,29 @@ ZTEST(param_replies, test_incomplete_list_never_enters_shared_cache)
 		zassert_is_null(param_list_find_id(PEER, ID_B));
 		mode = GOOD;
 		zassert_ok(kfsw_param_remote_refresh(PEER));
+	}
+}
+
+ZTEST(param_replies, test_only_a_valid_oversized_list_reports_capacity)
+{
+	const enum response_mode cases[] = {LIST_LARGE_BAD_INDEX, LIST_LARGE_BAD_ITEM,
+					    LIST_LARGE_CHANGED_COUNT, LIST_TOO_LARGE};
+	int buffers = csp_buffer_remaining();
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		mode = cases[i];
+		transactions = 0;
+		zassert_equal(kfsw_param_remote_refresh(PEER),
+			      mode == LIST_TOO_LARGE ? -ENOSPC : -EBADMSG, "case %zu", i);
+		zassert_equal(transactions, mode == LIST_LARGE_CHANGED_COUNT ? 2 : 1);
+		zassert_equal(csp_buffer_remaining(), buffers);
+		zassert_is_null(param_list_find_id(PEER, ID_A));
+		zassert_is_null(param_list_find_id(PEER, ID_B));
+		mode = GOOD;
+		zassert_ok(kfsw_param_remote_refresh(PEER));
+		zassert_not_null(param_list_find_id(PEER, ID_A));
+		zassert_not_null(param_list_find_id(PEER, ID_B));
+		zassert_equal(csp_buffer_remaining(), buffers);
 	}
 }
 
