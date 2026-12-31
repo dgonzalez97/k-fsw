@@ -1644,9 +1644,9 @@ Table 36 exposes the measurements:
 
 An event is raised when a sweep finds a thread at the alert threshold that was
 not there in the sweep before. A thread that stays there raises no second event.
-The event and the log line describe the new thread, or the busiest of them if
-several are new, and the log line also gives the number of threads over the
-threshold.
+The event and the log line describe the new thread. If several are new, the
+busiest comes first and each later sweep reports one more. The log line also
+gives the number of threads over the threshold.
 
 Use `resmon show` for the summary, `resmon sample` for a new sweep and
 `resmon alert <percent>` to set the threshold.
