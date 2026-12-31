@@ -36,17 +36,17 @@ manifest:
 
     - name: kfsw-platform
       remote: kfsw
-      revision: a29a3e064341e6ee49d87add8427d50a70159176
+      revision: b251d1aff1fd3b4058c3231bd298c21743379127
       path: kfsw-platform
 
     - name: kfsw-services
       remote: kfsw
-      revision: a29a3e064341e6ee49d87add8427d50a70159176
+      revision: b251d1aff1fd3b4058c3231bd298c21743379127
       path: kfsw-services
 
     - name: kfsw-comms
       remote: kfsw
-      revision: a29a3e064341e6ee49d87add8427d50a70159176
+      revision: b251d1aff1fd3b4058c3231bd298c21743379127
       path: kfsw-comms
 
     - name: kfsw-modules
