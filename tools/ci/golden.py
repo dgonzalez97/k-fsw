@@ -29,12 +29,26 @@ FORBIDDEN = {
 }
 
 
-def check_config(path, board=None):
-    config = dict(
+def read_config(path):
+    return dict(
         line.split("=", 1)
         for line in path.read_text().splitlines()
         if line.startswith("CONFIG_") and "=" in line
     )
+
+
+def ground_watchdog_timeout(path):
+    config = read_config(path)
+    if config.get("CONFIG_KFSW_GNDWDT") != "y":
+        raise ValueError(f"{path}: CONFIG_KFSW_GNDWDT must be enabled")
+    value = config.get("CONFIG_KFSW_GNDWDT_TIMEOUT_S", "")
+    if not value.isdecimal() or int(value) == 0:
+        raise ValueError(f"{path}: missing or invalid CONFIG_KFSW_GNDWDT_TIMEOUT_S")
+    return int(value)
+
+
+def check_config(path, board=None):
+    config = read_config(path)
     failures = []
     required = {**REQUIRED, **BOARD_REQUIRED.get(board, {})}
     forbidden = {**FORBIDDEN, **BOARD_FORBIDDEN.get(board, {})}
@@ -261,7 +275,20 @@ def main():
     failures = 0
     for board in (args.board or sorted(RECOVERY)):
         build = (args.build_dir / f"ci-golden-{board}").resolve()
-        failures += build_and_check(board, RECOVERY[board], key, build, args.extra_conf)
+        result = build_and_check(board, RECOVERY[board], key, build, args.extra_conf)
+        failures += result
+        if result or board != "nucleo_l496zg":
+            continue
+        flight = args.build_dir / board / "zephyr/.config"
+        # A standalone --board build may have no flight companion. CI builds it first.
+        if args.board and not flight.exists():
+            print(f"GOLDEN {board}: ground watchdog comparison NOT RUN - missing {flight}")
+            continue
+        expected = ground_watchdog_timeout(flight)
+        actual = ground_watchdog_timeout(build / "app/zephyr/.config")
+        if actual != expected:
+            raise ValueError(f"{board}: CONFIG_KFSW_GNDWDT_TIMEOUT_S flight={expected} Golden={actual}")
+        print(f"GOLDEN {board}: flight and recovery ground watchdog default {actual} s")
     if failures:
         print(f"GOLDEN RESULT: FAIL - {failures} recovery composition(s) rejected")
         return 1

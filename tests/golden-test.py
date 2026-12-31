@@ -2,6 +2,7 @@
 """Exercise the Golden gate against resolved configuration fixtures."""
 
 import importlib.util
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -35,6 +36,36 @@ class GoldenComposition(unittest.TestCase):
 
     def test_nucleo_golden_resolved_configuration(self):
         self.assertEqual(self.check(), [])
+
+    def test_l496_flight_and_golden_ground_watchdog_defaults(self):
+        root = self.config.parents[2]
+        flight = root / 'nucleo_l496zg/zephyr/.config'
+        golden = root / 'ci-golden-nucleo_l496zg/app/zephyr/.config'
+        for path in (flight, golden):
+            path.parent.mkdir(parents=True)
+        enabled = 'CONFIG_KFSW_GNDWDT=y\n'
+        timeout = 'CONFIG_KFSW_GNDWDT_TIMEOUT_S='
+        golden.write_text(enabled + timeout + '86400\n')
+        with (patch.dict(os.environ, KFSW_MCUBOOT_KEY=__file__),
+              patch.object(sys, 'argv', ['golden.py', '--build-dir', str(root)]),
+              patch.object(GOLDEN, 'build_and_check', return_value=0)):
+            with self.assertRaises(FileNotFoundError):
+                GOLDEN.main()
+            with (patch.object(sys, 'argv', [*sys.argv, '--board', 'nucleo_l496zg']),
+                  patch.object(sys, 'stdout', io.StringIO()) as output):
+                self.assertEqual(GOLDEN.main(), 0)
+                self.assertIn('comparison NOT RUN', output.getvalue())
+            flight.write_text(golden.read_text())
+            self.assertEqual(GOLDEN.main(), 0)
+            for path in (flight, golden):
+                original = path.read_text()
+                for bad in (enabled, timeout + '86400\n', enabled + timeout + '7200\n',
+                            enabled + timeout + '0\n', enabled + timeout + 'invalid\n'):
+                    with self.subTest(path=path, config=bad):
+                        path.write_text(bad)
+                        with self.assertRaisesRegex(ValueError, 'CONFIG_KFSW_GNDWDT'):
+                            GOLDEN.main()
+                path.write_text(original)
 
     def test_nucleo_golden_rejects_missing_or_wrong_update_configuration(self):
         expected = {

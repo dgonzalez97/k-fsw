@@ -279,13 +279,8 @@
           "kind": "software",
           "test": "tests/golden-test.py",
           "suite": "GoldenComposition",
-          "case": "test_nucleo_golden_resolved_configuration",
-          "configuration": "Partial composition regression only; it checks GNDWDT enablement, not equality of resolved default timeouts."
-        },
-        {
-          "kind": "software",
-          "test": "none",
-          "reason": "Compare resolved default ground-watchdog timeouts in reference flight and Golden builds (planned: H1)."
+          "case": "test_l496_flight_and_golden_ground_watchdog_defaults",
+          "configuration": "The L496 Software CI job runs tools/ci/golden.py to compare CONFIG_KFSW_GNDWDT_TIMEOUT_S in the resolved flight and Golden configurations. Fixtures cover disabled, missing and unequal settings."
         },
         {
           "kind": "physical",
