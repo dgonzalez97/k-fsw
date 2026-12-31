@@ -150,15 +150,75 @@ ZTEST(fwu_mcuboot, test_unowned_test_and_permanent_are_protected)
 	zassert_equal(erases, 0U);
 }
 
-ZTEST(fwu_mcuboot, test_incomplete_secondary_magic_is_not_an_empty_slot)
+static void write_slot(uint8_t id, off_t from_end, const void *data, size_t size)
 {
 	const struct flash_area *area;
 
-	zassert_ok(flash_area_open(SECONDARY, &area));
-	zassert_ok(flash_area_write(area, area->fa_size - sizeof(sample), sample, sizeof(sample)));
+	zassert_ok(flash_area_open(id, &area));
+	zassert_ok(flash_area_write(area, (off_t)area->fa_size - from_end, data, size));
 	flash_area_close(area);
+}
+
+static void damage_secondary_magic(void)
+{
+	write_slot(SECONDARY, sizeof(sample), sample, sizeof(sample));
 	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_NONE);
-	zassert_equal(begin(), -EBUSY);
+	/* MCUboot itself cannot use the slot again. */
+	zassert_not_ok(boot_request_upgrade(BOOT_UPGRADE_TEST));
+}
+
+ZTEST(fwu_mcuboot, test_damaged_secondary_magic_can_be_erased)
+{
+	const struct flash_area *area;
+
+	/* First with an initial image, then with a confirmed one. */
+	damage_secondary_magic();
+	stage();
+	reset_slot(SECONDARY);
+	zassert_ok(kfsw_fwu_abort());
+	zassert_ok(flash_area_open(PRIMARY, &area));
+	zassert_ok(boot_set_next(area, false, true));
+	flash_area_close(area);
+	damage_secondary_magic();
+	stage();
+	/* An abort clears it too. */
+	zassert_ok(kfsw_fwu_abort());
+	zassert_ok(begin());
+	damage_secondary_magic();
+	zassert_ok(kfsw_fwu_abort());
+	stage();
+}
+
+ZTEST(fwu_mcuboot, test_damaged_secondary_magic_keeps_the_other_refusals)
+{
+	const struct flash_area *area;
+	const uint8_t flag[8] = {1U, 0xffU, 0xffU, 0xffU, 0xffU, 0xffU, 0xffU, 0xffU};
+	struct boot_swap_state state;
+
+	zassert_ok(begin());
+	erases = 0U;
+	damage_secondary_magic();
+	failed_area = PRIMARY;
+	zassert_equal(kfsw_fwu_abort(), -EBUSY);
+	failed_area = SECONDARY;
+	zassert_equal(kfsw_fwu_abort(), -EBUSY);
+	failed_area = -1;
+	/* image_ok, then copy_done of the second slot. */
+	for (off_t from_end = 24; from_end <= 32; from_end += 8) {
+		write_slot(SECONDARY, from_end, flag, sizeof(flag));
+		zassert_ok(boot_read_swap_state_by_id(SECONDARY, &state));
+		zassert_equal(state.magic, BOOT_MAGIC_BAD);
+		zassert_equal(state.image_ok, from_end == 24 ? BOOT_FLAG_SET : BOOT_FLAG_UNSET);
+		zassert_equal(state.copy_done, from_end == 32 ? BOOT_FLAG_SET : BOOT_FLAG_UNSET);
+		zassert_equal(kfsw_fwu_abort(), -EBUSY);
+		reset_slot(SECONDARY);
+		damage_secondary_magic();
+	}
+	/* A running image on trial. */
+	zassert_ok(flash_area_open(PRIMARY, &area));
+	zassert_ok(boot_set_next(area, false, false));
+	flash_area_close(area);
+	zassert_equal(kfsw_fwu_abort(), -EBUSY);
 	zassert_equal(erases, 0U);
 }
 
