@@ -422,7 +422,15 @@ Before a tag, prepare and back up the bench, then run:
 ```
 
 This runs the software sequence, then `tools/ci/board.sh`, which can also run
-on its own. In order, it runs:
+on its own. The wrapper requires `flock` and holds an exclusive lock from
+before preflight until it exits. A concurrent run using the same lock file
+exits with status 75. The default file is `$XDG_CACHE_HOME/kfsw/hil.lock`,
+or `$HOME/.cache/kfsw/hil.lock` if `XDG_CACHE_HOME` is unset. Set
+`KFSW_HIL_LOCK_FILE` to a shared writable path when accounts with different
+cache directories use the same fixture. Coordinate standalone HIL scripts
+with the bench operator, as they do not acquire this lock.
+
+The board suite runs the following cases in order.
 
 1. CAN acceptance, then encrypted radio, before the other cases overwrite
    their baselines. Each skips without its inputs.
