@@ -19,44 +19,15 @@ commands, collect telemetry and rehearse recovery before the first board arrives
 
 | Service | What it does |
 | --- | --- |
-| [Firmware update (FWU)](docs/fwu/README.md) | Stage a signed image over FTP or write blocks directly to flash with FWU lite. Check the image before requesting a trial boot. |
-| [Health and watchdogs](docs/services/health-guide.md) | Supervise startup and component deadlines, identify a stalled component and let the hardware watchdog reset the node. |
+| [Firmware update (FWU)](docs/fwu/README.md#an-update-from-the-ground) | Upload a signed image over FTP or FWU lite. On the NUCLEO-L496ZG swap profile, MCUboot rolls back a trial if the node resets before confirmation. |
+| [Golden recovery](docs/communications/index.md#golden-recovery-routes) | On the L496, Golden can boot if the primary image is invalid or a confirmed image exhausts its boot budget. Golden keeps its own recovery routes. |
+| [Health and watchdogs](docs/services/health-guide.md) | Health stops feeding the hardware watchdog if a component misses its deadline. The [ground watchdog](docs/services/index.md#ground-watchdog) expects a separate feed from mission control. |
 | [Parameters](docs/services/index.md#parameters) | Read and change settings locally or over CSP. Validate writes, save selected values and check them against flash with `param verify`. |
 | [Commands and procedures](docs/services/index.md#file-based-operations) | Run a command from the ground, schedule it for a pass or execute a stored procedure. |
 | [Housekeeping](docs/services/index.md#housekeeping) | Sample groups of parameters together, store reports and send them to the ground for decoding in Yamcs. |
 | [Events, logs and limits](docs/architecture/fault-recovery.md) | Record what happened and trigger a mission-defined command when a value stays outside its limits. |
 | [File transfer](docs/services/index.md#file-transfer) | Upload, download and resume transfers. Check the length and CRC32 before replacing a file. |
 | [Communications](docs/communications/index.md) | Route CubeSat Space Protocol (CSP) packets over CAN and UART/KISS. With the boot store enabled, try a route change for one boot and confirm it from the ground. |
-
-### Firmware updates and Golden recovery
-
-On the **NUCLEO-L496ZG** swap profile, MCUboot keeps the previous flight
-image while the new one runs on trial. Check the node's identity, links and
-health, then confirm the update. A reset before confirmation rolls the
-update back.
-
-If the primary image is invalid or a confirmed image has no boot attempts
-left, MCUboot can start **Golden** from its own partition. Golden uses the
-routes compiled into that image. A flight route change cannot redirect the
-recovery link. From Golden, operators can refill the boot budget or upload
-a replacement flight image.
-
-[Follow an update from the ground](docs/fwu/README.md#an-update-from-the-ground) · [Check recovery routes](docs/communications/index.md#golden-recovery-routes)
-
-### Health and loss of contact
-
-A quiet link and a stalled receiver look the same to the ground. On a
-supervised node, health checks whether the receiver is still making progress.
-If a watched component misses its deadline, health records the fault and
-stops feeding the hardware watchdog. A separate ground watchdog tracks how
-long the node has gone without a feed from the ground.
-
-On builds with health enabled, use `health list` to see component deadlines,
-`health status` to check watchdog feeding and `health startup` to inspect
-the startup stage. The default Linux image leaves health off. The
-[Linux fault test](tests/kiss-rx-stall-smoke.sh) builds a dedicated image,
-keeps the link quiet, then suspends the receiver and checks for a watchdog
-reset.
 
 ## Modules
 
