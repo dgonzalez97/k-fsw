@@ -24,6 +24,18 @@ class MermaidFilter(unittest.TestCase):
         source = ["```text\n", "a --> b\n", "```\n"]
         self.assertEqual(list(FILTER.convert(source)), source)
 
+    def test_hidden_page_and_section_markers_keep_line_numbers(self):
+        source = [
+            "# Fleet<!-- {#flight_manual} -->\n",
+            "<!-- [TOC] -->\n",
+            "## Links<!-- {#radio-links} -->\n",
+            "<!-- keep this note -->\n",
+        ]
+        self.assertEqual(list(FILTER.convert(source)), [
+            "# Fleet {#flight_manual}\n", "[TOC]\n",
+            "## Links {#radio-links}\n", source[-1],
+        ])
+
     def test_unterminated_fence_is_refused(self):
         with self.assertRaises(SystemExit):
             list(FILTER.convert(["```mermaid\n", "A --> B\n"]))

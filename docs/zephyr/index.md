@@ -1,6 +1,6 @@
-# Zephyr integration {#zephyr_integration}
+# Zephyr integration<!-- {#zephyr_integration} -->
 
-[TOC]
+<!-- [TOC] -->
 
 ## Zephyr
 

@@ -1,4 +1,4 @@
-# Tests {#testing}
+# Tests<!-- {#testing} -->
 
 From the west workspace root, preview the suite or run selected stages.
 

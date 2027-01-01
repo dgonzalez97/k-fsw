@@ -30,6 +30,14 @@ function Pandoc(document)
   document = document:walk({ Header = function(header)
     local original = header.identifier
     local short = original:match(".*__(.+)$") or original
+    -- Recover the manual anchor hidden from Markdown readers.
+    local last = header.content[#header.content]
+    local anchor = last and last.t == "RawInline"
+      and last.text:match("^<!%-%- {#([%w_%-]+)} %-%->$")
+    if anchor then
+      short = anchor
+      header.content:remove()
+    end
     if header.level == 1 then
       chapter = short
       local file = original:match("^(.*)__[^_].*$")

@@ -1,6 +1,6 @@
-# Persistence {#persistence}
+# Persistence<!-- {#persistence} -->
 
-[TOC]
+<!-- [TOC] -->
 
 On the L496, three parts of flash survive a reset. LittleFS holds settings
 and files. MCUboot reads the boot budget from a separate partition before
@@ -157,8 +157,9 @@ image partitions.
 On the L496, MCUboot reads and updates the boot budget in the two-page
 `kfsw-boot-budget` partition. The NVS records also hold the Golden entry
 history and route state. Boot counting works even when LittleFS cannot
-mount. The F746 uses the shared ZMS store. See @ref firmware_update for
-the rules MCUboot uses to choose an image.
+mount. The F746 uses the shared ZMS store. See the
+[firmware update guide](https://github.com/dgonzalez97/k-fsw/blob/develop/docs/fwu/README.md)
+for the image selection rules.
 
 ## What does not persist
 

@@ -1,6 +1,6 @@
-# Getting started {#getting_started}
+# Getting started<!-- {#getting_started} -->
 
-[TOC]
+<!-- [TOC] -->
 
 ## Workspace
 
@@ -115,7 +115,7 @@ git -C k-fsw submodule update --init --recursive
 The submodules are the Robot terminal runner and the Yamcs configuration. The
 application build doesn't need them.
 
-## Update a workspace {#update_workspace}
+## Update a workspace<!-- {#update_workspace} -->
 
 Check the local patches before moving to a new Zephyr revision. The upgrade
 from 4.4.0 to 4.4.3 changes the ZMS source that KFSW patches.

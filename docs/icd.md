@@ -1,4 +1,4 @@
-# Interface control document {#icd}
+# Interface control document<!-- {#icd} -->
 
 ICD version 2 (`KFSW_ICD_VERSION`, readable on a node as `param_icd_version`). A renamed parameter is listed with the name it had, which a node still accepts.
 

@@ -1,6 +1,6 @@
-# Memory footprint {#footprint}
+# Memory footprint<!-- {#footprint} -->
 
-[TOC]
+<!-- [TOC] -->
 
 Where the flash and the RAM of the NUCLEO-L496ZG image go, per directory,
 file and symbol. The reports come from Zephyr's `rom_report` and `ram_report`

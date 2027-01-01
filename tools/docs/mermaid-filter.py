@@ -8,7 +8,13 @@ so Doxygen's warnings still point at the right place.
 """
 
 import html
+import re
 import sys
+
+
+# Keep manual anchors and contents directives invisible when GitHub renders
+# the same Markdown. Restore only the two marker forms used by the manual.
+HEADING = re.compile(r"^(#{1,6} .+)<!-- (\{#[\w-]+\}) -->$")
 
 
 def convert(lines):
@@ -23,6 +29,10 @@ def convert(lines):
             yield "</pre>\\endhtmlonly\n"
         elif inside:
             yield html.escape(line, quote=False)
+        elif stripped == "<!-- [TOC] -->":
+            yield "[TOC]\n"
+        elif line.startswith("#"):
+            yield HEADING.sub(r"\1 \2", line)
         else:
             yield line
     if inside:

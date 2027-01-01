@@ -1,6 +1,6 @@
-# CSP and links {#communications}
+# CSP and links<!-- {#communications} -->
 
-[TOC]
+<!-- [TOC] -->
 
 ## CSP in K-FSW
 

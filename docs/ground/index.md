@@ -1,6 +1,6 @@
-# Ground station {#ground}
+# Ground station<!-- {#ground} -->
 
-[TOC]
+<!-- [TOC] -->
 
 `k-ground` runs Linux ground nodes built from the same application and
 services as KFSW-Linux. A node file sets each role's name, address, routes and

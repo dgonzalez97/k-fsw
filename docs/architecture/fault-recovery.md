@@ -1,6 +1,6 @@
-# Fault detection and recovery {#fault_recovery}
+# Fault detection and recovery<!-- {#fault_recovery} -->
 
-[TOC]
+<!-- [TOC] -->
 
 K-FSW has no single fault service. Each mechanism watches one thing and does
 one thing when it goes wrong, and most only tell the ground. The ones that act

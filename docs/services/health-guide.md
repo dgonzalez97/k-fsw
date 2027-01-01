@@ -1,4 +1,4 @@
-# Using health {#health-guide}
+# Using health<!-- {#health-guide} -->
 
 Health watches the components that have to keep running, and it is the only
 thing that feeds the hardware watchdog. If a component stops reporting inside
@@ -128,7 +128,7 @@ feeding: no
 faulted_by: sys_workq
 ```
 
-### Command server {#health_command_server}
+### Command server<!-- {#health_command_server} -->
 
 The CSP command server registers itself as `command`, health slot 5, when it
 starts. It serves one request at a time and runs the handler on its own thread,

@@ -1,4 +1,4 @@
-# K-FSW (KFSW) flight software manual {#k_fsw_manual}
+# K-FSW (KFSW) flight software manual<!-- {#k_fsw_manual} -->
 
 K-FSW, also written KFSW, is flight software for small-satellite nodes built
 on Zephyr. It provides a console, CSP links over UART/KISS and CAN,

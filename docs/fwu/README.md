@@ -1,6 +1,6 @@
-# Firmware update {#firmware_update}
+# Firmware update<!-- {#firmware_update} -->
 
-[TOC]
+<!-- [TOC] -->
 
 Upload a signed image, reboot into it, then confirm it after checking the node.
 The L4 swap profile restores the previous image if the trial is unconfirmed at
@@ -495,7 +495,7 @@ Set `KFSW_CSP_VERSION=1` to repeat with CSP v1. Lite loss tests drop BEGIN and
 final-block replies; contact tests interrupt three contacts while the receiver
 stays running. These software checks provide no physical boot evidence.
 
-## Returning from Golden over CAN {#firmware_golden_return}
+## Returning from Golden over CAN<!-- {#firmware_golden_return} -->
 
 A node that is running Golden stays on the recovery image until its boot
 attempts are refilled or an application is installed. To start the image it

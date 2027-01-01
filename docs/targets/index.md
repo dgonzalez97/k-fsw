@@ -1,6 +1,6 @@
-# Boards and targets {#targets}
+# Boards and targets<!-- {#targets} -->
 
-[TOC]
+<!-- [TOC] -->
 
 ## Supported targets
 

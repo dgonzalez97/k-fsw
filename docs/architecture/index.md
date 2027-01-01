@@ -1,6 +1,6 @@
-# Architecture {#architecture}
+# Architecture<!-- {#architecture} -->
 
-[TOC]
+<!-- [TOC] -->
 
 ## Repositories
 

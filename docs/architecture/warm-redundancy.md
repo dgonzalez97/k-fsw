@@ -1,6 +1,6 @@
-# Peer link and warm redundancy {#warm_redundancy}
+# Peer link and warm redundancy<!-- {#warm_redundancy} -->
 
-[TOC]
+<!-- [TOC] -->
 
 The proposed SoM D peer link carries CSP over KISS on UART4. The
 @ref warm_roles_tests software tests exercise cooperative handoff between

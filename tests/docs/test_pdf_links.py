@@ -31,7 +31,7 @@ class PdfLinks(unittest.TestCase):
                 path = directory / chapter / "index.md"
                 path.parent.mkdir()
                 path.write_text(
-                    f"# {chapter} {{#{chapter}}}\n\n"
+                    f"# Title of {chapter}<!-- {{#{chapter}}} -->\n\n"
                     "@ref communications.\n\n## Shared heading\n\n"
                     "[local](#shared-heading)\n\n"
                     "[other](../communications/index.md#shared-heading)\n",

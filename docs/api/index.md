@@ -1,4 +1,4 @@
-# API Reference {#api_reference}
+# API Reference<!-- {#api_reference} -->
 
 The reference covers the public headers under `include/kfsw/` in
 `kfsw-platform`, `kfsw-services`, `kfsw-comms` and the `gpredict`,

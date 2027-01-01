@@ -1,6 +1,6 @@
-# Contributing {#development}
+# Contributing<!-- {#development} -->
 
-[TOC]
+<!-- [TOC] -->
 
 ## Start a change
 

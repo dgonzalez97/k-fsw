@@ -1,6 +1,6 @@
-# Data flow {#data_flow}
+# Data flow<!-- {#data_flow} -->
 
-[TOC]
+<!-- [TOC] -->
 
 A module owns its state. Everything else, the shell, the ground, housekeeping,
 reads it through a service. This page follows a value, a command, an event and

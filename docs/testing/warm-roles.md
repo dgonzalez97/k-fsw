@@ -1,4 +1,4 @@
-# Cooperative warm roles {#warm_roles_tests}
+# Cooperative warm roles<!-- {#warm_roles_tests} -->
 
 `kfsw-services` implements the cooperative role policy,
 wire encoding, watchdog window schedule and caller-polled CSP adapter. The

@@ -402,7 +402,7 @@ def main():
     version = icd_version(workspace)
     page = "\n".join(
         [
-            "# Interface control document {#icd}",
+            "# Interface control document<!-- {#icd} -->",
             "",
             (
                 f"ICD version {version or 'unknown'} (`KFSW_ICD_VERSION`, readable on a node as"

@@ -1,6 +1,6 @@
-# Shell commands {#commands}
+# Shell commands<!-- {#commands} -->
 
-[TOC]
+<!-- [TOC] -->
 
 ## Basics
 

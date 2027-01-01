@@ -1,4 +1,4 @@
-# Boot and update requirement flowdown {#boot_update_flowdown}
+# Boot and update requirement flowdown<!-- {#boot_update_flowdown} -->
 
 This flowdown uses public SUIT and MCUboot documents for the boot and in-orbit
 update requirements. It does not assert SUIT

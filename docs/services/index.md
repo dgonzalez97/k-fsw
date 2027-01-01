@@ -1,6 +1,6 @@
-# Services {#services}
+# Services<!-- {#services} -->
 
-[TOC]
+<!-- [TOC] -->
 
 ## Services
 
@@ -470,7 +470,7 @@ its recovery rescans; they restart at process startup. A write error is counted
 separately. A failed or interrupted write can lose the slot being replaced;
 reservation does not make an uncommitted record durable.
 
-## Logging {#logging}
+## Logging<!-- {#logging} -->
 
 Code reports what happened through the log, not with `printk`. A file names
 its module once and calls the macro for the level:
@@ -831,7 +831,7 @@ build time. `fwu_lite_block_size` is read-only for the same reason. The radio
 table reports `uhf_link_state` as `unknown` because the module does not query
 the modem.
 
-### Remote parameters {#remote-parameters}
+### Remote parameters<!-- {#remote-parameters} -->
 
 `CONFIG_KFSW_PARAM_CSP` adds `parameter_csp.c` and the parts of
 [libparam](https://github.com/spaceinventor/libparam) it needs. The local
