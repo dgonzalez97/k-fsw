@@ -75,7 +75,7 @@
     },
     {
       "id": "KFSW-BOOT-002",
-      "description": "Validate Golden bounds, reset vector and signature before selecting its fixed execution address in place (B002); reject both-invalid images without mounting the boot store.",
+      "description": "Validate Golden bounds, reset vector and signature before selecting its fixed execution address in place. If both images are invalid, reject them without mounting the boot store.",
       "parents": [
         {
           "document": "RFC 9019",
@@ -444,7 +444,7 @@
     },
     {
       "id": "KFSW-BOOT-010",
-      "description": "Supervise healthy startup stages and transfer watchdog feeding to runtime after readiness (B013).",
+      "description": "Supervise healthy startup stages and transfer watchdog feeding to runtime after readiness.",
       "parents": [
         {
           "document": "RFC 9019",
@@ -480,7 +480,7 @@
     },
     {
       "id": "KFSW-BOOT-011",
-      "description": "Latch startup expiry or watchdog takeover failure and stop feeding; diagnose a stalled system workqueue and report feed failures (B013).",
+      "description": "Latch startup expiry or watchdog takeover failure and stop feeding. Diagnose a stalled system workqueue and report feed failures.",
       "parents": [
         {
           "document": "RFC 9019",
@@ -1232,7 +1232,7 @@
     },
     {
       "id": "KFSW-FWU-010",
-      "description": "Permit optional B020 Golden replacement only from confirmed flight, with no pending swap, an authorized owner, a verified stage and no secondary reader.",
+      "description": "Permit optional Golden replacement only from confirmed flight, with no pending swap, an authorized owner, a verified stage and no secondary reader.",
       "parents": [
         {
           "document": "RFC 9019",
@@ -1376,7 +1376,7 @@
     },
     {
       "id": "KFSW-FWU-013",
-      "description": "After interruption of the non-atomic Golden replacement window, retain confirmed flight when Golden is erased, partially written or invalid (B020).",
+      "description": "Retain confirmed flight if an interrupted replacement leaves Golden erased, partially written or invalid.",
       "parents": [
         {
           "document": "RFC 9019",
@@ -1830,7 +1830,7 @@
     },
     {
       "id": "KFSW-FWU-026",
-      "description": "Allow signed version/security-counter downgrades under B019 instead of enforcing update sequence or rollback prevention.",
+      "description": "Accept a correctly signed older image without enforcing a version or security-counter increase.",
       "parents": [
         {
           "document": "RFC 9124",
@@ -1847,11 +1847,11 @@
         {
           "kind": "software",
           "test": "none",
-          "reason": "DEVIATION: no sequence/downgrade guard is required by B019; no compliance test is claimed."
+          "reason": "The build permits signed downgrades and has no test for compliance with the sequence requirement."
         }
       ],
-      "rationale": "Signed downgrades remain allowed. RFC manifest replay sequencing is distinct from image version comparison: K-FSW also has no monotonic manifest sequence mechanism. This records nonconformance to the parent, not equivalence between the two controls.",
-      "decision": "B019: no downgrade guard, owner 2026-12-05 (board item 177 input; app/sysbuild/mcuboot.conf)"
+      "rationale": "Image versions and manifest sequences are separate controls. K-FSW permits older signed images and does not enforce a monotonic manifest sequence.",
+      "decision": "The MCUboot configuration in app/sysbuild/mcuboot.conf disables both downgrade checks."
     },
     {
       "id": "KFSW-FWU-027",
@@ -2048,10 +2048,10 @@
         {
           "kind": "software",
           "test": "none",
-          "reason": "Not applicable: Full replacement images have no precursor version-list/range dependency; this is separate from the B019 downgrade deviation."
+          "reason": "Not applicable: Full replacement images require no particular starting version. See KFSW-FWU-026 for downgrade policy."
         }
       ],
-      "rationale": "Full replacement images have no precursor version-list/range dependency; this is separate from the B019 downgrade deviation."
+      "rationale": "Full replacement images require no particular starting version. See KFSW-FWU-026 for downgrade policy."
     },
     {
       "id": "KFSW-FWU-037",
