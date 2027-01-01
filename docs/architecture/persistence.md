@@ -105,7 +105,8 @@ the wire. The flags and the owning service decide where those bytes live.
 | `boot_delay_ms` | RAM and LittleFS | Last valid saved value, otherwise its default |
 | `boot_count` | Read-only in RAM, saved by startup | The snapshot when available |
 | `boot_attempts_left` | Boot store | MCUboot and the boot service |
-| `csp_route_table` | Pending value in RAM and LittleFS | One flight trial, confirmed routes kept separately |
+| Flight `csp_route_table` | Pending value in RAM and LittleFS | One flight trial, confirmed routes kept separately |
+| Golden `csp_route_table` | Read-only image setting | Golden's own `CONFIG_KFSW_CSP_ROUTE_TABLE` on every start |
 
 A profile sets an initial value. Registration copies each typed default into
 RAM. Loading applies only compatible, validated entries. A save never changes

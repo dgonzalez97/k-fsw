@@ -1,5 +1,6 @@
 #include <zephyr/ztest.h>
 #include <csp/csp_iflist.h>
+#include <kfsw/platform/boot_store.h>
 
 #include "csp_table.c"
 
@@ -7,6 +8,8 @@
 static struct kfsw_boot_routes stored;
 static int open_result;
 static int read_result;
+static size_t reads;
+static size_t applies;
 static size_t writes;
 static size_t saves;
 static size_t writes_at_save;
@@ -28,6 +31,7 @@ int kfsw_boot_store_open(void)
 
 int kfsw_boot_store_read_routes(struct kfsw_boot_routes *routes)
 {
+	reads++;
 	if (read_result == 0) {
 		*routes = stored;
 	}
@@ -82,6 +86,7 @@ int __wrap_kfsw_csp_route_table_apply(const char *table)
 	bool compiled = strcmp(table, CONFIG_KFSW_CSP_ROUTE_TABLE) == 0;
 	int result = compiled ? CSP_ERR_NONE : apply_result;
 
+	applies++;
 	if (result == CSP_ERR_NONE) {
 		result = __real_kfsw_csp_route_table_apply(table);
 	}
@@ -100,8 +105,8 @@ static void start_node(void)
 	strcpy(csp_route_table, CONFIG_KFSW_CSP_ROUTE_TABLE);
 #else
 	atomic_clear(&trial_pending);
-#endif
 	memset(&boot_routes, 0, sizeof(boot_routes));
+#endif
 	zassert_ok(kfsw_csp_parameters_apply_routes());
 #if !CONFIG_KFSW_GOLDEN_IMAGE
 	struct kfsw_param_value value;
@@ -118,6 +123,8 @@ static void before(void *fixture)
 	strcpy(csp_route_table, CONFIG_KFSW_CSP_ROUTE_TABLE);
 	open_result = 0;
 	read_result = -ENOENT;
+	reads = 0U;
+	applies = 0U;
 	writes = 0U;
 	saves = 0U;
 	writes_at_save = 0U;
@@ -143,61 +150,46 @@ static void expect_link(uint16_t node, const char *name)
 	zassert_false(path.multiple_interfaces);
 }
 
-ZTEST(routes_trial, test_golden_uses_the_kept_table_only)
+ZTEST(routes_trial, test_golden_ignores_even_compatible_flight_routes)
 {
-	start_node();
-	zassert_str_equal(active, "", "nothing kept: compiled routes");
-
+	/* Keep all three direct peers while changing the route to node 5. */
 	strcpy(stored.kept, "17 CAN,16 KISS,3 CAN,5 LOOP");
 	strcpy(stored.tried, "6 LOOP");
 	read_result = 0;
 	start_node();
-	zassert_str_equal(active, stored.kept);
-	zassert_str_equal(csp_route_table, stored.kept);
-	expect_link(5U, "LOOP");
+	expect_link(5U, "KISS");
+	expect_link(6U, "KISS");
+	zassert_equal(reads, 0U);
+	zassert_equal(applies, 0U);
 	zassert_equal(writes, 0U);
 	zassert_equal(saves, 0U);
 }
 
-ZTEST(routes_trial, test_golden_rejects_lost_ambiguous_and_redirected_recovery_paths)
+ZTEST(routes_trial, test_golden_keeps_its_paths_when_flight_redirects_a_peer)
 {
-	static const char *const unsafe[] = {
-		"0/0 KISS",
-		"3 CAN,17 KISS,0/0 KISS",
-		"17 CAN,16 KISS",
-		"3 CAN,17 CAN,16 KISS 7",
-		"3 CAN,17 CAN,17 KISS,16 KISS",
-		"3 CAN,17 CAN,16 KISS,5 NOPE",
-	};
-
+	strcpy(stored.kept, "3 CAN,17 KISS,0/0 KISS");
 	read_result = 0;
-	for (size_t i = 0U; i < ARRAY_SIZE(unsafe); i++) {
-		strcpy(stored.kept, unsafe[i]);
-		start_node();
-		zassert_str_equal(active, "", "%s", unsafe[i]);
-		zassert_str_equal(csp_route_table, CONFIG_KFSW_CSP_ROUTE_TABLE);
-		expect_link(3U, "CAN");
-		expect_link(17U, "CAN");
-		expect_link(16U, "KISS");
-	}
+	start_node();
+	expect_link(3U, "CAN");
+	expect_link(17U, "CAN");
+	expect_link(16U, "KISS");
+	zassert_equal(reads, 0U);
+	zassert_equal(applies, 0U);
 	zassert_equal(writes, 0U);
 }
 
-ZTEST(routes_trial, test_golden_falls_back_to_its_compiled_routes)
+ZTEST(routes_trial, test_golden_route_parameter_is_read_only)
 {
-	strcpy(stored.kept, "3 CAN,17 CAN,16 KISS");
-	read_result = 0;
-	apply_result = CSP_ERR_DRIVER;
-	start_node();
-	zassert_str_equal(active, "");
-	apply_result = CSP_ERR_NONE;
-	link_down = true;
-	start_node();
-	zassert_str_equal(active, "", "a partial table cannot prove the recovery paths");
-	link_down = false;
+	struct kfsw_param_value value = {
+		.type = KFSW_PARAM_STRING, .size = sizeof("5 LOOP"), .text = "5 LOOP"};
+
 	read_result = -EBADMSG;
 	start_node();
-	zassert_str_equal(active, "");
+	zassert_equal(kfsw_param_set("csp_route_table", &value), -EACCES);
+	zassert_ok(kfsw_param_get("csp_route_table", &value));
+	zassert_str_equal(value.text, CONFIG_KFSW_CSP_ROUTE_TABLE);
+	zassert_equal(kfsw_param_get("csp_routes_trial", &value), -ENOENT);
+	zassert_equal(reads, 0U);
 	zassert_equal(writes, 0U);
 }
 #else
@@ -224,7 +216,7 @@ ZTEST(routes_trial, test_a_table_nobody_confirms_lasts_one_start)
 	start_node();
 	zassert_str_equal(active, "6 LOOP");
 	zassert_equal(atomic_get(&trial_pending), 1U);
-	zassert_str_equal(stored.kept, "5 LOOP", "Golden still has the old one");
+	zassert_str_equal(stored.kept, "5 LOOP", "the previous flight table is still confirmed");
 	start_node();
 	zassert_str_equal(active, "5 LOOP");
 	zassert_str_equal(csp_route_table, "5 LOOP");
@@ -262,7 +254,7 @@ ZTEST(routes_trial, test_a_table_whose_link_did_not_open_can_be_tried_again)
 	zassert_equal(atomic_get(&trial_pending), 1U);
 }
 
-/* Compiled routes are kept as text: Golden and a later image have others. */
+/* Save the text because a later flight image can have different defaults. */
 ZTEST(routes_trial, test_the_compiled_table_is_kept_by_its_text)
 {
 	start_node();

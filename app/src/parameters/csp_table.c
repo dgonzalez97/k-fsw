@@ -12,7 +12,7 @@
 #endif
 #define KFSW_LOG_MODULE KFSW_LOG_MODULE_CSP
 #include <kfsw/services/log.h>
-#if CONFIG_KFSW_BOOT_STORE
+#if CONFIG_KFSW_BOOT_STORE && !CONFIG_KFSW_GOLDEN_IMAGE
 #include <kfsw/platform/boot_store.h>
 #endif
 #include <kfsw/services/parameter.h>
@@ -37,8 +37,8 @@ static uint32_t csp_dropped;
 static uint8_t csp_interfaces;
 static uint8_t csp_router_running;
 
-/* PARAM holds the request for next boot. The boot record independently names
- * the confirmed table and the request that already used its one trial boot.
+/* Flight holds the request for the next boot. Golden reports its build setting
+ * as a read-only parameter and never reads the flight route record.
  */
 static char csp_route_table[KFSW_CSP_ROUTE_TABLE_MAX_LENGTH + 1U] = CONFIG_KFSW_CSP_ROUTE_TABLE;
 
@@ -47,6 +47,7 @@ BUILD_ASSERT(KFSW_PARAM_STRING_MAX >= sizeof(csp_route_table),
 BUILD_ASSERT(sizeof(CONFIG_KFSW_CSP_ROUTE_TABLE) <= sizeof(csp_route_table),
 	     "KFSW_CSP_ROUTE_TABLE is too long");
 
+#if !CONFIG_KFSW_GOLDEN_IMAGE
 static const char *compiled_routes(void)
 {
 	return (CONFIG_KFSW_CSP_ROUTE_TABLE[0] == '\0') ? "0/0 LOOP" : CONFIG_KFSW_CSP_ROUTE_TABLE;
@@ -74,7 +75,6 @@ static int read_history(void)
 }
 #endif
 
-#if !CONFIG_KFSW_GOLDEN_IMAGE
 /* Syntax only: interfaces are resolved when the routes are applied at boot. */
 static int validate_route_table(const char *text)
 {
@@ -92,7 +92,6 @@ static int set_wanted_routes(const char *text)
 	memcpy(value.text, text, value.size);
 	return kfsw_param_set_volatile("csp_route_table", &value);
 }
-#endif
 
 /* kfsw_csp_init() has already loaded the compiled routes. */
 static bool is_compiled(const char *table)
@@ -140,7 +139,7 @@ static int use_compiled(int refusal)
 	return 0;
 }
 
-#if CONFIG_KFSW_BOOT_STORE && !CONFIG_KFSW_GOLDEN_IMAGE
+#if CONFIG_KFSW_BOOT_STORE
 static bool no_snapshot = !IS_ENABLED(CONFIG_KFSW_PARAM_PERSISTENCE);
 static int store_result;
 static atomic_t trial_pending;
@@ -337,82 +336,14 @@ int kfsw_csp_parameters_keep_routes(void)
 	}
 	return result;
 }
-#endif
-
-#if CONFIG_KFSW_BOOT_STORE && CONFIG_KFSW_GOLDEN_IMAGE
-struct recovery_check {
-	bool loaded;
-	bool has_destination;
-	bool default_matches;
-	int result;
-};
-
-/* The visitor walks a snapshot of the compiled routes outside the router lock.
- * Load once, then check the actual outgoing path for each recovery destination.
- */
-static bool check_recovery_path(const struct kfsw_csp_route_info *required, void *context)
-{
-	struct recovery_check *check = context;
-	struct kfsw_csp_route_info path;
-
-	if (!check->loaded) {
-		check->result = apply_table(boot_routes.kept);
-		if (check->result != 0) {
-			return false;
-		}
-		check->loaded = true;
-	}
-	bool matches =
-		kfsw_csp_route_lookup(required->address, &path) == 0 && !path.multiple_interfaces &&
-		strcmp(path.interface_name, required->interface_name) == 0 &&
-		path.has_via == required->has_via && (!path.has_via || path.via == required->via);
-
-	/* Host routes define the recovery peers. A default-only profile
-	 * needs its default link. A subnet cannot be proven from one lookup.
-	 */
-	if (required->prefix_length == 0U) {
-		check->default_matches = matches && path.prefix_length == 0U;
-		return true;
-	}
-	check->has_destination = true;
-	if (!matches || required->prefix_length != KFSW_CSP_HOST_BITS) {
-		check->result = -EHOSTUNREACH;
-		return false;
-	}
-	return true;
-}
-
-static int golden_routes(void)
-{
-	struct recovery_check check = {0};
-	struct kfsw_csp_info info;
-
-	if (read_history() != 0 || is_compiled(boot_routes.kept)) {
-		return 0;
-	}
-	if (kfsw_csp_get_info(&info) != 0 || info.skipped_routes != 0U) {
-		kfsw_log_warning("Compiled recovery routes incomplete, ignoring stored routes");
-		return 0;
-	}
-	kfsw_csp_visit_routes(check_recovery_path, &check);
-	if (check.result != 0 || !check.loaded ||
-	    (!check.has_destination && !check.default_matches)) {
-		kfsw_log_error("Stored routes do not preserve Golden recovery paths");
-		return use_compiled(check.result);
-	}
-	strcpy(csp_route_table, boot_routes.kept);
-	return 0;
-}
-#endif
+#endif /* CONFIG_KFSW_BOOT_STORE */
+#endif /* !CONFIG_KFSW_GOLDEN_IMAGE */
 
 int kfsw_csp_parameters_apply_routes(void)
 {
 #if CONFIG_KFSW_GOLDEN_IMAGE
-#if CONFIG_KFSW_BOOT_STORE
-	return golden_routes();
-#else
+	/* Keep the image routes loaded by kfsw_csp_init(). */
 	return 0;
-#endif
 #elif CONFIG_KFSW_BOOT_STORE
 	return flight_routes();
 #else
@@ -799,7 +730,7 @@ static const struct kfsw_param_definition csp_param_definitions[] = {
 		.validate_text = validate_route_table,
 #else
 		.flags = KFSW_PARAM_FLAG_READ_ONLY,
-		.description = "Routes in effect, in libcsp CIDR syntax",
+		.description = "Compiled Golden routes in libcsp CIDR syntax",
 #endif
 		.name = "csp_route_table",
 		.former_name = "route_table",

@@ -262,10 +262,11 @@ kfsw:~$ csp routes
 
 The router checks local destinations and connected subnets before static
 routes. `csp ping` prints one matching route before sending. To check the
-actual links, run `csp debug on` and inspect `VIA` in both directions. A
-valid, nonempty `csp_route_table` saved on the node replaces the built-in
+actual links, run `csp debug on` and inspect `VIA` in both directions. In
+flight, a valid, nonempty `csp_route_table` saved on the node replaces the built-in
 static routes at the next boot. With a boot store it is on trial for that
 start. Confirm it with `csp routes keep [node] <pin>` after testing the links.
+Golden keeps its own compiled routes. Its `csp_route_table` is read-only.
 
 If a ping goes unanswered, check the peer address and `csp routes`. Inspect
 link counters with `csp interfaces`, UART errors with `comms uart info` and

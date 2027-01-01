@@ -174,8 +174,9 @@ thread (`kfsw_csp_router_thread`, calling `csp_route_work()`) starts in
 When one fails, the node logs an error, counts it against readiness and runs on
 the others. Route entries that name the failed link are left out, so their
 destinations use a wider route if the table has one, such as `0/0`. CSP does not
-start when no link opened. The application first tries to apply stored routes and
-start the PARAM server. If the stored table is rejected, the node logs an
+start when no link opened. Flight tries to apply stored routes before starting
+the PARAM server. Golden keeps the routes loaded by `kfsw_csp_init()`.
+If the stored flight table is rejected, the node logs an
 error and restores the compiled routes. A stored table that only names failed
 links is kept for the next boot, and the compiled routes apply until then. A failed restore or PARAM startup
 counts against readiness. The node still tries to start the router.
@@ -527,7 +528,8 @@ node 10                         router                         node 11
 
 ## Route table
 
-The persistent `csp_route_table` parameter uses the libcsp parser's syntax.
+`csp_route_table` uses the libcsp parser's syntax. Flight can save a new
+value. In Golden the parameter is read-only and reports the build setting.
 `CONFIG_KFSW_CSP_ROUTE_TABLE` supplies its factory default:
 
 ```text
@@ -550,7 +552,7 @@ Use `param get csp_route_table` to inspect the requested value and
 at the next start. An explicitly saved empty string requests the compiled
 table. The parser accepts up to 99 characters.
 
-### Trying a route change
+### Trying a flight route change
 
 Use a staffed pass. On flight images with a boot store, a valid saved table
 is trusted on the first upgrade. Later changes get one start on trial.
@@ -577,17 +579,28 @@ If a link does not open, the confirmed routes of the other links still load.
 A table on trial needs all its links, otherwise the node returns to the
 confirmed one.
 
-Golden reads only the confirmed table. The dual-link L496 profile must still
-reach nodes 3 and 17 directly over CAN and node 16 directly over KISS.
-A missing link, ambiguous path, wrong next hop or unusable table restores
-compiled routes. Route lookup cannot prove delivery. Verify both links with
-real traffic.
+### Golden recovery routes
+
+Golden always starts with its own `CONFIG_KFSW_CSP_ROUTE_TABLE`. It ignores
+both confirmed and trial flight routes. Changing recovery routes requires
+building and ground-testing a new Golden image.
+
+The dual-link L496 Golden profile sends nodes 3 and 17 directly over CAN,
+node 16 directly over KISS and other destinations over the KISS default.
+Moving node 17 to KISS in flight leaves Golden's CAN route unchanged.
+Before provisioning, verify traffic in both directions on both links.
+Check the effective routes too, because CSP skips entries for links that
+fail to open.
+
+### Ground watchdog and route trials
 
 The optional `weekend` profile allows 96 hours between watchdog feeds. Append
 it to both flight and Golden builds for a planned 72-hour gap plus one day of
 margin. The ordinary timeout remains 24 hours. An unreachable trial can
 therefore last up to four days before a watchdog reset. Golden entry depends
 on the configured restart budget, never on a count of days.
+
+### UART links
 
 `comms uart test [interface]` does not use the route table. See the UART link
 test below. A ground process joins another local process only when `k-ground

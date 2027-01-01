@@ -297,7 +297,7 @@ Each row inherits its table's build conditions. Repeated names show different mo
 | `csp` | 0x84 | `csp_routes_trial` | u8 | r | - | 1 while the routes wait for routes_keep | `CONFIG_KFSW_BOOT_STORE && !CONFIG_KFSW_GOLDEN_IMAGE` |
 | `csp` | 0x15 | `csp_router_running` (was `router_running`) | u8 | r | - | Whether the CSP router thread is running | - |
 | `csp` | 0x1f | `csp_kiss_tx_stopped` | u8 | r | - | KISS links that stopped sending until reboot | - |
-| `csp` | 0x20 | `csp_route_table` (was `route_table`) | str | r | - | Routes in effect, in libcsp CIDR syntax | `CONFIG_KFSW_GOLDEN_IMAGE` |
+| `csp` | 0x20 | `csp_route_table` (was `route_table`) | str | r | - | Compiled Golden routes in libcsp CIDR syntax | `CONFIG_KFSW_GOLDEN_IMAGE` |
 | `storage` | 0x00 | `storage_total_kb` (was `total_kb`) | u32 | r | kB | Filesystem capacity, or zero while unmounted | - |
 | `storage` | 0x04 | `storage_free_kb` (was `free_kb`) | u32 | r | kB | Filesystem space available, or zero while unmounted | - |
 | `storage` | 0x08 | `storage_used_pct` (was `used_pct`) | u8 | r | % | Filesystem space in use, or zero while unmounted | - |

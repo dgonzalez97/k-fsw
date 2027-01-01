@@ -31,12 +31,11 @@
 #define KFSW_PARAM_TABLE_TELEMETRY_NAME "telemetry"
 
 /**
- * Apply the stored route_table after kfsw_csp_init() and before the router starts.
- * With a boot store a changed table gets one start and then needs
- * kfsw_csp_parameters_keep_routes(); without it the next start goes back to the
- * kept table. Golden only adopts the kept table when its recovery paths survive.
- * Rejected routes leave the kept or the compiled table in effect. Returns 0 when
- * usable routes are in effect.
+ * Select routes after kfsw_csp_init() and before the router starts.
+ * Golden keeps its compiled routes and ignores flight route history.
+ * With a boot store, flight trials a changed table for one start. Call
+ * kfsw_csp_parameters_keep_routes() to confirm it for later starts.
+ * Returns 0 on success.
  */
 int kfsw_csp_parameters_apply_routes(void);
 
@@ -44,7 +43,7 @@ int kfsw_csp_parameters_apply_routes(void);
 void kfsw_csp_parameters_without_snapshot(void);
 
 /**
- * Confirm the table on trial, for later starts and for Golden.
+ * Confirm the table on trial for later flight starts.
  * -ENOENT when none is on trial, another error when the boot store failed.
  */
 int kfsw_csp_parameters_keep_routes(void);
