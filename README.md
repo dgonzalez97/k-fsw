@@ -38,11 +38,13 @@ platform support used by the application.
 
 ![K-FSW combines modules, services, communications and platform support on Zephyr.](docs/media/layout.svg)
 
-| Available module | What it provides |
+| Module | What it provides |
 | --- | --- |
-| [UHF radio](https://github.com/dgonzalez97/kfsw-modules/tree/develop/radio-uhf) | Holybro SiK radio configuration and status over a serial link |
+| [GPIO](https://github.com/dgonzalez97/kfsw-modules/tree/develop/button-test) | Debounced input events, press counts and control of three digital outputs |
+| [Temperature](https://github.com/dgonzalez97/kfsw-modules/tree/develop/temperature-sensor-example) | MCU die temperature, sample validity and read failure counts |
 | [Gpredict](https://github.com/dgonzalez97/kfsw-modules/tree/develop/gpredict) | Spacecraft profiles, pass state and antenna pointing angles |
-| [Buttons and LEDs](https://github.com/dgonzalez97/kfsw-modules/tree/develop/button-test) | Button press counters and commands to control board LEDs |
+| [UHF radio](https://github.com/dgonzalez97/kfsw-modules/tree/develop/radio-uhf) | Holybro SiK radio configuration and status over a serial link |
+| **GNU Radio** (proposed) | A ground module could pass frames between a software-defined radio flowgraph and a K-FSW ground node. |
 
 You could add a **power controller** that reports bus current and switches
 loads, a **payload camera** that schedules exposures and stores images, or
