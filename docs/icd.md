@@ -1,14 +1,21 @@
 # Interface control document<!-- {#icd} -->
 
-ICD version 2 (`KFSW_ICD_VERSION`, readable on a node as `param_icd_version`). A renamed parameter is listed with the name it had, which a node still accepts.
+ICD version 2. Read `param_icd_version` on the node.
+Renamed parameters keep their earlier names as aliases.
 
-The tables cover the source definitions across configurations. `Built when` shows the C guards on declarations and registrations. A dash means no additional guard was found. The build must also include the source file. Check the resolved configuration for your image.
+Check `Built when` against the image configuration. A dash means no extra
+C guard was found. The build must also include the source file.
 
-Parameter modes use `r` for read only, `w` for writable, `p` for persistent, `b` write applied at next boot (without `b`, applied immediately), `c` operator configuration, `i` system identity, `d` diagnostic, `o` owner persists it, `l` applied live, `n` local writes only, `a` remote writes need the PIN of the node.
+Parameter modes combine these flags.
+
+- **Access** · `r` read only, `w` writable, `n` local writes only, `a` remote PIN required.
+- **Storage** · `p` persistent, `o` saved by the owner.
+- **Timing** · `b` next boot, otherwise immediate. `l` marks live changes.
+- **Role** · `c` operator configuration, `i` system identity, `d` diagnostic.
 
 ## Shell commands
 
-Read from the `SHELL_*` macros in the sources, so a command a particular image switches off is still listed.
+The `SHELL_*` definitions include commands disabled in some images.
 
 | Command | Args | What it does | Built when | Defined in |
 | --- | --- | --- | --- | --- |
@@ -186,7 +193,7 @@ Read from the `SHELL_*` macros in the sources, so a command a particular image s
 
 ## Command registry
 
-What a ground station or another node can ask this one to run over CSP. `Claim` marks a command that changes something and may only be sent by a caller that already holds the right to. `Authority` is `pin` when the first argument is the PIN of the node, which any node may quote. See [command authority](services/index.md#authority-for-irreversible-commands) for the rule, refusal telemetry and outcome reconciliation.
+`Claim` requires the caller to hold command authority. For `pin`, any node can supply the destination PIN as the first argument. See [command authority](services/index.md#authority-for-irreversible-commands).
 
 | ID | Command | Args | Claim | Authority | What it does | Built when | Defined in |
 | --- | --- | --- | --- | --- | --- | --- | --- |
