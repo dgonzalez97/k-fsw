@@ -2,117 +2,89 @@
 
 [TOC]
 
-What a node keeps across a reset lives in three places in flash, and each has
-its own owner. Most of it is files in one LittleFS volume. The boot budget is
-a separate record, because it must be read before the filesystem is mounted.
-The images themselves are partitions that only the bootloader and the update
-service write.
+On the L496, three parts of flash survive a reset. LittleFS holds settings
+and files. MCUboot reads the boot budget from a separate partition before
+LittleFS mounts. The bootloader and update service manage the image slots.
 
 ```mermaid
-flowchart TB
-    subgraph FLASH["Flash partitions"]
-        STORAGE["kfsw,storage-partition"]
-        BUDGETPART["kfsw-boot-budget"]
-        SLOTS["Image slots and Golden"]
-    end
-    ZMS["ZMS disk, coarse-sector boards only"]
-    LFS["LittleFS mounted at /kfsw"]
-    NVS["NVS records for the boot budget, entry evidence and routes"]
-    SNAP["kfsw_snapshot_write: temporary file, sync, rename"]
-    PARAMS["/kfsw/params: PARAM snapshot"]
-    HKDEF["/kfsw/hk: HK report definitions"]
-    TRIAL["/kfsw/boot-trial.dat"]
-    TABLES["/kfsw/ftp/tables: table files"]
-    SCHED["/kfsw/fbo-schedule.dat: time-tagged queue"]
-    JOURNAL["/kfsw/journal.bin"]
-    FTPROOT["/kfsw/ftp: uploads, procedures, limits"]
-    BOOTFILES["/kfsw/boot: the slots as read-only files"]
-
-    STORAGE --> LFS
-    STORAGE -.-> ZMS
-    ZMS -.-> LFS
-    BUDGETPART --> NVS
-    LFS --> SNAP
-    SNAP --> PARAMS
-    SNAP --> HKDEF
-    SNAP --> TRIAL
-    SNAP --> TABLES
-    SNAP --> SCHED
-    LFS --> JOURNAL
-    LFS --> FTPROOT
-    SLOTS --> BOOTFILES
+flowchart LR
+    STORAGE["Storage partition"] --> LFS["LittleFS at /kfsw"]
+    LFS --> DATA["Settings, files and journal"]
+    BUDGET["Boot partition"] --> NVS["NVS"]
+    NVS --> STATE["Boot budget and routes"]
+    SLOTS["Image partitions"] --> BOOT["MCUboot"]
+    BOOT --> IMAGE["Flight or Golden"]
 ```
 
 ## The volume
 
-`kfsw-platform` owns the storage partition (`src/storage.c`). It mounts
-LittleFS at `/kfsw`, refuses to format anything that is not fully erased, and
-reports capacity. Every service above it uses the ordinary Zephyr filesystem
-API once the volume is mounted, so a service has no idea which flash is
-underneath.
+`kfsw-platform` mounts the `kfsw,storage-partition` partition at `/kfsw`
+and reports its capacity. Services use the Zephyr filesystem API. The L496
+runs LittleFS directly on flash. On the F746, a ZMS disk divides large
+physical sectors into smaller logical sectors for LittleFS.
+See `src/storage.c` and `src/storage_zms_disk.c` in `kfsw-platform`.
 
-A flash cell that refuses a write does not stop the node. The storage layer
-reports the block to LittleFS as bad, and LittleFS writes the data to another
-one. If no block takes the data, the save fails with an error and the last
-saved file stays.
+If a write fails, LittleFS tries another block. When no block can take the
+data, the save fails and the previous file remains available.
 
-A volume that is damaged and not erased stays unmounted. `kfsw_storage_format()`,
-behind the PIN command `storage_format`, empties the volume or repairs it, and
-leaves it mounted. It refuses while a file is open.
+An erased volume can be formatted automatically. A damaged volume with
+data on it stays unmounted. The PIN-protected `storage_format` command
+erases the volume and mounts a new one. Close all open files first.
 
-On a board whose flash has only a few large sectors, LittleFS cannot hold a
-directory tree directly. There the platform puts a ZMS disk between the
-partition and LittleFS (`src/storage_zms_disk.c`): many small logical sectors
-over the large physical ones. Nothing above LittleFS changes. The NUCLEO-L496ZG
-does not need it; the F746 profile does. @ref services has the measurements.
-
-A second, small volume at `/kfsw/tmp` is a RAM disk formatted at every boot,
-for files that must not survive one.
+The RAM disk at `/kfsw/tmp` starts empty on every boot.
 
 ## Small records
 
-Most of what a service saves is one small record that must be either the old
-version or the new one, never half of each. `kfsw_snapshot_write()`
-(`kfsw-services/src/snapshot_file.c`) writes a temporary file, syncs it and
-renames it over the old one. LittleFS makes the rename atomic, so a power cut
-at any point leaves one complete copy.
-`kfsw_snapshot_read()` in the same file reads a whole record back for all of
-them except the command queue, which is read piece by piece.
+To save a record, `kfsw_snapshot_write()` writes a temporary file, syncs it
+and renames it over the previous file. The rename is atomic. If power fails,
+the reader sees either the previous record or the new one.
 
-Five services use it: the parameter snapshot, the HK report definitions, the
-boot trial record, the table files and the time-tagged command queue
-(`/kfsw/fbo-schedule.dat`). Each record has the same shape: a magic
-or version, big-endian fixed-width fields, and a trailing CRC32 that the
-loader checks before applying anything. A record that fails the check is
-reported and the compiled defaults stay. Boot trial records are the exception:
-a record that fails its checks is renamed to `/kfsw/boot-trial.bad`,
-replacing the previous rejected record, followed by a fresh `KBT1` record. An
-error opening or reading it moves nothing.
-The read-only `boot_trial_quarantined` counter counts successful renames since
-startup. If the rename fails, the original record stays and the load error is
-returned with diagnostics invalid.
+The parameter snapshot (`/kfsw/params/parameters.dat`), housekeeping definitions
+(`/kfsw/hk`), boot trial record (`/kfsw/boot-trial.dat`), table files
+(`/kfsw/ftp/tables`) and time-tagged command queue (`/kfsw/fbo-schedule.dat`)
+use this pattern. The queue reads its record in chunks. The other readers
+use `kfsw_snapshot_read()` in `kfsw-services/src/snapshot_file.c`.
+
+Each record includes a magic value or version, fixed-width big-endian
+fields and a trailing CRC32. The loader checks the record before applying
+it. Invalid settings leave the defaults in place.
+
+If the boot trial record fails validation, startup moves it to
+`/kfsw/boot-trial.bad`, replacing any previous rejected record, and starts
+a fresh `KBT1` record. `boot_trial_quarantined` counts successful renames
+since startup. Open and read errors leave the file in place. If the rename
+fails, startup reports the load error and marks the diagnostics invalid.
 
 ## Choosing how a parameter survives a reset
 
-Start from the consequence of losing a change. The C type controls the bytes on
-the wire. The flags and the owning service decide where those bytes live.
+| Parameter | After a reset |
+| --- | --- |
+| `csp_packet_trace` | Returns to its compiled default. Changes live only in RAM. |
+| `ground_wtd_timeout` | Uses the mission profile again. PIN-protected changes last one boot. |
+| `boot_delay_ms` | Loads the last valid value from LittleFS or uses the compiled default. |
+| `boot_count` | Startup increments the saved count in LittleFS. Operators can only read it. |
+| `boot_attempts_left` | MCUboot reads the remaining attempts from the boot store. |
 
-| Example | Where it lives | What restores it |
-| --- | --- | --- |
-| Factory route table | Constant in the image | `CONFIG_KFSW_CSP_ROUTE_TABLE` |
-| `csp_packet_trace` | RAM | Compiled default on restart |
-| `ground_wtd_timeout` | RAM, PIN protected | The mission profile on restart |
-| `boot_delay_ms` | RAM and LittleFS | Last valid saved value, otherwise its default |
-| `boot_count` | Read-only in RAM, saved by startup | The snapshot when available |
-| `boot_attempts_left` | Boot store | MCUboot and the boot service |
-| Flight `csp_route_table` | Pending value in RAM and LittleFS | One flight trial, confirmed routes kept separately |
-| Golden `csp_route_table` | Read-only image setting | Golden's own `CONFIG_KFSW_CSP_ROUTE_TABLE` on every start |
+Loading an old parameter snapshot cannot restore spent boot attempts.
 
-A profile sets an initial value. Registration copies each typed default into
-RAM. Loading applies only compatible, validated entries. A save never changes
-the constants compiled into an image. If a node boots without its snapshot,
-ordinary settings start at their defaults. A manual load overlays the current
-RAM values, so a missing entry leaves the current value alone.
+### Flight and Golden routes
+
+`CONFIG_KFSW_CSP_ROUTE_TABLE` sets the default routes for each image.
+
+- **Flight** saves a requested `csp_route_table` in the parameter snapshot.
+  With a boot store, the first upgrade accepts a valid saved table. Later
+  changes get one trial boot. Confirm the new routes with
+  `csp routes keep <node> <pin>` or the next boot restores the previous
+  confirmed table from the boot store.
+- **Golden** always loads its own compiled routes. Its route table is
+  read-only.
+
+### Loading a snapshot
+
+At startup, each parameter starts at its compiled default. The loader
+applies valid, compatible entries from the snapshot. A manual load applies
+those entries to the current RAM values. A missing entry leaves the current
+value alone in both cases.
 
 ### Selecting an owner and representation
 
@@ -168,33 +140,28 @@ must be explicit to avoid reviving stale settings from another medium.
 
 ## Logs and files
 
-The journal (`/kfsw/journal.bin`) is a ring written by its own thread. It keeps
-boot reports and events of warning severity and above, not log lines, and it accepts losing
-the newest queued record in a power cut. `hk store` keeps each report's
-samples in a ring file of fixed-size slots under `/kfsw/hk`, overwritten
-oldest first.
+The journal at `/kfsw/journal.bin` stores boot reports and events at warning
+severity or higher. Its writer runs in a separate thread. A power cut can
+lose the newest queued record. `hk store` keeps each report's samples in a
+ring of fixed-size slots under `/kfsw/hk`, overwriting the oldest first.
 
-Under `/kfsw/ftp` are the files an operator uploads: procedures for file based
-operations, the limits rules and anything else sent with `ftp put`. The radio
-module keeps its key in `/kfsw/radio-uhf.key`, outside that root, so no file
-transfer can read it.
+Use `ftp put` to upload procedures, limit rules and other files under
+`/kfsw/ftp`. The radio key at `/kfsw/radio-uhf.key` is outside the FTP root.
 
-`/kfsw/boot` is not stored in LittleFS. With `CONFIG_KFSW_FWU_FILES` the update
-service mounts the two image slots there as read-only files, so the ground can
-read an image back with FTP.
+With `CONFIG_KFSW_FWU_FILES`, the update service exposes the two image slots
+as read-only files under `/kfsw/boot`. FTP reads them directly from the
+image partitions.
 
 ## The boot budget
 
-The boot budget is an NVS record in its own two-page partition
-(`kfsw-platform/src/boot_store.c`), not a file. MCUboot reads and writes it
-before it starts the image, so a node whose filesystem is broken still counts
-its boots. On the F746 the record is in the shared ZMS
-store. It is also kept out of the
-parameter snapshot on purpose: restoring an old snapshot must never give back
-attempts the node has already spent. @ref firmware_update explains the budget.
+On the L496, MCUboot reads and updates the boot budget in the two-page
+`kfsw-boot-budget` partition. The NVS records also hold the Golden entry
+history and route state. Boot counting works even when LittleFS cannot
+mount. The F746 uses the shared ZMS store. See @ref firmware_update for
+the rules MCUboot uses to choose an image.
 
 ## What does not persist
 
-The event ring, the log history and the live HK state are RAM. The last words
-note is RAM that a reset does not clear, but a power cut does. A value that
-must survive a power cut has to be written to one of the places above.
+A reset clears the event ring, log history and live housekeeping state.
+The last words note survives a reset in retained RAM. It disappears when
+the node loses power.
