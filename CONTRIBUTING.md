@@ -1,17 +1,26 @@
 # Contributing
 
-K-FSW is built from five repositories in one west workspace. How to set it up,
-how branches and commits are named, and what to check before a pull request are
-in the [contributing guide](https://dgonzalez97.github.io/k-fsw/development.html).
+Branch from `develop` and open your pull request against it. Use a subject
+such as `[TEST][COMMS] UART recovery after a dropped frame`. Keep internal
+tracking IDs out of public guides and commit subjects.
 
-In short:
+## Where a test belongs
 
-- branch from `develop` and open the pull request against it;
-- write commit subjects as `[AREA][TOPIC] What changed`, using uppercase
-  subsystem or change-type tags such as `[MODULES]`, `[PLATFORM]` or `[SHELL]`;
-  the second tag is optional, and the description is a noun phrase;
-- never use `[BACKLOG]`; put backlog card IDs in the commit body;
-- run the checks the change needs, `./k-fsw/tools/ci/all.sh` for all of them,
-  from the workspace root.
+Group new tests by purpose. Keep unit suites in `tests/unit/`, build
+checks in `tests/build/` and shared protocol cases in `tests/comms/`.
+Use `tests/boards/<target>/` for board-only checks and fixtures. Keep
+probe selection and wiring in a [bench profile](testbench/README.md).
 
-Report problems here, including how the five repositories fit together.
+Give each group a short README with prerequisites and a one-test command.
+When moving an existing test, preserve its ID and callers. Check imports,
+CI discovery, requirement links and executed case counts.
+
+## Adding a board
+
+Start with the [shell example](app/boards/README.md). Keep pin mappings in
+devicetree and feature choices in Kconfig. Check the Linux build independently
+of board files. Report software and physical results separately.
+
+Run the relevant [checks](tests/README.md) from the west workspace.
+See the [contributing guide](docs/development/index.md) for dependency
+changes and pull requests.

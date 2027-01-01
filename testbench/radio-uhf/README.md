@@ -1,13 +1,8 @@
-# UHF radio HIL
+# UHF radio tests
 
-Hardware tests for UHF radios, one directory per radio.
+Start with a raw byte exchange, then check CSP over KISS.
+The [Holybro SiK example](holybro/README.md) covers both steps.
 
-```text
-radio-uhf/
-`-- holybro/
-    |-- raw byte-link smoke test
-    `-- CSP/KISS link smoke test
-```
-
-The CSP and KISS code is in `kfsw-comms`; these scripts only set up the radio
-benches.
+Keep wiring and setup commands in a directory for each radio.
+Select the [board profile](../README.md) separately. Shared link code lives
+in `kfsw-comms`.

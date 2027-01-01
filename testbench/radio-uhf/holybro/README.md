@@ -1,5 +1,11 @@
 # Holybro SiK 433 MHz radio tests
 
+This example uses a NUCLEO flight node. For another board, replace the
+UART overlay and [bench profile](../../README.md). Check the baud rate and
+device assignments before sending commands.
+
+[Radio settings](#radio-settings) · [Raw bytes](#raw-bytes) · [CSP over KISS](#cspkiss) · [Results](#results)
+
 ## Encrypted link
 
 Add `config/profiles/radio-crypto.conf` on both ends. The flight build also

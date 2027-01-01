@@ -1,18 +1,33 @@
-# Testbench
+# Hardware testbench
 
-Bench-specific profiles, wiring overlays, peer applications and radio scripts
-live here. The HIL scenarios and their Robot fixtures stay in `tests/hil/`.
-Run them through the existing `tests/hil/run.sh` shapes: `software`, `terminal`,
-`board`, `board-uart`, `board-can` and `radio`.
+For a first run on Linux, use the [software tests](../tests/README.md).
+Preview the Robot plan from the west workspace without connecting a probe.
 
-- `radio-uhf/holybro/` contains the Holybro radio bench. See its
-  [setup and commands](radio-uhf/holybro/README.md).
-- `profiles/nucleo-testbench.conf` and its matching overlay set the combined
-  CAN and encrypted UHF bench identity, parameter timeout and radio baud rate.
-  Add them to the MCUboot, firmware-update, CAN and crypto configuration used
-  by the bench through `KFSW_EXTRA_CONF_FILE` and
-  `KFSW_EXTRA_DTC_OVERLAY_FILE`.
+```bash
+./k-fsw/tests/hil/run.sh --plan software
+```
 
-Local `bench.env` files are ignored and are not moved with tracked material.
-Continue sourcing an existing file from its current location, or create one
-outside this repository from `radio-uhf/holybro/bench.env.example`.
+## Choose a bench
+
+| Connection | Robot selection | Setup |
+| --- | --- | --- |
+| Console | `terminal`, `board` | [Target and console](../docs/targets/index.md) |
+| KISS over UART | `board-uart` | A separate UART for CSP |
+| CAN | `board-can` | A CAN transceiver and terminated bus |
+| UHF | `radio` | [Radio setup](radio-uhf/README.md) |
+
+Keep shared scenarios and Robot fixtures in [tests/hil](../tests/hil/).
+For a new board, start with [its target files](../app/boards/README.md)
+and a separate wiring profile. Check the probe, console and routes before
+running a physical test.
+
+## Example with CAN and encrypted UHF
+
+The [NUCLEO profile](profiles/nucleo-testbench.conf) and its
+[overlay](profiles/nucleo-testbench.overlay) set the identity, parameter
+timeout and radio baud rate. Add them to the MCUboot, firmware update, CAN
+and crypto configuration with `KFSW_EXTRA_CONF_FILE` and
+`KFSW_EXTRA_DTC_OVERLAY_FILE`.
+
+Keep local `bench.env` files private. Source yours from its current location
+or copy the [Holybro example](radio-uhf/holybro/bench.env.example) outside the repository.

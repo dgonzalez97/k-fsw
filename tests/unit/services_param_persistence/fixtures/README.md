@@ -2,7 +2,7 @@
 
 `v1_2_3_snapshot.h` holds a parameter snapshot written by release v1.2.3's own
 `kfsw_param_persist_save()`. The suite loads it into the current schema to pin
-the KPAR v1 best-effort loading rules across releases (B034). The loading rules
+the KPAR v1 best-effort loading rules across releases. The loading rules
 are unchanged: an entry that cannot be read keeps its current RAM value.
 
 | Item | Value |

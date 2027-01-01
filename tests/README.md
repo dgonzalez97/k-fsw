@@ -1,9 +1,19 @@
-# K-FSW Tests
+# K-FSW tests
 
-Test scripts for the host and for hardware. Build, flash, debug and serial
-tools are in `tools/`.
+Run from the west workspace. Start with one of these checks.
 
-Run them from the west workspace root:
+| Area | Command | Hardware |
+| --- | --- | --- |
+| Build options | `bash k-fsw/tests/build-options-test.sh` | None |
+| Communications | `./k-fsw/tests/csp-smoke.sh --terminal` | Linux and socat |
+| Storage | `./k-fsw/tools/ci/unit.sh -s kfsw.platform.storage_zms` | Linux simulator |
+| Operator scenarios | `./k-fsw/tools/ci/robot.sh` | Software cases only |
+| Board tests | `./k-fsw/tests/hil/run.sh --plan board` | Preview only |
+
+See [board files](../app/boards/README.md), [tools](../tools/README.md)
+and [bench wiring](../testbench/README.md) before running a physical case.
+
+## Software suites
 
 ```bash
 ./k-fsw/tools/ci/unit.sh

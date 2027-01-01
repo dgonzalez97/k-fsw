@@ -7,6 +7,8 @@ The core parameter tables are here because the platform and comms layers can't
 depend on the parameter service. Shell commands parse arguments, call a service
 and print the result.
 
+[Choose a board or port the shell](boards/README.md) · [Build and debug](../tools/README.md)
+
 ## Startup
 
 `src/main.c` orders the stages and records failures. See
@@ -37,6 +39,8 @@ Multiple interfaces need named UARTs and a route table.
 The application enables the LittleFS support from `kfsw-platform` and mounts
 the storage partition at `/kfsw`. The board overlays define the flash layout,
 so the platform code has no flash addresses.
+
+### Example flash layout for NUCLEO-L496ZG
 
 The STM32L496ZG has 1 MiB of flash with 2 KiB erase pages and 8-byte write
 alignment. K-FSW uses the last 64 KiB (32 pages) for the filesystem:
