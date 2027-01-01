@@ -1,0 +1,17 @@
+digraph guide {
+    graph [bgcolor="#f4f8fa", pad="0.22", nodesep="0.30", ranksep="0.36"];
+    node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=15,
+          color="#7aaabc", fillcolor="#e8f2f5", fontcolor="#173345", margin="0.18,0.12"];
+    edge [fontname="Helvetica", fontsize=13, color="#49677c", fontcolor="#294c69", arrowsize=0.8];
+    label="Proposed cooperative handoff  ·  A to B"; labelloc="t";
+    fontname="Helvetica"; fontsize=16; fontcolor="#173345";
+    a [label="A stops using shared memory\nand reports release", fillcolor="#294c69",fontcolor="white"];
+    switch [label="B changes PC2"];
+    check [label="Both read PE1\nDo they see B selected?"];
+    safe [label="Stay safe\nVerify ownership",fillcolor="#ffedbc",color="#bd8a2c"];
+    grant [label="B recovers storage\nand acknowledges activation", fillcolor="#126778",fontcolor="white"];
+    a -> switch [label=" Release verified"];
+    switch -> check;
+    check -> grant [label=" Yes"];
+    check -> safe [label=" No or timeout"];
+}

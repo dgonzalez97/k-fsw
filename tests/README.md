@@ -1,5 +1,7 @@
 # K-FSW tests
 
+![Choose a unit test for a component, Linux for network behavior and a physical board for wiring.](../docs/media/choose-test.svg)
+
 Run from the west workspace. Start with one of these checks.
 
 | Area | Command | Hardware |

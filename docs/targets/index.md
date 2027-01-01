@@ -438,17 +438,11 @@ hand. The NUCLEO service tests have no Pico flash or USB console support.
 
 ## Shell test and target files
 
-`tests/hil/shell-smoke.sh` runs these steps with the board details from the target's `.env`
-file.
+`tests/hil/shell-smoke.sh` reads the build target, USB IDs, runner,
+console settings and expected prompt from the board's `.env` file.
+Check the selected device before enabling a flash.
 
-```text
-test step                     target file
-build                         Zephyr board
-flash (optional)        <--   flash USB ID and runner
-open the console        <--   USB ID, serial path and baud
-wait for the prompt     <--   expected prompt
-status, version, help
-```
+![The shell test builds the target, optionally flashes it, then checks status, version and help on the console.](../media/port-shell.svg)
 
 ## Adding a target
 

@@ -42,19 +42,17 @@ See the [device model](https://docs.zephyrproject.org/4.4.0/kernel/drivers/index
 
 ## Kconfig
 
-Configuration is combined at build time:
+Kconfig selects features. Devicetree identifies the devices they use.
 
-```text
-app/prj.conf
-  + app/boards/<board>.conf
-  + optional profile .conf
-  -> build/<target>/zephyr/.config
-```
+![A board builds from two inputs, the resolved Kconfig options and the devicetree with its overlays.](../media/board-build.svg)
 
-Inspect the generated result from the workspace root:
+Start with `app/prj.conf`. Zephyr merges the board's `.conf` and any
+selected profiles. Check the result in the build directory.
 
 ```bash
+./k-fsw/tools/build.sh linux
 grep '^CONFIG_KFSW_' build/linux/zephyr/.config
+less build/linux/zephyr/zephyr.dts
 ```
 
 To change it, edit the source `.conf` or Kconfig file and rebuild.

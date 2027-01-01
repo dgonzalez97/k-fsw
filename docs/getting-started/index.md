@@ -2,27 +2,20 @@
 
 ## Workspace
 
-Create a workspace, build KFSW-Linux and run it. No hardware is needed. West checks out Zephyr
-and the four K-FSW libraries next to `k-fsw`.
+Build and run your first node on Linux. West places the application and
+its dependencies side by side.
 
-```text
-k-fsw-workspace/                    workspace root
-|-- .venv/                          Python environment, including west
-|-- .west/                          west metadata
-|-- k-fsw/                          manifest and application
-|-- kfsw-platform/                  pinned dependency
-|-- kfsw-services/                  pinned dependency
-|   `-- third_party/libparam/       pinned fork
-|-- kfsw-comms/                     pinned dependency
-|   `-- third_party/libcsp/         pinned fork
-|-- kfsw-modules/                   pinned dependency
-|-- zephyr/                         pinned Zephyr tree
-|-- modules/                        Zephyr modules
-`-- build/                          build output
-```
+| In `k-fsw-workspace/` | Contents |
+| --- | --- |
+| `k-fsw/` | Manifest, application, tools and tests |
+| `kfsw-services/`, `kfsw-comms/` | Services and links, including the libparam and libcsp forks under `third_party/` |
+| `kfsw-platform/`, `kfsw-modules/` | Platform support and optional modules |
+| `zephyr/`, `modules/` | Pinned RTOS and its modules |
+| `.west/`, `.venv/` | Workspace metadata and Python environment |
+| `build/` | Generated files |
 
-Run the project scripts from the workspace root. They activate `.venv` automatically. Activate
-it by hand before running `west`.
+Run scripts from the workspace root. They activate `.venv` automatically.
+Activate it yourself before running `west` directly.
 
 ## Host requirements
 

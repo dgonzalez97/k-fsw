@@ -285,21 +285,10 @@ result. Run these checks on a dedicated UART link.
 
 ## Packet path
 
-```text
-get parameter "log_level"
-        |
-destination node 2, port 10
-        |
-libcsp: header and payload
-        |
-route table: 0/0 -> KISS
-        |
-KISS interface
-        |
-UART
-```
+Run `param get 2 log_level`. CSP uses the address to reach node 2 and
+the port to reach its parameter service.
 
-On receive, the router hands the packet to the service bound to its port.
+![The default route sends a parameter request over KISS and UART to port 10 on node 2.](../media/param-packet.svg)
 
 ## RDP
 
@@ -482,9 +471,11 @@ static routes.
 
 ### Trying a flight route change
 
-Use a staffed pass and keep the previous paths available for rollback. On flight images
-with a boot store, a changed table gets one start on trial. A valid table already saved
-at the first upgrade is trusted.
+Keep the previous paths available during the pass. On flight images with
+a boot store, the first upgrade accepts a valid saved table. Each later
+change gets one trial boot.
+
+![Confirm the route from the ground to keep it. A restart without confirmation restores the previous routes.](../media/route-trial.svg)
 
 1. Stage with `param set <node> csp_route_table "<routes>"`. No PIN is
    needed for staging. Read the value back and run

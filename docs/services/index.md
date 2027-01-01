@@ -1,19 +1,17 @@
 # Services<!-- {#services} -->
 
-## Services
+Start with the boot log. `@SERVICES ok failures=0` means the selected
+services started successfully. If the node reports a failure, read the
+preceding log lines.
 
-Kconfig selects the services that start. `@SERVICES ok failures=0` in the startup log
-shows that they did. The
-[kfsw-services README](https://github.com/dgonzalez97/kfsw-services#readme)
-lists the option for each service.
-
-| Topic | Where |
+| Task | Guide |
 | --- | --- |
-| Storage | `kfsw-platform` |
-| Router and interfaces for network services | `kfsw-comms` |
-| Housekeeping and Yamcs | @ref ground |
-| Uploads and boot recovery | @ref firmware_update |
-| API | @ref kfsw_services |
+| Select services for a build | [Kconfig options](https://github.com/dgonzalez97/kfsw-services#readme) |
+| Save settings and inspect flash | @ref persistence |
+| Choose an interface or route | @ref communications |
+| Collect telemetry in Yamcs | @ref ground |
+| Update or recover an image | @ref firmware_update |
+| Add a service client | @ref kfsw_services |
 
 ## Boot and readiness markers
 
@@ -904,22 +902,24 @@ held in the platform boot store.
 
 ## Parameter tables as files
 
-```text
-  ground            node
-  edit a file  ->   ftp put   ->  table check <path>   nothing applied yet
-                                  table load  <path>   all of it, or none
-                                  table revert         the replaced values back
-```
+Change several settings in one operation. The node checks every value
+before it applies any of them.
 
-A table file changes several values of one table together.
+![Upload a table, check it, then load it. A failed check leaves the current values intact.](../media/table-load.svg)
 
-1. Run `table dump 34 /kfsw/ftp/tables/fbo.tbl` on the node and fetch the file
-   with `ftp get 2 /tables/fbo.tbl /fbo.tbl`. The `table` commands take the full
-   path. File transfer starts at `/kfsw/ftp`.
-2. Edit the value on the ground and upload the file with `ftp put`. The first
-   dump creates `/tables`. Without one, run `ftp mkdir 2 /tables`.
-3. Run `table check <path>`, then `table load <path>`.
-4. Check the result with `table show`. Undo with `table revert` if needed.
+Try table 34 on node 2. File transfer paths start at `/kfsw/ftp`.
+The node's shell uses the full path.
+
+| Where | Command |
+| --- | --- |
+| Node 2 | `table dump 34 /kfsw/ftp/tables/fbo.tbl` |
+| Ground | `ftp get 2 /tables/fbo.tbl /fbo.tbl` |
+| Ground, after editing | `ftp put 2 /fbo.tbl /tables/fbo.tbl` |
+| Node 2 | `table check /kfsw/ftp/tables/fbo.tbl` |
+| Node 2, after a successful check | `table load /kfsw/ftp/tables/fbo.tbl` |
+
+The first dump creates the directory. To upload without a prior dump, run
+`ftp mkdir 2 /tables` first. Use `table show` to check the result.
 
 The file has a 20-byte header (magic `KTBL`, version 1, payload size, entry
 count, the table identifier and a CRC32) and then one entry per value with the
@@ -961,30 +961,24 @@ counters.
 
 ## Storage
 
-K-FSW mounts a [LittleFS](https://github.com/littlefs-project/littlefs)
-volume in flash at `/kfsw`. Run `storage info` to check it. With a RAM disk, a scratch
-volume at `/kfsw/tmp` is formatted on every boot, 32 KiB on Linux and the NUCLEO and
-16 KiB on the Pico W. Services use the Zephyr
+Run `storage info` to inspect the [LittleFS](https://github.com/littlefs-project/littlefs)
+volume at `/kfsw`. The board chooses its partition through
+`kfsw,storage-partition` in devicetree.
+
+| Target | Persistent storage | Scratch space at `/kfsw/tmp` when enabled |
+| --- | --- | --- |
+| Linux | 256 KiB in `build/linux/kfsw-storage.bin` with the runner | 32 KiB |
+| NUCLEO-L496ZG | Last 64 KiB of the 1 MiB flash | 32 KiB |
+| Pico W | See @ref targets for the flash layout | 16 KiB |
+| FRDM-K64F | Disabled | Disabled |
+
+The RAM disk starts empty on each boot. Services use the Zephyr
 [filesystem API](https://docs.zephyrproject.org/4.4.0/services/file_system/index.html).
 
-The `kfsw,storage-partition` devicetree property selects the partition. The
-NUCLEO-L496ZG uses the last 64 KiB of its 1 MiB flash:
-
-```text
-0x00000000                     0x000F0000         0x00100000
-|------------------------------|------------------|
-| application, 960 KiB         | LittleFS, 64 KiB |
-|------------------------------|------------------|
-```
-
-`CONFIG_USE_DT_CODE_PARTITION=y` keeps the application out of the storage
-region.
-
-| Target | Storage |
-| --- | --- |
-| native_sim | 256 KiB partition backed by a host file, `build/linux/kfsw-storage.bin` when started with the runner |
-| FRDM-K64F | Disabled |
-| Pico W | Its own persistent and scratch layout. See @ref targets |
+In the L496 application-only layout, code occupies up to 960 KiB
+from offset `0x00000000`. LittleFS starts at `0x000F0000`.
+`CONFIG_USE_DT_CODE_PARTITION=y` keeps code inside its assigned partition.
+Check the MCUboot profile separately before allocating image slots.
 
 ### Mount and format
 
@@ -1240,16 +1234,13 @@ bytes.
 
 ## Command service
 
-```text
-shell    status 2       finds info by name, asks node 2
-ground   ID 2, port 11  found by ID
-             |
-   same definition, validation and handler
-```
+The shell looks up a command by name. A CSP client sends the numeric ID.
+Both reach the same handler on the destination node.
 
-`CONFIG_KFSW_COMMAND` enables the command registry used by the shell groups
-and by remote callers on CSP port 11. A command has a name, a numeric ID, up to
-four typed arguments and a result.
+![The shell resolves status 2 to info. The command service on node 2 accepts command ID 2 on port 11.](../media/command-dispatch.svg)
+
+`CONFIG_KFSW_COMMAND` enables the registry. Each entry has a name, an ID,
+up to four typed arguments and a result.
 
 Operators reach each command from its shell group, `status`, `event`, `journal`, `hk`,
 `fbo sched`, `golden`, `reboot`, `csp reboot` or `gndwdt`. A new operator command needs a

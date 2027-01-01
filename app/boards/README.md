@@ -11,6 +11,8 @@ runs the services without a physical board.
 | `app/boards/<board>.overlay` | Optional UARTs, CAN, GPIO aliases and flash partitions |
 | `app/boards/<board>.Kconfig` | Optional defaults shared by variants of the base board |
 
+![Kconfig selects features while devicetree maps the devices and pins used in a build.](../../docs/media/board-build.svg)
+
 ## Build a first image
 
 From the west workspace, give the existing NXP board a new target name.

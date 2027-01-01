@@ -82,17 +82,15 @@ fault containment still needs its own evidence.
 | Quiescing | Stop new shared-storage clients, drain outstanding work, finish NOR operations, deassert both CS and disable SPI driving. Enter low clocks before releasing the high-power token. | Send release for the current handoff generation. Any failure leaves the new core ungranted. |
 | Suspect / safe | Record reason, ages, selection mismatch and fault flags. Continue healthy local supervision. No automatic promotion on timeout. | Fresh handshake and recovery, or a later approved fault policy with an independently verified fence. |
 
-B serializes one healthy handoff at a time.
+B coordinates one handoff at a time. This example shows A handing memory
+to B in the proposed design.
 
-1. The old owner quiesces and reports release.
-2. B changes PC2 after release.
-3. Both cores read PE1.
-4. The new owner verifies selection, recovers storage, then acknowledges
-   activation.
+![A releases memory before B changes PC2. Both cores verify PE1 before B starts using storage.](../media/handoff.svg)
 
-**Warning.** A switching failure grants nobody, because U11/U12 do not switch all
-memory lines atomically. If a deadline expires, stay safe and find the actual
-owner first. Never roll selection back while the new owner may be writing.
+**If the switch fails, neither core gets permission to write.** U11 and
+U12 can change the memory lines at different times. After a timeout, verify
+ownership before continuing. Never reverse the switch while the new owner
+may be writing.
 
 ### Peer messages
 

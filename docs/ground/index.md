@@ -232,15 +232,21 @@ node for local paths. `tests/k-ground-ftp-smoke.sh` automates this sequence.
 
 ## Telemetry in Yamcs
 
-[Yamcs](https://yamcs.org/) stores and displays housekeeping samples. Its
-configuration is the `ground-station/yamcs` submodule. The bridge polls a node and
-forwards each sample.
+[Yamcs](https://yamcs.org/) displays and archives housekeeping samples.
+Use the configuration in `ground-station/yamcs`.
+
+![The bridge can poll a flight node or listen for beacons. Send samples to Yamcs, save a local copy or do both.](../media/ground-telemetry.svg)
+
+To poll report 0 on node 1, substitute the serial device for your link.
 
 ```bash
 ./k-fsw/tools/ground/hk-bridge.py --device /dev/pts/7 --node 1 --report 0
 ```
 
-- Samples reach Yamcs on UDP port 10015.
+![Yamcs displays the report ID, sequence and sample time from a Linux replay.](../media/yamcs-housekeeping.png)
+
+Samples reach Yamcs on UDP port 10015.
+
 - `--device` is a Linux node's `uart_1` PTY or the Holybro serial device.
 - The default is CSP 2. Add `--csp-version 1` for a node built with
   `config/profiles/csp-v1.conf`.

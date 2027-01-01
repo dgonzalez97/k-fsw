@@ -2,17 +2,19 @@
 
 ## Basics
 
-Wait for `@READY`, then type commands at the shell prompt:
+Wait for `@READY`. Start with local commands, then try the remote examples
+when node 2 is connected.
 
-```text
-kfsw:~$ status
-```
+| Task | Local shell | Node 2 over CSP |
+| --- | --- | --- |
+| Inspect uptime, storage and revisions | `status` | `status 2` |
+| List parameter tables | `param whichtables` | `param whichtables 2` |
+| Read a value | `param get log_level` | `param get 2 log_level` |
 
-- `help` lists the commands in the build.
-- `<command> -h` shows the syntax. Required arguments are `<name>` and optional
-  ones `[name]`. For example, `ftp -h` shows `get <node> <remote> <local>` and
-  `put <node> <local> <remote>`.
-- Tab completes command and subcommand names.
+Use `help` to list commands and Tab to complete names. A command's `-h`
+option shows required arguments in angle brackets and optional ones in
+square brackets. For example, `ftp -h` shows `get <node> <remote> <local>`
+and `put <node> <local> <remote>`.
 
 The wrong number of arguments prints the usage.
 

@@ -1,6 +1,11 @@
 # Tests<!-- {#testing} -->
 
-Run from the west workspace root.
+Choose a check for the change you made. A software run can exercise a
+complete network without a board. Check wiring and timing on hardware.
+
+![Use Twister for a component, Linux and Robot for interacting nodes, and a separate bench plan for board wiring.](../media/choose-test.svg)
+
+Run from the west workspace. Preview the stages first.
 
 ```bash
 ./k-fsw/tools/ci/all.sh --plan
@@ -8,11 +13,10 @@ Run from the west workspace root.
 ./k-fsw/tools/ci/all.sh --stage unit --stage integration
 ```
 
-- `--plan` lists stages and runs nothing. `--help` lists stage names.
-- Before a commit, run the whole software suite with `./k-fsw/tools/ci/all.sh`.
-- Only `--suite board` adds physical checks. Preview it with `--plan --suite board`.
-- Give each concurrent run its own absolute `KFSW_OUTPUT_ROOT`.
-- Leave `KFSW_BUILD_DIR` unset for multi-target runs.
+- **Software suite** · `./k-fsw/tools/ci/all.sh` runs the full set before a commit.
+- **Board preview** · `./k-fsw/tools/ci/all.sh --plan --suite board` lists the physical cases without running them.
+- **Parallel runs** · Give each run a separate absolute `KFSW_OUTPUT_ROOT`.
+  Leave `KFSW_BUILD_DIR` unset for multi-target runs. Use `--help` for stage names.
 
 | Stage | Also runs |
 | --- | --- |
