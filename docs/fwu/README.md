@@ -221,8 +221,22 @@ The F746 recovery composition carries standard FTP and FWU lite over CSP.
 flash-map, recovery-target and boot-mode overlays. Do not layer the L496
 `nucleo-mcuboot-fwu.conf` swap/scrub profile into it.
 
-The layout is boot 64 KiB, executable Golden 192 KiB, A 256 KiB and files
-512 KiB. There is no B slot. FTP uses LittleFS over the shared ZMS owner.
+On the 1 MiB F746, read the flash offsets against ST RM0385 table 3.
+
+| Contents | Offset | Size | Erase sectors |
+| --- | --- | --- | --- |
+| MCUboot | 0x00000 | 64 KiB | 0 and 1 |
+| Golden | 0x10000 | 192 KiB | 2, 3 and 4 |
+| Flight A | 0x40000 | 256 KiB | 5 |
+| Files | 0x80000 | 512 KiB | 6 and 7 |
+
+The first two Golden sectors are 32 KiB each. The third is 128 KiB.
+Automatic sizing can fall back to a single sector on this device.
+The F746 profile sets the limit to eight, the number on the whole chip.
+The Golden build check reads MCUboot's resolved configuration and rejects
+a limit below three or a recovery partition that cuts through a sector.
+
+There is no B slot. FTP uses LittleFS over the shared ZMS owner.
 Golden disables parameter persistence, swap integration, scrub, Golden
 replacement, automatic confirmation and stable-run budget refill. If storage
 mount fails, FTP is unavailable; lite, parameters and commands still start.
@@ -464,6 +478,31 @@ KFSW_FWU_TEST_IMAGE="$PWD/firmware.bin" tests/k-ground-fwu-ftp-smoke.sh --lossy
 Set `KFSW_CSP_VERSION=1` to repeat with CSP v1. Lite loss tests drop BEGIN and
 final-block replies; contact tests interrupt three contacts while the receiver
 stays running. These software checks provide no physical boot evidence.
+
+### Reset during a hosted update
+
+Use a fresh output directory so the review sees only one run per checkpoint.
+The receiver reboots after the first or eightieth sector erase, or after
+512 or 65,536 bytes written. The sender reconnects and retries the transfer.
+
+```bash
+export KFSW_OUTPUT_ROOT="$(mktemp -d)"
+export KFSW_CSP_VERSION=2
+for protocol in ftp lite
+do
+    for cut in erase-1 erase-80 write-512 write-65536
+    do
+        ../.venv/bin/python tests/fwu-smoke.py --protocol "$protocol" --interrupt "$cut" || exit 1
+    done
+done
+../.venv/bin/python tests/fwu_matrix.py "$KFSW_OUTPUT_ROOT"/k-ground-fwu/interrupted-*/*-csp2-*
+```
+
+Save each case directory with its receiver log, flash snapshots and JSON
+reports. The live test checks that no swap was scheduled. The offline review
+reconstructs the expected slot at the cut and after recovery. It also checks
+the reported guard status and compares the fixture, dependencies and flash
+map across the eight cases. A passing run covers native simulation only.
 
 ## Returning from Golden over CAN {#firmware_golden_return}
 

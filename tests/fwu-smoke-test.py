@@ -2,6 +2,7 @@
 """Offline rejection checks for the hosted interruption evidence assertions."""
 
 import copy
+import hashlib
 import importlib.util
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from firmware_fixture import NativeNode
+import fwu_matrix as matrix
 
 spec = importlib.util.spec_from_file_location('fwu_smoke', Path(__file__).with_name('fwu-smoke.py'))
 smoke = importlib.util.module_from_spec(spec)
@@ -21,6 +23,63 @@ spec.loader.exec_module(link)
 spec = importlib.util.spec_from_file_location('ftp_link', Path(__file__).parent / 'support/lossy-link.py')
 ftp_link = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ftp_link)
+
+
+class MatrixTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = []
+        for protocol, checkpoint in sorted(matrix.CASES):
+            op, n = checkpoint.split('-')
+            offset = int(n) * (4096 if op == 'erase' else 1)
+            cut_hash, ready_hash = matrix.expected_slots(0x75000, 0xde000, 4096, op, offset)
+            cut = dict(checkpoint=checkpoint, marker=f'@HIL_CUT {op} offset={offset}',
+                       guards_unchanged=True, slot_sha256=cut_hash)
+            result = dict(matrix.CANDIDATE, protocol=protocol, csp_version=2, interruption=cut,
+                          recovery_comparison=dict(guards_unchanged=True, slot_sha256=ready_hash))
+            geometry = dict(sector=4096, start=0x75000, end=0xde000, offset=0x76000)
+            artifacts = dict(candidate=matrix.CANDIDATE.copy(), geometry=geometry,
+                             fixture_sha256={'fixture': 'a'}, dependency_sha256={'library': 'b'})
+            self.rows.append((result, artifacts))
+
+    def test_expected_slots_match_flash_fixture(self):
+        geometry = dict(start=4096, end=200704, size=204800, sector=4096,
+                        offset=8192, guards=[(0, 4096), (200704, 204800)])
+        with tempfile.TemporaryDirectory() as folder:
+            seed = smoke.seed_flash(Path(folder) / 'seed.bin', geometry)[4096:200704]
+        erased = b'\xff' * len(seed)
+        recovered = bytearray(erased)
+        recovered[4096:4096 + len(matrix.PAYLOAD)] = matrix.PAYLOAD
+        for op, offset, expected in (
+                ('erase', 4096, erased[:4096] + seed[4096:]),
+                ('write', 512, recovered[:4608] + erased[4608:])):
+            hashes = matrix.expected_slots(4096, 200704, 4096, op, offset)
+            self.assertEqual(hashes, (hashlib.sha256(expected).hexdigest(),
+                                      hashlib.sha256(recovered).hexdigest()))
+
+    def test_complete_run(self):
+        self.assertEqual(matrix.review(reversed(self.rows)), 2)
+
+    def test_duplicate_or_missing(self):
+        for rows in (self.rows[:-1], self.rows + self.rows[:1], []):
+            with self.assertRaises(ValueError):
+                matrix.review(rows)
+
+    def test_inconsistent_results(self):
+        for key, value in [('csp_version', 1), ('bytes', 0), ('sha256', 'bad'), ('crc32', 'bad')]:
+            rows = copy.deepcopy(self.rows)
+            rows[-1][0][key] = value
+            with self.assertRaises(ValueError):
+                matrix.review(rows)
+
+    def test_invalid_flash_report(self):
+        for section, key, value in [('interruption', 'marker', '@HIL_CUT erase offset=0'),
+                                    ('interruption', 'guards_unchanged', False),
+                                    ('recovery_comparison', 'slot_sha256', '3' * 64),
+                                    ('recovery_comparison', 'guards_unchanged', False)]:
+            rows = copy.deepcopy(self.rows)
+            rows[0][0][section][key] = value
+            with self.assertRaises(ValueError):
+                matrix.review(rows)
 
 
 class RecoverySession(unittest.TestCase):
