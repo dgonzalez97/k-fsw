@@ -4,7 +4,7 @@ On 32-bit targets an unprotected 64-bit copy can combine halves from different
 updates. This table lists the shared 64-bit values in `kfsw-services` and
 `kfsw-platform` and what protects each one.
 
-| Repository and file:line | State | Writer context | Reader context | Consequence and protection |
+| Repository, file and line | State | Writer context | Reader context | Consequence and protection |
 | --- | --- | --- | --- | --- |
 | `kfsw-services/src/health/health.c:26` | `last_report_ms` | Component caller through register/report; the `sys_workq` heartbeat on the system workqueue; supervision start | Health supervisor thread (`health`) or explicit evaluate; component status callers | A tear can corrupt reset diagnostics. Evaluation previously reread the timestamp after unlocking for lastwords. The fix uses the elapsed value computed under `health_lock` and copies the fault name there too. All remaining timestamp accesses hold that mutex. The supervisor thread, not a health workqueue, runs the check. |
 | `kfsw-platform/src/watchdog.c:27` | `watchdog_last_feed_ms` | Keepalive workqueue or feed caller | Status caller | Operator feed age; all shared accesses hold `watchdog_lock`, including the copy for status. |

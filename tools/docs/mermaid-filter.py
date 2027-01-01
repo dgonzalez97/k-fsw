@@ -14,6 +14,8 @@ import sys
 
 # GitHub hides the anchor comment. Restore it for Doxygen page links.
 HEADING = re.compile(r"^(#{1,6} .+)<!-- (\{#[\w-]+\}) -->$")
+# Section links use GitHub slugs matching the manual's explicit heading IDs.
+SECTION = re.compile(r'\[([^\]"\n]+)\]\((?:\.\./)?[\w-]+/index\.md#([\w-]+)\)')
 
 
 def convert(lines):
@@ -34,7 +36,7 @@ def convert(lines):
         elif line.startswith("#"):
             yield HEADING.sub(r"\1 \2", line)
         else:
-            yield line
+            yield SECTION.sub(r'@ref \2 "\1"', line)
     if inside:
         raise SystemExit("unterminated mermaid fence")
 

@@ -191,7 +191,7 @@ the public half in the bootloader.
 Put bootloader settings in `app/sysbuild.conf` as `SB_CONFIG_*` symbols. Sysbuild
 overrides settings placed in a fragment on the bootloader image.
 
-### Watchdog
+### Watchdog<!-- {#watchdog} -->
 
 | Stage | Timeout | Coverage |
 | --- | --- | --- |

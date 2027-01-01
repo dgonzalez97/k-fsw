@@ -1288,7 +1288,7 @@ Type-length-value arguments follow, and a message always fits one CSP packet.
 and for [PARAM](#remote-parameters) values. GCM radio protection does not set the command
 authentication flag.
 
-### Authority for irreversible commands
+### Authority for irreversible commands<!-- {#authority-for-irreversible-commands} -->
 
 A protected action needs the PIN of the target node, `CONFIG_KFSW_NODE_PIN`, in every
 request. Any node on any link may send it.

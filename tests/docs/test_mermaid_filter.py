@@ -41,6 +41,11 @@ class MermaidFilter(unittest.TestCase):
         link = "[Download](../media/rdp.svg)"
         self.assertEqual(list(FILTER.convert([image, link])), ["![Transfer](media/rdp.svg)", link])
 
+    def test_local_section_links_use_explicit_heading_ids(self):
+        external = "[File](https://example.com/targets/index.md#watchdog)"
+        local = "[Watchdog](../targets/index.md#watchdog)"
+        self.assertEqual(list(FILTER.convert([external, local])), [external, '@ref watchdog "Watchdog"'])
+
     def test_unterminated_fence_is_refused(self):
         with self.assertRaises(SystemExit):
             list(FILTER.convert(["```mermaid\n", "A --> B\n"]))
