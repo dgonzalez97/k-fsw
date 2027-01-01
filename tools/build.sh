@@ -4,10 +4,12 @@ set -Eeuo pipefail
 usage() {
 	cat <<'EOF'
 Usage: tools/build.sh [target] [--profile NAME]... [--semihost]
+       tools/build.sh --list-targets
        tools/build.sh --list-profiles
        tools/build.sh --help
 
-Target defaults to nucleo_l496zg.
+The default target is set in config/default-target.
+  --list-targets   List target names without building.
   --profile NAME   Append config/profiles/NAME.conf and its matching .overlay
                    when present. Use each name once, in order.
                    Check target compatibility before building.
@@ -23,6 +25,13 @@ KFSW_TARGET=""
 semihost=false
 tools_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 profile_dir="$(dirname "$tools_dir")/config/profiles"
+if [[ $# == 1 && "$1" == --list-targets ]]; then
+	for file in "$tools_dir"/../config/targets/*.env; do
+		name="${file##*/}"
+		printf '%s\n' "${name%.env}"
+	done
+	exit 0
+fi
 if [[ $# == 1 && "$1" == --list-profiles ]]; then
 	for file in "$profile_dir"/*.conf; do
 		name="${file##*/}"
@@ -43,8 +52,8 @@ while (( $# )); do
 	arg="$1"
 	shift
 	case "$arg" in
-		--list-profiles)
-			echo "ERROR: --list-profiles must be used alone" >&2
+		--list-profiles|--list-targets)
+			echo "ERROR: $arg must be used alone" >&2
 			exit 2
 			;;
 		--profile)
@@ -81,7 +90,7 @@ while (( $# )); do
 			;;
 	esac
 done
-KFSW_TARGET="${KFSW_TARGET:-nucleo_l496zg}"
+KFSW_TARGET="${KFSW_TARGET:-$(<"$tools_dir/../config/default-target")}"
 if $semihost && [[ " ${profiles[*]} " == *" log-semihost "* ]]; then
 	echo "ERROR: duplicate profile log-semihost via --semihost" >&2
 	exit 2

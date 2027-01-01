@@ -18,7 +18,7 @@ if [[ "$KFSW_ROOT" == "/" ]]; then
     KFSW_ROOT="$(dirname "$KFSW_REPO_DIR")"
 fi
 
-KFSW_TARGET="${1:-nucleo_l496zg}"
+KFSW_TARGET="${1:-$(<"$KFSW_REPO_DIR/config/default-target")}"
 
 KFSW_TARGET_FILE="$KFSW_REPO_DIR/config/targets/${KFSW_TARGET}.env"
 

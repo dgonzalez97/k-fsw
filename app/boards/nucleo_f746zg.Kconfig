@@ -1,0 +1,3 @@
+# Long parameter listings need more than the default 2048 bytes.
+configdefault SHELL_STACK_SIZE
+	default 3072

@@ -108,6 +108,13 @@ for target in nucleo_f746zg frdm_k64f; do
 	[[ "$target" != frdm_k64f ]] || board=frdm_k64f/mk64f12
 	check_args "$target" "$board" "$profile"
 done
+run_build --list-targets
+[[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
+for file in "$repo_dir"/config/targets/*.env; do
+	name="${file##*/}"
+	grep -Fxq "${name%.env}" "$work_dir/log"
+done
+grep -Fxq "$(<"$repo_dir/config/default-target")" "$work_dir/log"
 run_build --list-profiles
 [[ ! -e "$BUILD_OPTIONS_CAPTURE" ]]
 grep -q '^nucleo-can .*overlay' "$work_dir/log"
@@ -146,6 +153,7 @@ expect_error 2 'profile name' linux --profile ../foo
 expect_error 2 'duplicate profile' linux --profile csp-v1 --profile linux-temperature --profile csp-v1
 expect_error 2 'duplicate' --profile log-semihost --semihost
 expect_error 2 'duplicate' --semihost --profile log-semihost
+expect_error 2 'must be used alone' linux --list-targets
 expect_error 2 'must be used alone' linux --list-profiles
 expect_error 2 'expected one target name' nucleo_l496zg linux
 expect_error 2 'expected one target name' ''
