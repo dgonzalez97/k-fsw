@@ -16,9 +16,10 @@ build options.
 | `kfsw-ops` | 19 | Operator shell; doesn't open the radio |
 | `kfsw-rotctl` | 20 | Antenna rotator control |
 
-The address says which link the ground node is on: 16 is reached over KISS and
-17 over CAN. A flight profile that carries both links names one route per
-link, as `nucleo-can.conf` does with `"3 CAN,17 CAN,16 KISS,0/0 KISS"`.
+The flight profile determines how to reach each ground node. For example,
+`nucleo-can.conf` routes packets to node 16 over KISS and to nodes 3 and 17
+over CAN. The final entry in `"3 CAN,17 CAN,16 KISS,0/0 KISS"` sets KISS
+as the default route.
 
 Each node file sets:
 

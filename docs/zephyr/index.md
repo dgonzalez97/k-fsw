@@ -8,10 +8,12 @@ Zephyr supplies the RTOS kernel, drivers, board descriptions, shell,
 filesystems, and build tools used by K-FSW. Its native simulator runs the
 application on Linux for service and integration tests.
 
-Kconfig selects software; devicetree selects devices and wiring, so no
-service names a board. K-FSW calls Zephyr APIs directly: reusing a module or
-service on another RTOS means porting its kernel, device, storage and build
-dependencies, as well as the platform layer.
+Kconfig selects software features. Devicetree describes the devices and
+their wiring. This keeps board details out of the services.
+
+K-FSW modules and services call Zephyr APIs directly. A port to another
+RTOS must adapt their kernel, device, storage and build dependencies as
+well as the platform layer.
 
 ## Kernel use
 

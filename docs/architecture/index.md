@@ -4,8 +4,8 @@
 
 ## Repositories
 
-`k-fsw` builds the application from four reusable repositories.
-It selects features, binds hardware, and orders startup.
+`k-fsw` combines four libraries into a flight application. It selects the
+features for each target, configures the devices and sets the startup order.
 
 | Repository | Contents |
 | --- | --- |
@@ -15,8 +15,8 @@ It selects features, binds hardware, and orders startup.
 | `kfsw-comms` | libcsp setup, one router, routes, UART/KISS and CAN interfaces |
 | `kfsw-modules` | Device and subsystem clients, including UHF, button/LED, and temperature examples |
 
-Shared code goes in the repository listed above. Shell handlers parse
-arguments, call a public API and print the result.
+Keep shared code in the library that provides the feature. Shell handlers
+parse arguments, call the public API and print the result.
 
 Zephyr supplies the kernel, drivers, filesystem integration, shell, and build
 tools. [libcsp](https://github.com/libcsp/libcsp) supplies the network stack;
@@ -25,9 +25,8 @@ parameter codec. The manifest pins K-FSW forks; each keeps its upstream licence.
 
 ## Dependencies
 
-Each repository may call the ones below it and never the ones above. The
-arrows point at what a repository is allowed to call; the dashed ones exist
-only when the option on the label is enabled.
+Each arrow points from a caller to a dependency. Calls can only follow
+the arrows. A dashed arrow requires the option shown on its label.
 
 ```mermaid
 flowchart TB

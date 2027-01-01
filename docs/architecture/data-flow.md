@@ -2,9 +2,9 @@
 
 <!-- [TOC] -->
 
-A module owns its state. Everything else, the shell, the ground, housekeeping,
-reads it through a service. This page follows a value, a command, an event and
-a log line from the module that produces them to the ground.
+The shell, housekeeping collector and ground station read a module's
+parameters through the same service. Commands travel back to the module
+through registered handlers. Events and logs record the results.
 
 ```mermaid
 flowchart LR
@@ -37,10 +37,9 @@ flowchart LR
     BRIDGE -- "UDP 10015" --> YAMCS
 ```
 
-There is no message bus between modules and services. Each arrow is a
-function call inside the node or a CSP request on a fixed port. A module
-does not know who reads its values, and a service does not know which module
-a table belongs to.
+Modules and services communicate through function calls within a node.
+Across nodes, clients send CSP requests to the port for each service.
+The ground bridge forwards housekeeping samples to Yamcs over UDP.
 
 ## A parameter
 
@@ -63,14 +62,14 @@ RAM. A `.changed` notification follows a successful update. See
 
 ## Housekeeping
 
-Housekeeping does not ask modules for anything. A report definition is a list
-of `node:table:offset` references, set with `hk define` or the `hk_define`
-command and saved with `CONFIG_KFSW_HK_PERSISTENCE`. The collector thread
-reads each reference through the PARAM service at the report's period, local
-or remote alike. `hk store` keeps the samples in a ring file in flash, so a
-pass can read what was collected while the node was out of contact. The
-ground pulls them from port 14. A report with a beacon interval is also sent
-unasked to port 15.
+Use `hk define` or the `hk_define` command to list the `node:table:offset`
+references in a report. Enable `CONFIG_KFSW_HK_PERSISTENCE` to save the
+definition. At each sampling interval, the collector reads the local and
+remote values through PARAM.
+
+`hk store` keeps samples in a ring file in flash. The ground station can
+retrieve them on port 14 at the next pass. If a beacon interval is set,
+the node also sends the report periodically to port 15.
 
 `tools/ground/hk-bridge.py` is the usual reader. It speaks CSP over KISS on a
 serial device, a Linux node's pseudo-terminal or the radio, requests samples

@@ -63,10 +63,11 @@ They do not measure worst-case latency or exercise a trial swap over CAN.
 
 ## Flash and RAM budget
 
-For the plain `nucleo_l496zg` build on Zephyr 4.4.3, the linker reported
+In a previous `nucleo_l496zg` build on Zephyr 4.4.3, the linker reported
 290,412 bytes in the 983,040-byte flash region and 216,272 bytes in the
 262,144-byte main RAM region. SRAM2 holds a separate RAM volume and reset
-note. Compare signed images with the size of their slot.
+note. Compare signed images with the size of their slot. To measure your
+build, run `./k-fsw/tools/ci/footprint.sh` from the workspace root.
 
 | Section | Bytes |
 | --- | --- |
@@ -85,16 +86,17 @@ the queue saved 4,352 bytes after alignment. Thread stack sizes and queue
 depths are unchanged. Flash use rose by 960 bytes including the thread
 diagnostics.
 
-Levers, each measured on its own against the `716e8b5` image:
+The table shows how much flash each change saved when measured separately
+against the `716e8b5` image. The savings can overlap.
 
-| Lever | Bytes of `text` | State |
+| Change | Bytes saved in `text` | Use in K-FSW |
 | --- | --- | --- |
-| Format the UTC clock directly instead of through `strftime` | 6,528 | taken |
-| `CONFIG_KFSW_PARAM_FLOAT=n`, which drops float `printf` and the shell's own conversions | 6,688 | taken on both reference profiles; a table that declares a float is refused while it is off |
-| `CONFIG_ASSERT_NO_COND_INFO=y`, which drops the text of the condition and keeps the file and line | 8,092 of a flight image | taken on the MCUboot images: the OBC flight image with CAN and update went from 98.93 % to 96.66 % of its slot |
-| `CONFIG_ASSERT_VERBOSE=n` | 7,748 | available; kept on while bench work is ahead, because it drops the file and line behind every assertion |
-| `CONFIG_LTO=y` | not measurable | unavailable: it needs `ISR_TABLES_LOCAL_DECLARATION`, which conflicts with shared interrupts in this composition |
-| Log identifiers instead of format strings | 4,160 | design change; also reduces downlink bytes now that logs are read remotely |
+| Format UTC directly without `strftime` | 6,528 | Enabled |
+| `CONFIG_KFSW_PARAM_FLOAT=n` removes floating-point formatting and shell conversions | 6,688 | Both reference profiles reject parameter tables that declare a float. |
+| `CONFIG_ASSERT_NO_COND_INFO=y` omits the assertion condition but keeps the file and line | 8,092 in flight | Enabled on MCUboot images. The OBC flight image with CAN and firmware updates went from 98.93% to 96.66% of its slot. |
+| `CONFIG_ASSERT_VERBOSE=n` | 7,748 | Verbose assertions remain enabled so bench logs include the file and line. |
+| `CONFIG_LTO=y` | Unmeasured | Requires `ISR_TABLES_LOCAL_DECLARATION`, which conflicts with shared interrupts in this build. |
+| Log identifiers instead of format strings | 4,160 | Requires a change to the log format. It would also reduce downlink traffic. |
 
 ## Current limits
 

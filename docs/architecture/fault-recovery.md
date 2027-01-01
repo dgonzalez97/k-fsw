@@ -2,11 +2,11 @@
 
 <!-- [TOC] -->
 
-K-FSW has no single fault service. Each mechanism watches one thing and does
-one thing when it goes wrong, and most only tell the ground. The ones that act
-escalate in a fixed order: report, then a command the operator wrote in
-advance, then a reset, and after enough startups without a ground feed, the recovery
-image. @ref services describes each one.
+The response depends on the fault. The resource monitor and image scrub
+report events. A limit rule can trigger a command. A missed health deadline
+or an expired ground watchdog can reset the node. On the next boot, MCUboot
+checks the flight image and the remaining boot attempts before choosing
+between flight and Golden. See @ref services for the configuration options.
 
 ```mermaid
 flowchart TD
@@ -39,59 +39,54 @@ flowchart TD
     BOOT -- "no attempts left" --> GOLDEN
 ```
 
-## Watching
+## Stack and image monitoring
 
-Two monitors only report. The resource monitor (`KFSW_RESMON`) sweeps the
-kernel's thread list and raises an event when a thread's stack use reaches
-the alert level. The image scrub (`KFSW_SCRUB`) re-reads the image slots and
-the Golden partition, compares a CRC32 against a reference the operator
-learned, and raises an event when one changes. Neither changes anything on the
-node. An operator reads the events, or a limit acts on the parameters they
-publish.
+The resource monitor (`KFSW_RESMON`) checks each thread's stack usage and
+raises an event when it reaches the alert threshold. The image scrub
+(`KFSW_SCRUB`) compares the CRC32 of each image slot and the Golden
+partition with the reference values recorded by the operator. A mismatch
+raises an event. Both monitors publish parameters that limit rules can use.
 
-## Acting on a value
+## Commands triggered by limits
 
-Limits (`KFSW_LIMITS`) watch numeric parameters. A rule names a parameter, a
-comparison, a bound, how many consecutive sweeps it must hold, and a command
-to release. A rule that fires records a `limits` event, and the command goes
-through the file based operations scheduler, so the release is logged and can
-address another node. This is where a mission
-writes its local recovery: switch off a load, change a mode, restart a
-subsystem. The rule file is uploaded like any other file, and nothing in the
-image has to change.
+A limit rule (`KFSW_LIMITS`) compares a numeric parameter with a threshold.
+The rule specifies how many consecutive checks must meet the condition and
+which command to run. For example, a rule can switch off a load or restart
+a subsystem.
 
-## Resetting
+When the rule fires, K-FSW records a `limits` event. The file-based
+operations scheduler logs and dispatches the command, which can target
+another node. Upload a new rules file to change the response without
+rebuilding the firmware.
 
-Three mechanisms reset the node, each for a different question.
+## Causes of a reset
 
-Health (`KFSW_HEALTH`) asks whether the threads still run. Each watched
-component has a deadline: the main loop (`app`) and a loopback ping through
-the CSP router (`csp`) in the reference build. While all of them report in
-time, health feeds the hardware watchdog. When one misses, health writes a
-`starved` note and stops feeding, and the watchdog resets the MCU. On the
-NUCLEO that is the independent watchdog with an 8 s timeout. `main()` arms
-it before anything else, and health takes it over from the platform
-keep-alive straight after, so every startup stage is timed against a budget.
-A stage past its budget starves the watchdog for good (see the health guide,
-"Startup supervision"). Health checks run in their own thread, not on the
-system workqueue, and the queue itself is watched as `sys_workq`.
+**Missed deadline.** Health (`KFSW_HEALTH`) runs in a dedicated thread.
+In the reference flight build it checks the main loop (`app`), a loopback
+ping through the CSP router (`csp`) and the system workqueue (`sys_workq`).
+If a component misses its deadline, health records `starved` and stops
+feeding the hardware watchdog. The watchdog then resets the MCU.
 
-The ground watchdog (`KFSW_GNDWDT`) asks whether anybody still talks to the
-node. Only a `ground_wtd` feed command restarts its countdown, 24 hours by
-default. Any node can send it, so do not schedule feeds on another node: they
-would hide the loss of the ground. At zero it reboots the node, on the assumption that a node nobody
-has reached for a day has lost its way and should start again from a known
-state.
-The reference Golden and flight images enable it with the same compiled
-default timeout. Their runtime parameters can be changed independently.
-Golden also runs startup and system workqueue supervision.
+On the NUCLEO-L496ZG, `main()` arms the independent watchdog with an 8 s
+timeout. Health takes over from the platform keep-alive and checks the
+deadline for each startup stage. Once a stage exceeds its budget, feeding
+cannot resume until reset. Golden also supervises startup and the system
+workqueue. See @ref health-guide for the timing details.
 
-A fatal error records the available fault address in the last words note
-(`app/src/fatal.c`). On non-POSIX targets with `CONFIG_REBOOT`, the handler
-requests a cold reboot. Other configurations halt; a watchdog reset then
-requires an armed hardware watchdog.
-On the NUCLEO MCUboot profile the bootloader arms the 30 s IWDG before jumping,
-so a fault before `main()` still resets.
+**Missed ground feed.** The ground watchdog (`KFSW_GNDWDT`) reboots the
+node if it receives no `ground_wtd` feed within the configured interval.
+The reference flight and Golden images both default to 24 hours. Each
+image can use its own timeout at runtime. Any CSP peer can send a feed.
+Avoid scheduling feeds on another spacecraft node because they would mask
+a loss of ground contact.
+
+**Fatal error.** The handler in `app/src/fatal.c` saves the fault address
+in the last words note when the address is available. On non-POSIX targets
+with `CONFIG_REBOOT`, the handler requests a cold reboot. Other
+configurations halt until an armed watchdog
+or an external reset restarts the node. In the NUCLEO MCUboot profile,
+the bootloader arms the independent watchdog for 30 s before starting the
+application. This covers faults that occur before `main()`.
 
 ## Across a reset
 
@@ -134,15 +129,20 @@ disarm the ground watchdog, to refill.
 These times are for a full budget and a node that restarts only when the ground
 watchdog expires. Any other restart makes them shorter.
 
-A healthy node goes to Golden too when the ground is off for that long. Golden
-has no housekeeping, files, procedures or limits, so the mission work stops. Feed
-the node before a planned break. For a long one set `boot_attempts_max` and then
-`boot_attempts_left` to the same value, because raising the maximum does not
-refill. For example `param set <node> boot_attempts_max 10 <pin>` and then
-`param set <node> boot_attempts_left 10 <pin>`. A
-changed `ground_wtd_timeout` lasts only until the next reset. To return to the
-same image, send `param set <node> boot_attempts_left 3 <pin>`, `csp reboot <node>
-<pin>` and then `gndwdt feed <node>`.
+Even a healthy flight image can exhaust its boot attempts during a long
+gap in ground contact. Golden omits housekeeping, files, procedures and
+limits. Feed the node before a planned break.
+
+For a longer break, set `boot_attempts_max` first, then set
+`boot_attempts_left` to the same value. Raising the maximum alone leaves
+the current count unchanged. For example, to allow ten attempts, send
+`param set <node> boot_attempts_max 10 <pin>` followed by
+`param set <node> boot_attempts_left 10 <pin>`. A change to
+`ground_wtd_timeout` lasts only until the next reset.
+
+To return from Golden to the existing flight image with a budget of three
+attempts, send `param set <node> boot_attempts_left 3 <pin>` and
+`csp reboot <node> <pin>`. Once flight starts, send `gndwdt feed <node>`.
 
 The Linux simulator runs without MCUboot and skips automatic boot counting.
 
@@ -185,10 +185,10 @@ Check the result in table 30 and replace a damaged image while flight
 still works. See @ref firmware_update for the command sequence, preconditions
 and recovery checks.
 
-The persistent journal (`KFSW_JOURNAL`) keeps boot reports and events of
-warning severity and above in flash, and the trial diagnostics in `/kfsw/boot-trial.dat` count
-the unconfirmed boots of the running image. A ground station reads both at
-the next pass to learn what happened while nobody was listening.
+The persistent journal (`KFSW_JOURNAL`) saves boot reports and events of
+warning severity or higher in flash. The trial record in
+`/kfsw/boot-trial.dat` counts unconfirmed boots of the running image.
+Read both at the next pass to investigate resets during a gap in contact.
 
 A trial record that fails its checks is renamed to `/kfsw/boot-trial.bad`,
 replacing the previous rejected record, before a fresh count starts. The
@@ -196,8 +196,8 @@ read-only `boot_trial_quarantined` counter reports successful quarantines since
 startup. If the rename fails, the original record stays and diagnostics remain
 invalid.
 
-## What is not here
+## Mission recovery policy
 
-There is no central fault manager and no spacecraft mode. A mission that
-needs one builds it on these pieces: the events and parameters say what is
-wrong, limits and procedures act on them, and the resets are the last line.
+The mission defines spacecraft modes and any central fault manager.
+Use events and parameters to detect faults, then apply limit rules and
+procedures to change modes or recover a subsystem.

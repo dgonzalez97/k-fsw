@@ -5,10 +5,11 @@
 ## Services
 
 `kfsw-services` provides boot markers, logging, parameters, persistence,
-uploadable tables, files, commands, events, health, housekeeping, file based
-operations, and firmware updates. The application selects and starts them. The
+uploadable tables, files, commands, events, health, housekeeping, file-based
+operations and firmware updates. The application starts the services
+selected in Kconfig. The
 [kfsw-services README](https://github.com/dgonzalez97/kfsw-services#readme)
-lists each one with the Kconfig option that turns it on.
+lists the option for each service.
 
 Storage is in `kfsw-platform`. Network services use the router and interfaces
 in `kfsw-comms`. For housekeeping and Yamcs, see @ref ground. For uploads and
@@ -1933,14 +1934,15 @@ reacting before the reset.
 
 ### Ground watchdog
 
-The ground watchdog resets a node nobody has talked to for too long, so a
-spacecraft that lost its way out of contact eventually starts again from a
-known state. The countdown restarts only on command 16, `ground_wtd`, carrying
-the exact text `KFSWWSFK`, received over CSP. Any node may send it. Ping,
-telemetry, parameter traffic and local feed attempts do not count. The timeout
-is 2 hours to 5 days (7200-432000 seconds), with a 24-hour default (86400
-seconds). On a node with `CONFIG_KFSW_LASTWORDS` the next run reads `last_reason`
-6 and the timeout in `last_detail`.
+The ground watchdog resets the node when its countdown expires. Only a
+CSP feed resets the countdown. Any peer can send command 16 (`ground_wtd`)
+with the exact text `KFSWWSFK`. Pings, telemetry, parameter traffic and
+local feed attempts do not count.
+
+The timeout defaults to 24 hours (86,400 seconds). The allowed range is
+2 hours to 5 days (7,200 to 432,000 seconds). With `CONFIG_KFSW_LASTWORDS`
+enabled, the next boot reports `last_reason` as 6 and the timeout in
+`last_detail`.
 
 From another node's console, feed node 2 and read it back:
 
@@ -1957,14 +1959,14 @@ ground_wtd_cnt: 86390
 ground_wtd_timeout: 86400
 ```
 
-A node does not feed itself: `gndwdt feed` refuses its own address. Underneath
-it is command 16, `ground_wtd`, with `KFSWWSFK` or `get`, which is what a ground
-tool sends. Both nodes need `CONFIG_KFSW_GNDWDT` and
-`CONFIG_KFSW_COMMAND_CSP`. The command uses port 11 by default. The magic word
-guards against an accidental feed and authenticates nobody. A repeated legacy
-request feeds again.
-With a ticketed request, a duplicate returns the saved result without feeding
-again.
+`gndwdt feed` rejects the local node's address. To read the countdown
+without feeding, send `ground_wtd` with `get`. Both nodes need
+`CONFIG_KFSW_GNDWDT` and `CONFIG_KFSW_COMMAND_CSP`. The default port is 11.
+
+The feed word prevents accidental feeds. It provides no sender
+authentication. Repeating a legacy request feeds the watchdog again.
+A duplicate ticketed request returns the saved result and leaves the
+countdown unchanged.
 
 #### Ground contact during procedures
 

@@ -22,9 +22,8 @@ generate: wrong parameter count
 generate - Create deterministic local data: generate <path> <bytes 0..32768>
 ```
 
-Required arguments use `<name>` and optional arguments use `[name]`. A
-subcommand that takes arguments ends its help with its usage; one that takes
-none says nothing further. For example, `ftp -h` includes
+Help lists required arguments as `<name>` and optional arguments as
+`[name]`. For example, `ftp -h` shows the order of the file paths in
 `get <node> <remote> <local>` and `put <node> <local> <remote>`.
 
 ## Commands and build options

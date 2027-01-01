@@ -1,10 +1,9 @@
 # K-FSW (KFSW) flight software manual<!-- {#k_fsw_manual} -->
 
-K-FSW, also written KFSW, is flight software for small-satellite nodes built
-on Zephyr. It provides a console, CSP links over UART/KISS and CAN,
-parameters, files, logs, events, commands, housekeeping and firmware updates.
-Each node, whether OBC, radio, ADCS, EPS or payload, enables the services it
-needs in Kconfig and adds its own modules.
+K-FSW uses Zephyr to run flight software on satellite computers and subsystems.
+Use Kconfig to select the services each node needs, from housekeeping and
+health monitoring to file transfers and firmware updates. Add modules for
+the devices on that node. Nodes communicate over CSP using UART/KISS or CAN.
 
 ## Start here
 
@@ -29,9 +28,9 @@ needs in Kconfig and adds its own modules.
 
 ![K-FSW repositories](media/layout.svg)
 
-`k-fsw` selects the modules and services, binds hardware, and orders startup.
-The other four repositories hold reusable code. `west.yml` pins the
-revisions used together.
+`k-fsw` selects the modules and services, connects them to the board's
+devices and sets the startup order. The west manifest (`west.yml`) pins
+the revisions of the four libraries used by the application.
 
 ## Zephyr
 
@@ -39,10 +38,9 @@ Zephyr provides the RTOS, device drivers, board support, Kconfig, devicetree,
 and build tools. Its native simulator runs the application on Linux, so
 service and link tests can run before hardware is available.
 
-A new Zephyr target supplies its own hardware description and
-configuration; no service names a board. Porting to another RTOS means
-adapting the Zephyr kernel, driver and filesystem calls in each module and
-service. See @ref zephyr_integration.
+Each target describes its hardware in devicetree and selects features in
+Kconfig. The services use Zephyr APIs, so a port to another RTOS must adapt
+the kernel, driver and filesystem calls. See @ref zephyr_integration.
 
 CSP is optional. Local parameters, persistence, logging and the shell work
 without it.
@@ -66,6 +64,7 @@ See @ref getting_started for workspace setup.
 - @ref testing covers software checks and hardware tests.
 - @ref project_status lists bench results and known limits.
 
-Linux and NUCLEO-L496ZG are the reference targets. NUCLEO-F746ZG is a second
-CSP node, not yet run on the board. FRDM-K64F runs a shell-only image. Pico W builds with the core services, which have not been run
-on the board.
+Linux and NUCLEO-L496ZG are the reference targets. The FRDM-K64F runs a
+shell-only image. The NUCLEO-F746ZG build provides a second CSP node and
+the Pico W build includes the core services. Both builds still need board
+tests.

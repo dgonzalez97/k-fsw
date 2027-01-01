@@ -4,9 +4,10 @@
 
 ## Supported targets
 
-A Zephyr board selects the SoC, devices and flash runner. A K-FSW target adds
-the application configuration and tool defaults in `config/targets/<target>.env`;
-for example `rpi_pico_w` maps to `rpi_pico/rp2040/w`.
+The Zephyr board definition selects the SoC, devices and flash runner.
+The K-FSW target adds application settings and tool defaults in
+`config/targets/<target>.env`. For example, the `rpi_pico_w` target uses
+the Zephyr board `rpi_pico/rp2040/w`.
 
 | Target | Zephyr board | Default composition | Tested |
 | --- | --- | --- | --- |
@@ -378,20 +379,21 @@ The overlay shrinks the board's code partition and leaves boot2 intact.
 `CONFIG_USE_DT_CODE_PARTITION=y` makes Zephyr link the application at offset
 `0x100` with a load size of `0x1bff00`. The storage partition is aligned to the
 4096 B erase sectors. Zephyr's RP2040 flash driver runs the Pico SDK flash
-routines with interrupts locked, so a flash write can delay UART reception
-and watchdog feeding; nobody has measured how much.
+routines with interrupts locked. A flash write can therefore delay UART
+reception and watchdog feeds. The delay has yet to be measured.
 
 The platform mounts the volume at `/kfsw`: erased media is formatted on first
 mount, existing media is mounted as it is, and corrupt media that is not
 erased is refused. Parameter snapshots, the journal, HK files and FTP share
 the 256 KiB.
 
-`/kfsw/tmp` is a 32 x 512 B RAM disk, formatted at every boot. Its 16 KiB
-comes out of the 264 KiB SRAM, which also holds the main stack (2048 B), the
-shell stack (3072 B), the second shell instance remote execution uses (3072 B)
-and its server stack (3072 B). Service stacks and table capacities keep their
-defaults. Static RAM is close to full in this composition: check the `RAM`
-line of the linker's memory report, and `ram_report`, before adding anything.
+`/kfsw/tmp` is a 16 KiB RAM disk (32 sectors of 512 bytes) formatted at
+every boot. The Pico W's 264 KiB of SRAM also holds the main stack
+(2,048 bytes) and three stacks of 3,072 bytes each for the local shell,
+remote shell and remote execution server. Service stacks and table
+capacities use their defaults. This configuration leaves little free RAM.
+Check the linker's `RAM` total and Zephyr's `ram_report` before enabling
+more features.
 
 The watchdog has an 8000 ms timeout and is armed at the top of `main()`, as on
 the NUCLEO; health checks every 500 ms with a 4000 ms application deadline.

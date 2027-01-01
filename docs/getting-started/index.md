@@ -4,11 +4,9 @@
 
 ## Workspace
 
-K-FSW is a west workspace. The `k-fsw` repository has the manifest and the
-application; west checks out Zephyr and the other four K-FSW repositories next
-to it.
-
-The commands in this manual assume:
+The `k-fsw` repository contains the application and its west manifest.
+West checks out Zephyr and the four K-FSW libraries alongside it.
+The commands in this manual use the following workspace layout.
 
 ```text
 k-fsw-workspace/                    workspace root
@@ -26,9 +24,9 @@ k-fsw-workspace/                    workspace root
 `-- build/                          build output
 ```
 
-Run the project scripts from the workspace root; they activate `.venv`
-themselves. Plain `west` commands need the environment activated, or
-`.venv/bin/west`.
+Run the project scripts from the workspace root. They activate `.venv`
+automatically. To run west directly, activate the environment first or
+use `.venv/bin/west`.
 
 ## Host requirements
 

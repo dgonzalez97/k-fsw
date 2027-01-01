@@ -1,22 +1,22 @@
 # Using health<!-- {#health-guide} -->
 
-Health watches the components that have to keep running, and it is the only
-thing that feeds the hardware watchdog. If a component stops reporting inside
-its deadline, health stops feeding, and the watchdog resets the node.
+Each supervised component must report progress before its deadline.
+If a component misses that deadline, health stops feeding the hardware
+watchdog and the watchdog resets the node.
 
-Health answers "is this component still reporting on time", not "is this unit
-fit to use". It does not switch to a spare or degrade instead of resetting;
-`limits` and the command registry do that, as the last section shows.
+A component can report on time and still produce a faulty reading.
+Use `limits` and a registered command to switch to a spare or change
+operating mode when a value crosses a threshold.
 
-![What takes part](../media/health-shape.svg)
+![Supervised components, health checks and the hardware watchdog](../media/health-shape.svg)
 
 ## Where it runs
 
-`CONFIG_KFSW_HEALTH` depends on `CONFIG_KFSW_WATCHDOG`. The NUCLEO L496 and
-Pico W images carry it, both checking every 500 ms. NUCLEO Golden runs it
-too; the F746 Golden image does not. The hosted `linux` image has no
-hardware watchdog and no `health` command; the unit suites switch the
-service on explicitly on `native_sim`.
+`CONFIG_KFSW_HEALTH` requires `CONFIG_KFSW_WATCHDOG`. The NUCLEO-L496ZG
+flight and Golden images and the Pico W image check progress every 500 ms.
+Health is disabled in the F746 Golden image. The default `linux` image
+has no hardware watchdog or `health` command. The `native_sim` health
+tests explicitly enable the service.
 
 Deadline checks run in a preemptible thread named `health`, at
 `CONFIG_KFSW_HEALTH_SUPERVISOR_PRIORITY` (default 1). They do not run on the
