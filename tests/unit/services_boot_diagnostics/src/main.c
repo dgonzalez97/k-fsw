@@ -246,12 +246,27 @@ ZTEST(zz_boot_confirmation, test_golden_never_confirms_primary)
 	zassert_equal(kfsw_param_set("boot_confirmed", &value), -ENOTSUP);
 	zassert_equal(confirmation_writes, 0U);
 #else
+	struct kfsw_param_value sample;
+
 	confirm_error = -EIO;
 	zassert_equal(kfsw_boot_confirm_image(), -EIO);
-	confirm_error = 0;
-	zassert_ok(kfsw_boot_confirm_image());
 	zassert_ok(kfsw_param_init(sets, ARRAY_SIZE(sets)));
+	zassert_equal(kfsw_param_set("boot_confirmed", &value), -EIO);
+	zassert_ok(kfsw_param_get("boot_confirmed", &sample));
+	zassert_equal(sample.scalar.u8, 0U);
+	zassert_equal(confirmation_writes, 2U);
+
+	value.scalar.u8 = 0U;
 	zassert_ok(kfsw_param_set("boot_confirmed", &value));
+	value.scalar.u8 = 2U;
+	zassert_equal(kfsw_param_set("boot_confirmed", &value), -EINVAL);
+	zassert_equal(confirmation_writes, 2U);
+
+	confirm_error = 0;
+	value.scalar.u8 = 1U;
+	zassert_ok(kfsw_param_set("boot_confirmed", &value));
+	zassert_ok(kfsw_param_get("boot_confirmed", &sample));
+	zassert_equal(sample.scalar.u8, 1U);
 	zassert_equal(confirmation_writes, 3U);
 #endif
 }

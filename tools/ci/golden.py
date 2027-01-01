@@ -5,6 +5,7 @@ import argparse
 import os
 import pathlib
 import pickle
+import struct
 import subprocess
 import sys
 
@@ -69,6 +70,49 @@ def check_fwu_linkage(elf):
     return []
 
 
+def check_l496_image(image, start):
+    """Check MCUboot framing before using any offset supplied by the image."""
+    if len(image) < 32:
+        return ["truncated MCUboot header"]
+    magic, _, header, protected, body, flags = struct.unpack_from("<IIHHII", image)
+    if magic != 0x96F3B83D or header < 32:
+        return ["invalid MCUboot header"]
+    # bootutil/image.h and kfsw-platform/src/mcuboot_hook.c, golden_bounds().
+    encrypted, non_bootable, compressed = 0x0C, 0x10, 0x0E00
+    if flags & (encrypted | non_bootable | compressed):
+        return ["Golden must execute in place without unpacking"]
+    tail = header + body + protected
+    if body < 8 or tail + 4 > len(image):
+        return ["invalid Golden body or protected TLV extent"]
+    if protected:
+        directory = struct.unpack_from("<HH", image, header + body)
+        if protected < 4 or directory != (0x6908, protected):
+            return ["invalid protected MCUboot TLV directory"]
+    tag, size = struct.unpack_from("<HH", image, tail)
+    if tag != 0x6907 or size < 4 or tail + size > len(image):
+        return ["invalid MCUboot TLV directory"]
+    reset, = struct.unpack_from("<I", image, header + 4)
+    body_start = start + header
+    if not (reset & 1 and body_start <= (reset & ~1) < body_start + body):
+        return [f"reset vector {reset:#x} is outside the Golden image body"]
+    return []
+
+
+def check_f746_sectors(path, offset, size):
+    """Check recovery against the nonuniform 1 MiB flash map in RM0385 table 3."""
+    edges = [0, 0x8000, 0x10000, 0x18000, 0x20000, 0x40000, 0x80000, 0xc0000, 0x100000]
+    if size <= 0 or offset not in edges or offset + size not in edges:
+        return ["F746 Golden must occupy whole erase sectors"]
+    required = edges.index(offset + size) - edges.index(offset)
+    settings = dict(line.split("=", 1) for line in path.read_text().splitlines()
+                    if line.startswith("CONFIG_BOOT_MAX_IMG_SECTORS") and "=" in line)
+    count = settings.get("CONFIG_BOOT_MAX_IMG_SECTORS", "")
+    if (settings.get("CONFIG_BOOT_MAX_IMG_SECTORS_AUTO") == "y" or
+            not count.isdecimal() or int(count) < required):
+        return [f"F746 MCUboot needs an explicit limit of at least {required} sectors"]
+    return []
+
+
 def check(build, partition_label, board=None):
     zephyr = build / "app/zephyr"
     failures = check_config(zephyr / ".config", board)
@@ -86,20 +130,13 @@ def check(build, partition_label, board=None):
             f"image exceeds golden partition by {size - limit} bytes: "
             "the complete recovery image must fit where it is stored"
         )
+    if board == "nucleo_f746zg":
+        failures.extend(check_f746_sectors(build / "mcuboot/zephyr/.config",
+                                           partition.regs[0].addr, limit))
     if board == "nucleo_l496zg":
-        import struct
-
         failures.extend(check_fwu_linkage(zephyr / "zephyr.elf"))
         image = (zephyr / "zephyr.signed.bin").read_bytes()
-        header_size = struct.unpack_from("<H", image, 8)[0]
-        body_size = struct.unpack_from("<I", image, 12)[0]
-        reset = struct.unpack_from("<I", image, header_size + 4)[0]
-        start = 0x08000000 + partition.regs[0].addr
-        # The bound the MCUboot hook applies: a thumb address inside the image
-        # body, not merely inside the partition (header and tail excluded).
-        body_start = start + header_size
-        if not (reset & 1 and body_start <= (reset & ~1) < body_start + body_size):
-            failures.append(f"reset vector {reset:#x} is outside the Golden image body")
+        failures.extend(check_l496_image(image, 0x08000000 + partition.regs[0].addr))
         if edt.chosen_node("zephyr,code-partition") != partition:
             failures.append("Golden must link to its own code partition")
     if failures:

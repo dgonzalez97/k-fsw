@@ -310,6 +310,24 @@ ZTEST(mcuboot_hook, test_reject_slot0_vector_body_overflow_and_tlv_overflow)
 	zassert_equal(validations, 0U);
 	zassert_equal(opens, 0U);
 }
+
+ZTEST(mcuboot_hook, test_reject_invalid_thumb_targets_before_validation)
+{
+	const uint32_t body = FLASH_BASE + DT_REG_ADDR(GOLDEN) + 32U;
+	const uint32_t targets[] = {body - 1U, body, body + 9U};
+	struct boot_rsp rsp;
+
+	primary_valid = false;
+	for (size_t i = 0; i < ARRAY_SIZE(targets); ++i) {
+		golden_image(8U, targets[i], sizeof(struct image_tlv_info));
+		zassert_equal(boot_go_hook(&rsp), FIH_FAILURE);
+	}
+	zassert_equal(validations, 0U);
+	zassert_equal(opens, 0U);
+	zassert_equal(budget_writes, 0U);
+	zassert_equal(entry_writes, 0U);
+}
+
 /* A reset in the non-atomic Golden write window must retain valid flight. */
 ZTEST(mcuboot_hook, test_interrupted_golden_copy_keeps_confirmed_flight)
 {

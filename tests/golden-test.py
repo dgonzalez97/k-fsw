@@ -4,6 +4,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,59 @@ REPO = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('golden', REPO / 'tools/ci/golden.py')
 GOLDEN = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GOLDEN)
+
+
+class GoldenImage(unittest.TestCase):
+    start = 0x08080000
+
+    def image(self):
+        image = bytearray(64)
+        struct.pack_into("<IIHHI", image, 0, 0x96F3B83D, 0, 32, 8, 16)
+        struct.pack_into("<I", image, 36, self.start + 41)
+        struct.pack_into("<HH", image, 48, 0x6908, 8)
+        struct.pack_into("<HH", image, 56, 0x6907, 8)
+        return image
+
+    def test_exact_fit_and_padding(self):
+        for padding in (b"", b"\xff" * 16):
+            self.assertEqual(GOLDEN.check_l496_image(self.image() + padding, self.start), [])
+
+    def test_every_truncation_is_rejected_without_unpack_errors(self):
+        image = self.image()
+        for length in range(len(image)):
+            with self.subTest(length=length):
+                self.assertTrue(GOLDEN.check_l496_image(image[:length], self.start))
+
+    def test_invalid_framing(self):
+        for offset, fmt, value in ((0, "I", 0), (8, "H", 31), (10, "H", 65535),
+                                   (12, "I", 7), (12, "I", 0xffffffff),
+                                   (48, "H", 0), (50, "H", 7),
+                                   (56, "H", 0), (58, "H", 3), (58, "H", 9)):
+            with self.subTest(offset=offset, value=value):
+                image = self.image()
+                struct.pack_into("<" + fmt, image, offset, value)
+                self.assertTrue(GOLDEN.check_l496_image(image, self.start))
+
+    def test_optional_protected_directory(self):
+        image = self.image()
+        del image[48:56]
+        struct.pack_into("<H", image, 10, 0)
+        self.assertEqual(GOLDEN.check_l496_image(image, self.start), [])
+
+    def test_unsupported_image_flags(self):
+        for flag in (4, 8, 16, 0x200, 0x400, 0x800):
+            with self.subTest(flag=flag):
+                image = self.image()
+                struct.pack_into("<I", image, 16, flag)
+                self.assertTrue(GOLDEN.check_l496_image(image, self.start))
+
+    def test_thumb_target_must_be_inside_body(self):
+        for relative in (31, 32, 33, 47, 49):
+            with self.subTest(relative=relative):
+                image = self.image()
+                struct.pack_into("<I", image, 36, self.start + relative)
+                failures = GOLDEN.check_l496_image(image, self.start)
+                self.assertEqual(bool(failures), relative not in (33, 47))
 
 
 class GoldenComposition(unittest.TestCase):
@@ -32,6 +86,20 @@ class GoldenComposition(unittest.TestCase):
     def check(self):
         self.config.write_text(''.join(f'{key}={value}\n' for key, value in self.settings.items()))
         return GOLDEN.check_config(self.config, 'nucleo_l496zg')
+
+    def test_f746_sector_capacity(self):
+        for value in ("1", "2", "3", "8", "invalid", ""):
+            with self.subTest(value=value):
+                self.config.write_text(f"CONFIG_BOOT_MAX_IMG_SECTORS={value}\n")
+                failures = GOLDEN.check_f746_sectors(self.config, 0x10000, 0x30000)
+                self.assertEqual(bool(failures), value not in ("3", "8"))
+        self.config.write_text("CONFIG_BOOT_MAX_IMG_SECTORS_AUTO=y\n")
+        self.assertTrue(GOLDEN.check_f746_sectors(self.config, 0x10000, 0x30000))
+
+    def test_f746_partial_erase_sector(self):
+        self.config.write_text("CONFIG_BOOT_MAX_IMG_SECTORS=8\n")
+        for start, size in ((0x10001, 0x2ffff), (0x10000, 0x2ffff), (0x10000, 0)):
+            self.assertTrue(GOLDEN.check_f746_sectors(self.config, start, size))
 
     def test_nucleo_golden_resolved_configuration(self):
         self.assertEqual(self.check(), [])
