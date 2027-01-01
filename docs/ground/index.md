@@ -1,8 +1,7 @@
 # Ground station<!-- {#ground} -->
 
-`k-ground` runs Linux ground nodes built from the same application and
-services as KFSW-Linux. A node file sets each role's name, address, routes and
-build options.
+Use `k-ground` to run ground nodes on Linux. Each node file sets one role's name,
+address, routes and build options.
 
 ## Roles and addresses
 
@@ -14,10 +13,9 @@ build options.
 | `kfsw-ops` | 19 | Operator shell; doesn't open the radio |
 | `kfsw-rotctl` | 20 | Antenna rotator control |
 
-The flight profile determines how to reach each ground node. For example,
-`nucleo-can.conf` routes packets to node 16 over KISS and to nodes 3 and 17
-over CAN. The final entry in `"3 CAN,17 CAN,16 KISS,0/0 KISS"` sets KISS
-as the default route.
+The flight profile sets the route to each ground node. `nucleo-can.conf` uses
+`"3 CAN,17 CAN,16 KISS,0/0 KISS"`. Nodes 3 and 17 use CAN, node 16 uses KISS,
+and `0/0 KISS` is the default route.
 
 Each node file sets:
 
@@ -30,17 +28,14 @@ Each node file sets:
 | `KFSW_RADIO_UHF` | `holybro` selects the radio module |
 | `KFSW_EXTRA_KCONFIG`, `KFSW_EXTRA_OVERLAY` | Extra Kconfig lines and a devicetree overlay |
 
-To make a bench variant of a role, for example the UHF gateway routed to
-flight node 2:
+Make a bench variant of the UHF gateway for flight node 2.
 
 1. Copy `nodes/kfsw-gnd-uhf.env` to `nodes/kfsw-gnd-uhf-bench.env`. Git
-   ignores `*-bench.env`, so device paths and bench routes stay on the
-   machine they belong to.
-2. Set `KFSW_ROLE=kfsw-gnd-uhf-bench` in it, and the routes the
-   bench needs.
-3. Run it as `k-ground run kfsw-gnd-uhf-bench`.
+   ignores `*-bench.env`.
+2. Set `KFSW_ROLE=kfsw-gnd-uhf-bench` and the bench routes.
+3. Run `k-ground run kfsw-gnd-uhf-bench`.
 
-`status` shows the node identity and `comms uhf status` the radio settings:
+`status` shows the node identity. `comms uhf status` shows the radio settings.
 
 ```text
 kfsw-gnd-uhf# status
@@ -71,20 +66,10 @@ command -v socat
 command -v flock
 ```
 
-Local CSP/KISS links use `socat`. Listeners use `flock` to reserve a link name
-until shutdown (`sudo apt install socat util-linux`).
-See @ref getting_started for the workspace setup.
+Both `command` checks must print a path. Install missing tools with
+`sudo apt install socat util-linux`. See @ref getting_started for workspace setup.
 
-The launcher reads the station from `KGROUND_STATION_DIR` when it is set,
-otherwise from `./ground-station` when that holds the role's node file,
-otherwise from `k-fsw/ground-station`. It builds under `KGROUND_BUILD_ROOT`,
-which defaults to `$KFSW_OUTPUT_ROOT/k-ground` or `build/k-ground`. Each role
-builds in `<role>-node-<node>`, with `-csp1` appended for CSP 1, for example
-`build/k-ground/kfsw-gnd-uhf-node-16`. The generated Kconfig fragment of the
-same name is in `config/` under the build root. `k-ground` writes it to a
-temporary file and replaces it only when its contents change, so a repeated
-build does not rerun CMake; a failed write leaves the previous file in place.
-To use other directories in the current shell:
+Set other directories for the current shell.
 
 ```bash
 export KGROUND_STATION_DIR="$PWD/ground-station"
@@ -92,7 +77,15 @@ export KGROUND_BUILD_ROOT="$PWD/build/k-ground"
 ./k-fsw/tools/k-ground build kfsw-gnd-uhf
 ```
 
-Keep USB device paths out of the node files and put them in the bench file.
+| Item | Location |
+| --- | --- |
+| Station | `KGROUND_STATION_DIR` when set, then `./ground-station` if it holds the role's node file, then `k-fsw/ground-station` |
+| Build root | `KGROUND_BUILD_ROOT`, default `$KFSW_OUTPUT_ROOT/k-ground` or `build/k-ground` |
+| Role build | `<role>-node-<node>`, plus `-csp1` for CSP 1, for example `build/k-ground/kfsw-gnd-uhf-node-16` |
+| Generated Kconfig fragment | Same name, in `config/` under the build root |
+
+Unchanged settings reuse the fragment without rerunning CMake. A failed write
+keeps the previous file. Keep USB device paths in the bench file.
 
 ## Configuration
 
@@ -112,35 +105,30 @@ ground-station/
     `-- kfsw-rotctl.env
 ```
 
-A node file is a shell environment file; see
+Node files are shell environment files. Start from
 [kfsw-gnd-uhf.env](https://github.com/dgonzalez97/k-fsw/blob/main/ground-station/nodes/kfsw-gnd-uhf.env)
-for the gateway and
+for the radio or
 [kfsw-gnd-can.env](https://github.com/dgonzalez97/k-fsw/blob/main/ground-station/nodes/kfsw-gnd-can.env)
-for one that adds Kconfig and an overlay.
+for CAN, which sets `KFSW_EXTRA_KCONFIG` and `KFSW_EXTRA_OVERLAY`.
 
-`KFSW_CSP_ROUTES` such as `'2 KISS'` means node 2 in either CSP version.
-`tools/k-ground` checks its length and characters and writes it to
-`CONFIG_KFSW_CSP_ROUTE_TABLE`; without it the node keeps `0/0 KISS` from
-`config/profiles/k-ground.conf`. `kfsw-gnd-can` enables CAN through
-`KFSW_EXTRA_KCONFIG` and `KFSW_EXTRA_OVERLAY`.
+- `KFSW_CSP_ROUTES="2 KISS"` means node 2 in either CSP version.
+- `tools/k-ground` checks the value and writes it to `CONFIG_KFSW_CSP_ROUTE_TABLE`.
+  The default is `0/0 KISS` from `config/profiles/k-ground.conf`.
+- FWU lite and host-file reading are on by default. Send an image from `kfsw-ops`
+  with `fwu_lite send <node> /absolute/host/path`. See @ref firmware_update.
 
-Ground nodes include FWU lite and host-file reading by default. From `kfsw-ops`,
-`fwu_lite send <node> /absolute/host/path` sends an image without extra Kconfig.
-See @ref firmware_update for validation and activation.
-
-To copy the reference configuration into your workspace:
+Copy the reference configuration into the workspace.
 
 ```bash
 ./k-fsw/tools/k-ground init
 ```
 
-`init [directory]` creates `./ground-station` by default and refuses a path
-that already exists.
+`init [directory]` defaults to `./ground-station` and refuses an existing path.
 
 ## Running
 
-Start the UHF gateway and the operator shell in two terminals. These leave
-each KISS PTY for an external bridge:
+Start the gateway and the operator shell in two terminals. Each KISS PTY stays
+free for an external bridge.
 
 ```bash
 ./k-fsw/tools/k-ground run kfsw-gnd-uhf
@@ -150,9 +138,7 @@ each KISS PTY for an external bridge:
 ./k-fsw/tools/k-ground run kfsw-ops
 ```
 
-`run` does not choose a socket from the CSP address. A leftover
-`KFSW_LOCAL_LINK` assignment in a node file is ignored, including host-local
-bench files. To join the two local KISS PTYs, name the socket explicitly:
+Add a link name to connect the two nodes locally.
 
 ```bash
 ./k-fsw/tools/k-ground run kfsw-gnd-uhf --link-listen uhf-ops
@@ -170,23 +156,18 @@ bench files. To join the two local KISS PTYs, name the socket explicitly:
 | `--no-local-link` | Leave the PTY unconnected. Rejected together with a link name |
 | `-- ARGS` | Pass the rest to `zephyr.exe`, for example `--can-if=can0` |
 
-Only one listener can hold a name. A second one is refused while the first runs.
-A socket left behind by a crash is removed by the next listener. Any other file
-at that path is kept and the listener stops with an error. The `.lock` file can
-stay in place between sessions.
+- `NAME` has 1 to 32 characters from `[A-Za-z0-9._-]` and starts with a letter or
+  digit.
+- Give each node one link option. `--link` and `--peer` are rejected, and
+  `KFSW_LOCAL_LINK` in a node file is ignored.
+- One listener holds a name. A second one is refused.
+- The next listener removes a socket left by a crash. Any other file at that path
+  stops it with an error. The `.lock` file can stay.
+- A disconnect or bridge failure stops the node. Restart both commands.
+- Storage is in `k-ground-storage.bin` in the build directory unless `-flash=` is
+  given.
 
-The named link is a single session. A connector disconnect ends the listener
-bridge and stops its node. Restart both commands to establish another session.
-Bridge failures stop the node even while terminal input remains open.
-
-`--link-listen` and `--link-connect` are mutually exclusive. `NAME` is 1 to 32
-characters from `[A-Za-z0-9._-]`, starting with a letter or digit. The name is
-not written into the generated Kconfig. Without either flag the PTY stays
-available for an external bridge. `--link` and `--peer` are rejected.
-`k-ground demo` and `k-ground test` bridge the reference PTYs themselves.
-
-Without a `-flash=` argument, the node keeps its storage in
-`k-ground-storage.bin` in its build directory.
+Check the link from both shells.
 
 ```text
 kfsw-ops# csp ping 16
@@ -198,9 +179,8 @@ CSP ping 19: success
 rtt_ms: ...
 ```
 
-`k-ground demo` starts both and opens the operator shell. `k-ground test`
-checks both identities, prompts and ping directions
-(`tests/k-ground-csp-smoke.sh`):
+`demo` starts and links both nodes, then opens the operator shell. `test` checks
+identities, prompts and pings in both directions (`tests/k-ground-csp-smoke.sh`).
 
 ```bash
 ./k-fsw/tools/k-ground demo
@@ -209,7 +189,7 @@ checks both identities, prompts and ping directions
 
 ## Moving a file between ground nodes
 
-Ground nodes include the file transfer service. From the operator shell:
+From the operator shell:
 
 ```text
 kfsw-ops# ftp generate /build/test.txt 256
@@ -238,8 +218,7 @@ kfsw-ops# ftp verify /build/test.txt /build/test-returned.txt
 FTP verify /build/test.txt /build/test-returned.txt: PASS
 ```
 
-The same CRC on both nodes and on the returned copy means the file came back
-unchanged. The gateway can list its own files without a connection:
+Matching CRCs show an unchanged file. List it from the gateway shell.
 
 ```text
 kfsw-gnd-uhf# ftp ls 16 /uplink
@@ -248,63 +227,51 @@ file        256 test.txt
 entries: 1
 ```
 
-`tests/k-ground-ftp-smoke.sh` runs this sequence, including a missing file.
-
-After checking the copies, `ftp rm 16 /uplink/test.txt` removes the remote file.
-`ftp rm 16 /uplink` then removes the empty directory. Omit the node to remove
-a local file or empty directory.
+Clean up with `ftp rm 16 /uplink/test.txt`, then `ftp rm 16 /uplink`. Omit the
+node for local paths. `tests/k-ground-ftp-smoke.sh` automates this sequence.
 
 ## Telemetry in Yamcs
 
-[Yamcs](https://yamcs.org/) stores housekeeping samples and has a telemetry
-browser and archive. Its configuration is the `ground-station/yamcs`
-submodule.
-
-Nodes answer housekeeping requests, so the bridge polls them:
+[Yamcs](https://yamcs.org/) stores and displays housekeeping samples. Its
+configuration is the `ground-station/yamcs` submodule. The bridge polls a node and
+forwards each sample.
 
 ```bash
 ./k-fsw/tools/ground/hk-bridge.py --device /dev/pts/7 --node 1 --report 0
 ```
 
-The bridge talks CSP over KISS, pulls samples and sends each one to Yamcs on
-UDP port 10015. Point it at a Linux node's `uart_1` PTY, or at the Holybro
-serial device to reach a flight node over the radio. It speaks CSP 2; add
-`--csp-version 1` for a node built with `config/profiles/csp-v1.conf`.
-
-Use distinct addresses for the polled `--node` and the bridge's `--source`
-(default 16). Both must be in 1..30 for CSP 1 or 1..16382 for CSP 2.
-The bridge rejects zero and broadcast addresses on input and during replay.
+- Samples reach Yamcs on UDP port 10015.
+- `--device` is a Linux node's `uart_1` PTY or the Holybro serial device.
+- The default is CSP 2. Add `--csp-version 1` for a node built with
+  `config/profiles/csp-v1.conf`.
+- `--node` and `--source` (default 16) must differ and lie in 1..30 for CSP 1 or
+  1..16382 for CSP 2. Zero and broadcast are rejected, also during replay.
 
 ### Beacons
 
-A report can also send its latest sample periodically:
+Send a report's latest sample periodically.
 
 ```text
 hk beacon 0 1 5000      # report 0, to node 1, every five seconds
 hk beacon 0 1 0         # stop
 ```
 
-Beacons use the same frame format as polled samples. Receive them without
-polling:
+Receive beacons without polling.
 
 ```bash
 ./k-fsw/tools/ground/hk-bridge.py --device /dev/pts/7 --node 1 --listen
 ```
 
 - Intervals below `CONFIG_KFSW_HK_BEACON_FLOOR_MS` (5000 ms) return `-ERANGE`.
-- The report has to be collecting and the node's clock has to be set.
+- The report must be collecting and the node's clock must be set.
 - A beacon is skipped when fewer than `CONFIG_KFSW_HK_BEACON_BUFFER_RESERVE`
-  CSP buffers are free; check `hk show` and `hk_beacons_skipped` in table 33.
+  CSP buffers are free. Check `hk show` and `hk_beacons_skipped` in table 33.
+- Beacons use their own port, `KFSW_HK_BEACON_PORT`.
+- Persistence saves beacon settings with the report.
 
-Beacons are sent to their own port (`KFSW_HK_BEACON_PORT`) so they never reach
-a request handler. With persistence enabled, beacon settings are saved with
-the report.
+### Store received telemetry
 
-### Keeping what came down
-
-A pass read on a console is gone when the console closes. `--store` keeps every
-accepted sample in a SQLite file, so a value can be read against last week
-instead of only now:
+Add `--store` to keep every accepted sample in a SQLite file.
 
 ```bash
 ./k-fsw/tools/ground/hk-bridge.py --device /dev/pts/7 --node 1 --listen \
@@ -312,25 +279,7 @@ instead of only now:
     --definitions k-fsw/ground-station/reports/nucleo-temperature.yaml
 ```
 
-Two things decide the shape of that file, and both come from how housekeeping
-works on the node.
-
-A frame carries values and no names, so the report definition is the schema.
-`--definitions` stores the document beside the samples and points each sample of
-that report at the definition that was in force when it arrived. A definition
-that changes gets a new row, so a sample recorded under the old one is never
-decoded with the new one. A sample of another report, or with another number of
-values, is stored without a definition.
-
-A gap is data. Every sample carries a sequence number precisely so a missing one
-is visible, so the store never fills one in. The `gap` view reports what was not
-heard, and it knows the sequence is sixteen bits, so the step from 65535 to 0 is
-one sample and not a loss of sixty-five thousand. The order of arrival does not
-matter: a node answers a poll with its newest sample first. A sequence that goes
-back while time goes on is a node that restarted, and the count starts again
-there. So is one that steps forward past the wrap by more samples than the time
-between the two allows, at one a second: a restart from 40000 to 0 is not 25536
-samples lost. What was lost across the restart is not reported:
+Query the gaps and samples.
 
 ```bash
 sudo apt install sqlite3
@@ -338,66 +287,66 @@ sqlite3 passes.db 'SELECT * FROM gap'
 sqlite3 passes.db 'SELECT sequence, node_seconds, hex(frame) FROM sample WHERE report = 0'
 ```
 
-A row is one reception, not one unique sample: a duplicate is evidence of the
-link too. `clock_set` says whether the node knew the time, because a sample
-stamped by the host is not the same evidence as one stamped by the node.
+- `--definitions` stores the report definition beside the samples. A changed
+  definition gets a new row. Samples that do not match it are stored without one.
+- Each row is one reception, duplicates included.
+- `clock_set` shows whether the node knew the time. Otherwise the host stamped the
+  sample.
+- The `gap` view lists missing samples.
 
-This file and Yamcs are not alternatives, and one run feeds both: `--yamcs`
-forwards every sample to the archive that plots it, and `--store` keeps the
-frames as they arrived with the definition that decodes them and the sequence
-gaps. Yamcs is where a trend is read; this file is what the trend was built
-from, and it needs no Java and no server during a pass. If a sample cannot be
-sent to Yamcs, the bridge says so and keeps recording.
+| Sequence | `gap` view |
+| --- | --- |
+| 65535 to 0 | One step of the 16-bit sequence, no loss |
+| Samples arrive out of order | No effect. A poll returns the newest sample first |
+| Goes back while time goes on | Node restart, the count starts again |
+| Steps past the wrap by more samples than the elapsed time allows at one a second, for example 40000 to 0 | Node restart, the count starts again |
+
+Samples lost across a restart are not reported.
+
+One run can feed both `--yamcs` and `--store`. The store needs no Java or server. If
+Yamcs is unreachable, the bridge reports it and keeps recording.
 
 ## Following a pass with Gpredict
 
-[Gpredict](http://gpredict.oz9aec.net/) computes the pass and speaks only as a
-client: it connects to a rotator daemon and a radio daemon and sends them
-bearings and a Doppler-corrected frequency. It exposes nothing that accepts
-orders, so nothing here tells Gpredict what to track. The proxy listens where
-those daemons listen instead.
+[Gpredict](http://gpredict.oz9aec.net/) computes the pass. The proxy checks its
+bearings and Doppler-corrected frequency before they reach the hardware.
 
-```text
-Gpredict --az/el--> gpredict-proxy.py --az/el--> rotctld --> motors
-         --freq---> gpredict-proxy.py --freq---> rigctld --> radio
-```
-
-Every decision stays Gpredict's. The proxy sees each one, applies the selected
-profile's rules, and forwards it or refuses it with `RPRT -1`, which Gpredict
-shows as an error.
+![The proxy forwards bearing to rotctld and frequency to rigctld.](../media/ground-control.svg)
 
 ```bash
 ./k-fsw/tools/ground/gpredict-proxy.py --list
 ./k-fsw/tools/ground/gpredict-proxy.py --profile "LUR-1"
 ```
 
-With no upstream the command is accepted, checked and printed but driven
-nowhere, which is how to watch Gpredict without a rotator attached. With an
-upstream that does not answer, every command is refused, so Gpredict never shows
-a bearing that the rotator did not get. Add
-`--rotator-upstream 127.0.0.1:4533` and `--radio-upstream 127.0.0.1:4532` to
-drive the real daemons, and run the proxy on different ports with
-`--rotator-port` and `--radio-port` so it can sit in front of them.
+A command outside the profile's rules returns `RPRT -1`, which Gpredict shows as an
+error.
 
-`ground-station/tle/tracked.txt` holds the TLEs of the spacecraft in the
-profiles below. Gpredict imports them through its TLE update from local
-files; refresh the file before a pass, because a TLE a few weeks old puts the
-antenna off the spacecraft.
+| Upstream | Result |
+| --- | --- |
+| None | Commands are accepted, checked and printed. Nothing moves |
+| Set but not answering | Every command is refused |
+| `--rotator-upstream 127.0.0.1:4533`, `--radio-upstream 127.0.0.1:4532` | Drives the real daemons |
+
+With real daemons, move the proxy to other ports with `--rotator-port` and
+`--radio-port`.
+
+Before a pass, refresh `ground-station/tle/tracked.txt` and import it with Gpredict's
+TLE update from local files. A TLE a few weeks old puts the antenna off the
+spacecraft.
 
 ### Pointing Gpredict at it
 
-In Gpredict, `Edit > Preferences > Interfaces > Rotators` and `> Radios`, add
-one of each with host `localhost` and the proxy's ports, 4533 and 4532 by
-default. Then open a module, `Radio Control` and `Antenna Control` from its
-menu, pick the satellite and the device, and press `Engage` and `Track`.
-Bearings start arriving once the spacecraft is above the horizon, so for a
-first look use one that is up now.
+1. In `Edit > Preferences > Interfaces > Rotators` and `> Radios`, add one of
+   each with host `localhost` and the proxy's ports, 4533 and 4532 by default.
+2. Open a module, then `Radio Control` and `Antenna Control` from its menu.
+3. Pick the satellite and the device, and press `Engage` and `Track`.
+
+Bearings start once the spacecraft is above the horizon.
 
 ### The profiles
 
-`ground-station/satellites.json` holds one profile per spacecraft, seeded with
-LUR-1 (60506), ROADS 1 (64535) and ROADS 2 (64549). Each carries the travel it
-allows and what to do with the frequency:
+`ground-station/satellites.json` has profiles for LUR-1 (60506), ROADS 1 (64535)
+and ROADS 2 (64549). Each sets the allowed travel and a frequency policy.
 
 | Policy | What the radio gets |
 | --- | --- |
@@ -405,37 +354,32 @@ allows and what to do with the frequency:
 | `hold` | The profile's own frequency. Gpredict keeps correcting every cycle, so this is a standing override and not a value set once. |
 | `ignore` | Nothing. The rotator is unaffected. |
 
-The profile is selected by hand because the protocol carries angles and a
-frequency and never says which spacecraft they are for. Choosing it from the
-frequency breaks the day two share a band. A profile with `"enabled": false` is
-defined but cannot be selected.
+Select the profile that matches the satellite in Gpredict. The protocol does not
+identify the spacecraft. A profile with `"enabled": false` cannot be selected.
 
 ### Running Yamcs
 
-Yamcs needs Java 17; Maven comes through `./mvnw`.
+Yamcs needs Java 17. `./mvnw` provides Maven.
 
 ```bash
 cd k-fsw/ground-station/yamcs
 ./mvnw yamcs:run
 ```
 
-It prints `Yamcs started` and serves <http://localhost:8090>. The instance is
-`kfsw`. Keep it running while recording.
+Wait for `Yamcs started`, then open the `kfsw` instance at <http://localhost:8090>.
+Keep Yamcs running while recording.
 
-Check the mission database before connecting hardware. In another terminal,
-from `k-fsw/ground-station/yamcs`:
+Check the mission database from another terminal in `k-fsw/ground-station/yamcs`.
 
 ```bash
 ./scripts/check-mdb.sh
 ```
 
-It sends a recorded housekeeping frame to Yamcs and reads the values back; CI
-runs it on every push. Expect `MDB CHECK RESULT: PASS`.
+Expect `MDB CHECK RESULT: PASS`. The script sends a recorded frame to Yamcs and reads
+the values back.
 
-Then set up a report on the node. Table 51 is the temperature example, which is
-not in the default images; `define report 0: -2` means that the node does not
-have a table or parameter of the report. For a Linux node, build it with
-`linux-temperature.conf` first (@ref getting_started, Add a module):
+Define a report on the node. Table 51 comes from the temperature example. For a Linux
+node, build with `linux-temperature.conf` first (@ref getting_started, Add a module).
 
 ```text
 kfsw:~$ hk define 0 51:0x00 51:0x10 51:0x08 3:0x00 3:0x0c
@@ -444,19 +388,18 @@ kfsw:~$ hk period 0 2000
 kfsw:~$ hk show
 ```
 
-`hk show` prints the collections, failures, missing values and stored
-samples. Set the clock first, otherwise samples have a zero timestamp and the
-bridge uses the host time.
+- `define report 0: -2` means the node lacks a table or parameter in the report.
+- With an unset clock, samples have a zero timestamp and the bridge uses host time.
+- `hk show` prints the collections, failures, missing values and stored samples.
 
-Start the bridge on the node's link:
+Start the bridge on the node's link.
 
 ```bash
 ./k-fsw/tools/ground/hk-bridge.py --device "$KGROUND_HOLYBRO_DEVICE" \
     --baud 57600 --node 2 --report 0 --count 8 --interval 10
 ```
 
-The bridge prints each sample. With `--yamcs none` it prints the frames as hex
-and sends nothing.
+The bridge prints each sample. `--yamcs none` prints hex frames and sends nothing.
 
 | Yamcs page | What to check |
 | --- | --- |
@@ -465,11 +408,10 @@ and sends nothing.
 | Telemetry, Parameters | `/kfsw/nucleo_temperature_temp_mcu` in degrees, marked `ACQUIRED` |
 | Archive | The stored history |
 
-`INVALID` instead of `ACQUIRED` means the value is outside its valid range, for
-example the reserved value sent when the sensor can't be read. Check
-`temp_valid` and `temp_failures`.
+`INVALID` marks a value outside its valid range, such as the reserved value of an
+unreadable sensor. Check `temp_valid` and `temp_failures`.
 
-The same data is available from the Yamcs API:
+Read the same data from the Yamcs API.
 
 ```bash
 curl -s localhost:8090/api/links/kfsw/hk-udp | python3 -m json.tool
@@ -477,14 +419,16 @@ curl -s localhost:8090/api/processors/kfsw/realtime/parameters/kfsw/nucleo_tempe
 curl -s 'localhost:8090/api/archive/kfsw/parameters/kfsw/nucleo_temperature_temp_mcu?limit=50&order=asc'
 ```
 
-If nothing arrives, look at the frames with `--yamcs none`, check that
-`hk show` counts collections, and then check Links for invalid datagrams.
+If nothing arrives:
+
+1. Look at the frames with `--yamcs none`.
+2. Check that `hk show` counts collections.
+3. Check Links for invalid datagrams.
 
 ### Commanding
 
-Yamcs only records telemetry. Housekeeping is configured from a ground shell
-with the node first; `hk define`, `hk period` and `hk clear` work over CSP/KISS
-or CAN:
+Yamcs only records telemetry. Send `hk define`, `hk period` and `hk clear` from a
+ground shell over CSP/KISS or CAN, with the node number first.
 
 ```text
 kfsw-ops# hk define 2 0 51:0x00 51:0x10 3:0x00
@@ -494,11 +438,7 @@ report 0 defines 3 values
 
 ### Report definitions
 
-Housekeeping frames carry the values in report order, without names.
-`hk-report.py` generates the node command and the Yamcs XTCE database from
-one YAML file. For CSP 1, put `--csp-version 1` before the file name to
-restrict the node to 1–30. The default CSP 2 range is 1–16382. To send a
-command from the ground, put the node number after `hk define`.
+Generate the node command and the Yamcs XTCE database from one YAML file.
 
 ```bash
 report=k-fsw/ground-station/reports/nucleo-temperature.yaml
@@ -509,13 +449,15 @@ report=k-fsw/ground-station/reports/nucleo-temperature.yaml
     -o k-fsw/ground-station/yamcs/src/main/yamcs/mdb/kfsw-hk.xml
 ```
 
-`hk-report.py check` compares the file with a node's `param listall`, which
-catches a parameter that moved. Only the listing of another node, `param listall
-<node>`, has the table numbers, so use that one to catch a moved table too.
+- From the ground, put the node number after `hk define`.
+- The default CSP 2 node range is 1–16382. For CSP 1 (1–30), put `--csp-version 1`
+  before the file name.
+- `hk-report.py check` compares the file with a node's `param listall` and finds moved
+  parameters. Use `param listall <node>` from another node to find moved tables too.
 
 ### Bridge datagrams
 
-Each UDP datagram has a 12-byte header followed by the frame from the node:
+Each sample is one UDP datagram with a 12-byte header and the node's frame.
 
 ```text
  0  u64  Unix milliseconds   the node's clock, or the host's when it is not set
@@ -523,16 +465,13 @@ Each UDP datagram has a 12-byte header followed by the frame from the node:
 12  ...  housekeeping frame
 ```
 
-The bridge sends one datagram per sample, preserving its timestamp.
-
-`tests/hk-yamcs-smoke.sh` checks that the bytes the bridge receives match what
-the node's shell prints for the same sample.
+`tests/hk-yamcs-smoke.sh` compares the received bytes with the node's shell output.
 
 ## Radio
 
 Only one process opens each physical interface. A serial bridge connects the
-`kfsw-gnd-uhf` KISS PTY to the Holybro device; other ground roles reach the
-gateway over CSP. See the Holybro fixture below for the bridge command.
+`kfsw-gnd-uhf` KISS PTY to the Holybro device. Other ground roles reach the gateway
+over CSP.
 
 ```text
 testbench/radio-uhf/
@@ -542,78 +481,73 @@ testbench/radio-uhf/
     `-- csp-kiss-smoke.sh
 ```
 
-`kfsw-comms` has the UART, KISS and CSP code. `kfsw-modules` has the
-`radio-uhf` module and its `holybro-sik` implementation, which reports the
-expected radio settings and adds encryption. Table 50 has the radio identity,
-status and encryption settings. TX power, network ID and air rate are not
-writable because the module doesn't use SiK command mode.
+| Script | Test |
+| --- | --- |
+| `raw-nucleo-smoke.sh` | Flashes a raw test peer on the NUCLEO and exchanges numbered messages over the radio |
+| `csp-kiss-smoke.sh` | Builds ground node 16 and NUCLEO node 2 at 57600 baud, bridges the ground PTY to the USB radio, and checks interfaces, routes, ping in both directions and counters |
 
-- `raw-nucleo-smoke.sh` flashes a raw test peer on the NUCLEO and exchanges
-  numbered messages over the radio.
-- `csp-kiss-smoke.sh` builds ground node 16 and NUCLEO node 2 at 57600 baud,
-  bridges the ground PTY to the USB radio, and checks the interfaces, routes,
-  ping in both directions and the counters.
+Radio settings and the bridge command are in
+`testbench/radio-uhf/holybro/README.md`.
 
-Radio settings and commands are in `testbench/radio-uhf/holybro/README.md`.
+Table 50 has the radio identity, status and encryption settings. TX power, network ID
+and air rate are not writable, because the `radio-uhf` module in `kfsw-modules` doesn't
+use SiK command mode.
 
 ## Day to day
 
-Three set-ups cover most work. Each opens a serial device or a pseudo-terminal
-exclusively, so run one reader per device at a time.
+Run one reader per serial device or pseudo-terminal at a time.
 
 ### A KFSW-Linux node from the host
 
-`./k-fsw/tools/kfsw-linux run` starts a node with its shell on the terminal
-and prints the pseudo-terminal of its CSP UART (`uart_1`). Host tools talk CSP
-over KISS on that device without a ground node:
+1. Start a node with `./k-fsw/tools/kfsw-linux run`. It prints the pseudo-terminal of
+   its CSP UART (`uart_1`).
+2. Define a report in its shell, for example `hk define 0 3:0x00 3:0x0c`.
+3. Use that pseudo-terminal from the host.
 
 ```bash
 ./k-fsw/tools/ground/hk-bridge.py --device /dev/pts/7 --node 1 --report 0
 ./k-fsw/tools/kfsw-linux csp --device /dev/pts/7 discover --nodes 1
 ```
 
-The first pulls report 0 into Yamcs, the second asks node 1 for its identity.
-Define the report on the node's own shell first, for example
-`hk define 0 3:0x00 3:0x0c`. The CSP tools are an optional project in
-`west.yml`; fetch and build them once with
-`west update kfsw-csp-tools && ./k-fsw/tools/kfsw-linux csp build`, which
-needs Rust.
+The first command sends report 0 to Yamcs. The second asks node 1 for its identity. It
+needs Rust and a one-time build with
+`west update kfsw-csp-tools && ./k-fsw/tools/kfsw-linux csp build`.
 
 ### Ground nodes on one host
 
-`k-ground run kfsw-gnd-uhf --link-listen uhf-ops` and
-`k-ground run kfsw-ops --link-connect uhf-ops` in two terminals, as above, give a gateway and an operator shell joined by a local
-link. What an operator does to a flight node is typed in the `kfsw-ops`
-shell with the node number first: `param get 2 boot_image`, `event tail 2 0`,
-`hk define 2 0 ...`, `ftp put 2 ...`, `csp reboot 2 <pin>`. A node left on
-Golden goes back to the application with the steps in @ref firmware_golden_return.
+Run `k-ground run kfsw-gnd-uhf --link-listen uhf-ops` and
+`k-ground run kfsw-ops --link-connect uhf-ops` in two terminals. In the
+`kfsw-ops` shell, put the flight node number first, as in `param get 2 boot_image`,
+`event tail 2 0`, `hk define 2 0 ...`, `ftp put 2 ...` or `csp reboot 2 <pin>`. For a
+node on Golden, see @ref firmware_golden_return.
 
-Any ground node may do the protected actions, from any link, when the line ends
-with the PIN of the flight node (`CONFIG_KFSW_NODE_PIN` in the flight build):
+End protected commands with the PIN of the flight node (`CONFIG_KFSW_NODE_PIN` in the
+flight build). Any ground node may send them on any link.
 
-- setting its clock, `csp clock 2 sync <pin>`;
-- confirming an image, `param set 2 boot_confirmed 1 <pin>`, and refilling the
-  boot budget, `param set 2 boot_attempts_left 3 <pin>`;
-- changing the ground watchdog, `param set 2 ground_wtd_timeout 86400 <pin>`, or
-  switching the limits, `param set 2 limits_enabled 0 <pin>`, or changing their
-  interval, `param set 2 limits_interval_ms 5000 <pin>`;
-- replacing the limits rules, `limits load 2 <pin> <file>`;
-- stopping a procedure, `fbo stop 2 <pin>`;
-- uploading firmware, `ftp put 2 <file> /firmware.bin <pin>`, and
-  `fwu_lite flash 2 <pin>`.
+| Protected action | Command |
+| --- | --- |
+| Set the clock | `csp clock 2 sync <pin>` |
+| Confirm an image | `param set 2 boot_confirmed 1 <pin>` |
+| Refill the boot budget | `param set 2 boot_attempts_left 3 <pin>` |
+| Change the ground watchdog | `param set 2 ground_wtd_timeout 86400 <pin>` |
+| Switch the limits | `param set 2 limits_enabled 0 <pin>` |
+| Change the limits interval | `param set 2 limits_interval_ms 5000 <pin>` |
+| Replace the limits rules | `limits load 2 <pin> <file>` |
+| Stop a procedure | `fbo stop 2 <pin>` |
+| Upload firmware | `ftp put 2 <file> /firmware.bin <pin>` |
+| Activate firmware | `fwu_lite flash 2 <pin>` |
 
-Without the PIN, or with a wrong one, the node refuses and says so. The clock is
-the exception: `csp clock 2 sync` without a PIN prints `-116`, a timeout, because
-the node drops the standard CSP request.
+A missing or wrong PIN prints a refusal. `csp clock 2 sync` without a PIN prints
+`-116`, a timeout.
 
-A flight node from v1.2.5 or earlier has no PIN for the first four. It takes them
-without one, and only from node 16, so type them in the `kfsw-gnd-uhf` shell.
+A flight node from v1.2.5 or earlier has no PIN for the clock, image confirmation, boot
+budget, ground watchdog, limits settings and limits rules. Send these without a PIN from
+the `kfsw-gnd-uhf` shell, because it accepts them only from node 16.
 
 ### A pass
 
-For a flight node over the radio, start Yamcs and let the Gpredict proxy drive
-the antenna. The gateway and `hk-bridge.py` both need the radio's serial device,
-so run one of them at a time:
+Start Yamcs, then the proxy and the bridge. Stop the gateway first, because
+`hk-bridge.py` needs the same serial device.
 
 ```bash
 ./k-fsw/tools/ground/gpredict-proxy.py --profile "LUR-1" \
@@ -623,39 +557,34 @@ so run one of them at a time:
     --baud 57600 --node 2 --report 0
 ```
 
-During the pass, feed the ground watchdog (`gndwdt feed 2`), read what
-happened since the last pass (`journal remote 2`, `event stats 2`), then pull
-stored housekeeping and files.
+During the pass:
+
+1. Feed the ground watchdog with `gndwdt feed 2`.
+2. Read what happened since the last pass with `journal remote 2` and
+   `event stats 2`.
+3. Pull stored housekeeping and files.
 
 ## Saving and replaying HK
 
-From `k-fsw`, capture accepted HK samples to a new JSONL file:
+From `k-fsw`, capture HK samples to a new JSONL file, then replay it.
 
 ```bash
 tools/kfsw-linux hk --device /dev/pts/7 --node 1 --listen --capture hk.jsonl --yamcs none
 tools/kfsw-linux hk --replay hk.jsonl --yamcs 127.0.0.1:10015
 ```
 
-Each version-1 record contains the source node, host receipt time in milliseconds,
-and original HK bytes. Replay opens no serial device and sends the saved samples
-in file order without delays. The Yamcs envelope uses the original sample time,
-or the saved receipt time when the node's clock was unset. An invalid or
-truncated record stops replay; earlier records may already have been sent.
+- **Records.** Each version-1 record has the source node, host receipt time in
+  milliseconds and original HK bytes.
+- **Replay.** Samples go out in file order without delays, with the node's time or the
+  receipt time when its clock was unset. An invalid or truncated record stops replay.
+  Earlier records may already have been sent.
+- **Duplicates.** Exact duplicates from one node are suppressed for up to 60 seconds,
+  within a 1024-entry window. This can include an identical sample after a reset.
+- **Polling.** Only matching replies count towards `--count`. An incomplete `--once`
+  poll exits unsuccessfully and keeps accepted samples. Continuous polling retries after
+  `--interval`.
+- **Checks.** The bridge checks framing, CRCs, HK version, flags and size bounds. Keep
+  the report YAML with the capture, because value widths need it.
 
-Distinct reports with the same sequence number are kept. Exact duplicate
-samples from the same node are suppressed for up to 60 seconds, within a
-1024-entry window. A changed timestamp or value makes a sample distinct. There
-is no boot identifier on the wire, so a byte-identical sample after a reset
-cannot be distinguished until it leaves that window. Captures contain samples
-accepted after this filtering, not every raw frame on the link.
-
-Polling counts only matching replies towards `--count`; unrelated beacons can
-still be captured. An incomplete `--once` poll exits unsuccessfully and retains
-any accepted samples. Continuous polling reports the timeout and retries after
-`--interval`. Passive listening stays active between receive windows.
-
-The bridge checks framing, CRCs, HK version, flags and size bounds. It cannot
-verify each value's width without the report definition; keep the matching
-report YAML with a capture. JSONL files grow with accepted samples, so stop or
-rotate captures between runs. Live serial access needs PySerial; offline replay
-uses only Python's standard library.
+Rotate captures between runs. Live serial access needs PySerial. Replay uses only
+Python's standard library.

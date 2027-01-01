@@ -1,37 +1,42 @@
 # Using health<!-- {#health-guide} -->
 
-Each supervised component must report progress before its deadline.
-If a component misses that deadline, health stops feeding the hardware
-watchdog and the watchdog resets the node.
-
-A component can report on time and still produce a faulty reading.
-Use `limits` and a registered command to switch to a spare or change
-operating mode when a value crosses a threshold.
+Health feeds the hardware watchdog while every component reports on time. A
+missed deadline stops the feeds and the watchdog resets the node. Run
+`health status` to see the current state.
 
 ![Supervised components, health checks and the hardware watchdog](../media/health-shape.svg)
 
+Health checks progress only. To act on a faulty reading, use a `limits` rule
+with a registered command.
+
 ## Where it runs
 
-`CONFIG_KFSW_HEALTH` requires `CONFIG_KFSW_WATCHDOG`. The NUCLEO-L496ZG
-flight and Golden images and the Pico W image check progress every 500 ms.
-Health is disabled in the F746 Golden image. The default `linux` image
-has no hardware watchdog or `health` command. The `native_sim` health
-tests explicitly enable the service.
+`CONFIG_KFSW_HEALTH` requires `CONFIG_KFSW_WATCHDOG`.
 
-Deadline checks run in a preemptible thread named `health`, at
-`CONFIG_KFSW_HEALTH_SUPERVISOR_PRIORITY` (default 1). They do not run on the
-system workqueue. Provisional priority order, lowest number first: CSP
-router 0 (`CONFIG_KFSW_CSP_ROUTER_PRIORITY`), supervisor 1, system
-workqueue 2 (`CONFIG_SYSTEM_WORKQUEUE_PRIORITY` when the queue heartbeat is
-on), main 3 (`CONFIG_MAIN_THREAD_PRIORITY` when health is on). The queue sits
-above main so a long non-blocking startup stage cannot starve the `sys_workq`
-heartbeat and be reported as a stuck queue. The
-build requires the supervisor priority to be 0 or above. When the queue
-heartbeat is on, it also requires the system workqueue's priority number to
-be greater than the supervisor's, so a busy work item cannot starve the
-thread that would diagnose it. The thread stack is
-`CONFIG_KFSW_HEALTH_SUPERVISOR_STACK_SIZE` (default 1536), provisional until
-there is stack evidence from the target.
+| Image | Health |
+| --- | --- |
+| NUCLEO-L496ZG flight and Golden, Pico W | Checks every 500 ms |
+| F746 Golden | Disabled |
+| Default `linux` | No hardware watchdog or `health` command |
+| `native_sim` health tests | Enabled explicitly |
+
+Deadline checks run in a preemptible thread named `health`. The priority order
+is provisional, lowest number first.
+
+| Thread | Priority | Symbol |
+| --- | --- | --- |
+| CSP router | 0 | `CONFIG_KFSW_CSP_ROUTER_PRIORITY` |
+| Supervisor | 1 | `CONFIG_KFSW_HEALTH_SUPERVISOR_PRIORITY` |
+| System workqueue | 2 | `CONFIG_SYSTEM_WORKQUEUE_PRIORITY` when the queue heartbeat is on |
+| Main | 3 | `CONFIG_MAIN_THREAD_PRIORITY` when health is on |
+
+- The queue runs above main so a long startup stage cannot starve the
+  `sys_workq` heartbeat.
+- The build requires a supervisor priority of 0 or above. With the queue
+  heartbeat on, the system workqueue's priority number must be greater than
+  the supervisor's.
+- `CONFIG_KFSW_HEALTH_SUPERVISOR_STACK_SIZE` sets the stack. Its default of
+  1536 is provisional until measured on the target.
 
 | Option | Default | Effect |
 | --- | --- | --- |
@@ -43,84 +48,80 @@ there is stack evidence from the target.
 | `CONFIG_KFSW_HEALTH_SLOTS` | on in the application | Publish each named component in table 31 |
 | `CONFIG_KFSW_HEALTH_SLOTS_HEADER` | `kfsw/app/health_slots.h` | The header naming this composition's slots |
 
-`health_interval_ms` changes the check interval at run time and refuses a
-value slower than the watchdog feed interval. The supervisor uses the new
-interval on its next wait.
+`health_interval_ms` changes the check interval from the next wait. It refuses
+a value slower than the watchdog feed interval.
 
 ## Startup supervision
 
 `CONFIG_KFSW_APP_STARTUP_SUPERVISION` is on by default when health is on.
-`app/src/main.c` calls `kfsw_health_startup_begin()` for the `identity`
-stage immediately after the watchdog is armed. It calls
-`kfsw_health_startup_next()` at each later stage, and `kfsw_health_start()`
-after the readiness work. Without this option, `kfsw_health_start()` still
-runs, once the application and the CSP probe are registered, and that call
-takes the watchdog over itself.
+`app/src/main.c` makes these calls.
 
-Phases are `none`, then `startup`, then `runtime`. A startup failure moves
-to `failed` and stays there.
+1. `kfsw_health_startup_begin()` starts `identity` immediately after the
+   watchdog is armed.
+2. `kfsw_health_startup_next()` starts each later stage.
+3. `kfsw_health_start()` runs after the readiness work.
 
-The stage budgets, the queue period and deadline, the takeover limit, the
-supervisor priority and the main-thread priority are provisional. Measure
-them on the target board before approving the flight configuration.
+Without this option, `kfsw_health_start()` takes the watchdog over once the
+application and the CSP probe are registered.
 
-Stage IDs only move forward. A disabled stage may be skipped. A repeated or
-backward ID returns `-EPERM` and does not renew the current budget: the
-check happens before the stage ends.
+The phase moves from `none` to `startup` to `runtime`. A startup failure moves
+it to `failed` and it stays there.
 
-`kfsw_health_startup_begin()` waits at most
-`CONFIG_KFSW_HEALTH_TAKEOVER_TIMEOUT_MS` (default 1000 ms, provisional) for
-the `health` thread to take the watchdog over and evaluate once.
-`kfsw_platform_watchdog_release()` does not wait. It revokes keep-alive
-ownership under the spinlock the keep-alive feeds under, then cancels the
-pending keep-alive work without waiting. Once it returns, the keep-alive
-does not feed again, including a handler that was already running.
+**Before flight**, measure the stage budgets, queue period and deadline,
+takeover limit, and supervisor and main-thread priorities on the target board.
+All of them are provisional.
 
-These events latch `failed` and stop feeding for good
-(`kfsw_platform_watchdog_stop_feeding()`):
+- Stage IDs only move forward. A disabled stage may be skipped. A repeated or
+  backward ID returns `-EPERM` before the stage ends and does not renew the
+  current budget.
+- `kfsw_health_startup_begin()` waits at most
+  `CONFIG_KFSW_HEALTH_TAKEOVER_TIMEOUT_MS` (default 1000 ms, provisional) for
+  the `health` thread to take the watchdog over and evaluate once.
+- `kfsw_platform_watchdog_release()` returns without waiting. After that the
+  keep-alive cannot feed again, even from a handler that was already running.
 
-- the current stage runs past its budget (`failure` is `budget`)
-- the takeover is not acknowledged in time, or the release fails for any
-  reason other than a missing watchdog (`failure` is `takeover`)
-- no watchdog is bound (`failure` is `no_watchdog`; a reset cannot be
-  guaranteed)
+These failures latch `failed` and stop feeding for good
+(`kfsw_platform_watchdog_stop_feeding()`).
 
-The latch sets the service state to faulted, `feeding` to no, and
-`faulted_by` to the stage name. A later stage report, `kfsw_health_start()`,
-`kfsw_health_evaluate()` or a component report cannot clear the latch, and
-none of them feeds the watchdog. The watchdog stays starved until it resets
-the board.
+| `failure` | Cause |
+| --- | --- |
+| `budget` | The current stage runs past its budget |
+| `takeover` | The takeover is not acknowledged in time, or the release fails for any reason other than a missing watchdog |
+| `no_watchdog` | No watchdog is bound. A reset cannot be guaranteed |
 
-During startup the stage budget is checked, and so is `sys_workq` when the
-queue heartbeat is on. Other components count as just reported when runtime
-begins. The queue heartbeat keeps the age it already has.
+The service state then reads faulted, `feeding` reads no and `faulted_by`
+names the stage. No later report or health call can clear the latch. The
+watchdog resets the board.
 
-A runtime fault stops feeding and leaves the watchdog running, so a later
-feed is still accepted. If the component reports again before the watchdog
-expires, the next check feeds again. `kfsw_health_evaluate()` returns a feed error from the driver. That
-sets `feeding` to no, and the feed counter increases only when the feed
-succeeds.
+Startup checks the stage budget, and `sys_workq` when the queue heartbeat is
+on. Other components count as just reported when runtime begins. The queue
+heartbeat keeps its age.
+
+A runtime fault can recover. If the component reports again before the
+watchdog expires, the next check feeds again. When the driver refuses a feed,
+`kfsw_health_evaluate()` returns its error, `feeding` goes to no and the feed
+counter stays unchanged.
 
 ### System workqueue
 
-With `CONFIG_KFSW_HEALTH_QUEUE_HEARTBEAT` (on by default) the service
-registers an internal component named `sys_workq`. A short work item on the
-system workqueue is its only progress report: the item has to run.
-Scheduling it is not enough. `kfsw_health_report()` and
-`kfsw_health_unregister()` on that handle return `-EPERM`. The composition
-publishes it as health slot 4 in `app/include/kfsw/app/health_slots.h`.
-`tools/ci/health-slots.py` treats the name as owned by the service.
+`CONFIG_KFSW_HEALTH_QUEUE_HEARTBEAT` (on by default) registers an internal
+component named `sys_workq`. It reports only when a short work item runs on the
+system workqueue.
 
-The period is `CONFIG_KFSW_HEALTH_QUEUE_PERIOD_MS` (default 250 ms) and the
-deadline is `CONFIG_KFSW_HEALTH_QUEUE_DEADLINE_MS` (default 3000 ms). Both
-are provisional. The CSP probe has its own thread so that a slow reply
-does not delay the heartbeat or UART receive work.
+| Setting | Symbol | Provisional default |
+| --- | --- | --- |
+| Period | `CONFIG_KFSW_HEALTH_QUEUE_PERIOD_MS` | 250 ms |
+| Deadline | `CONFIG_KFSW_HEALTH_QUEUE_DEADLINE_MS` | 3000 ms |
 
-`health block-workqueue confirm` blocks the system workqueue until the
-board resets. The command exists when the queue heartbeat is on. Without
-`confirm` it refuses and does not block. The work item never finishes, so
-the fault does not clear. After runtime supervision has started, and before
-the reset, `health status` shows:
+`kfsw_health_report()` and `kfsw_health_unregister()` on that handle return
+`-EPERM`. The composition publishes it as health slot 4 in
+`app/include/kfsw/app/health_slots.h`. The CSP probe has its own thread so a
+slow reply does not delay the heartbeat or UART receive work.
+
+To test the reset, run `health block-workqueue confirm`. It blocks the system
+workqueue until the board resets, and refuses without `confirm`. The command
+exists when the queue heartbeat is on. Once runtime supervision has started,
+`health status` shows this until the reset.
 
 ```text
 state: faulted
@@ -130,25 +131,27 @@ faulted_by: sys_workq
 
 ### Command server<!-- {#health_command_server} -->
 
-The CSP command server registers itself as `command`, health slot 5, when it
-starts. It serves one request at a time and runs the handler on its own thread,
-so a handler that never returns would keep the node from reading any other
-remote command. The server reports before it waits for a request, before the
-handler and before the reply. A stuck handler then misses
-`CONFIG_KFSW_COMMAND_HEALTH_DEADLINE_MS` (180 s by default), and the watchdog
-resets the node.
+The CSP command server registers as `command`, health slot 5, when it starts.
+It runs one request at a time, so a stuck handler blocks every other remote
+command. It then misses `CONFIG_KFSW_COMMAND_HEALTH_DEADLINE_MS` (180 s by
+default) and the watchdog resets the node.
 
-Size the deadline for the longest interval between reports. A request can wait
-up to 120 s and an RDP reply up to 60 s. All remote entries in `hk_define`
-share one descriptor budget (`CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS`, 10 s by
-default). Allow for the configuration lock and storage latency too. If no
-health slot is free, the server starts and logs a warning.
+The server reports before it waits for a request, before the handler and
+before the reply. Size the deadline for the longest interval between reports.
+
+| Contribution | Limit |
+| --- | --- |
+| Waiting for a request | Up to 120 s |
+| RDP reply | Up to 60 s |
+| All remote entries in `hk_define`, sharing `CONFIG_KFSW_PARAM_LIST_TIMEOUT_MS` | 10 s by default |
+| Configuration lock and storage latency | Allow for these too |
+
+If no health slot is free, the server starts and logs a warning.
 
 ### Stage budgets
 
-Every value below is a provisional implementation default, not a measured
-limit. The symbols are in `app/Kconfig.startup`. Each budget is 10 to 600000 ms,
-except the boot-delay allowance, which is 10 to 60000 ms.
+These defaults from `app/Kconfig.startup` are provisional and unmeasured. Each
+budget is 10 to 600000 ms. The boot-delay allowance is 10 to 60000 ms.
 
 | ID | Name | What the budget covers | Symbol | Default |
 | --- | --- | --- | --- | --- |
@@ -165,64 +168,56 @@ except the boot-delay allowance, which is 10 to 60000 ms.
 | 11 | `monitors` | Housekeeping and monitors | `CONFIG_KFSW_APP_STAGE_MONITORS_MS` | 5000 ms |
 | 12 | `ready` | Final readiness work | `CONFIG_KFSW_APP_STAGE_READY_MS` | 5000 ms |
 
-`identity` starts in `kfsw_health_startup_begin()`. Each following row starts
-in `kfsw_health_startup_next()`. `kfsw_health_start()` ends `ready` and
-enters runtime. That `ready` budget covers the shell settings, the supply
-watch, the native host clock and the journal. `CONFIG_KFSW_PARAM` enables
-stages 5–7 and their budget settings. `param_restore` and `boot_delay` run
-only after parameter initialization succeeds. The boot-delay budget
-uses the same restored value as the sleep, at most 65535 ms, plus the
-allowance. Without CSP, startup skips both `csp` and `remote`. IDs remain
-fixed even when a stage is skipped. Automatic trial confirmation, when
-enabled, requires runtime health and zero startup failures.
+- `kfsw_health_start()` ends `ready` and enters runtime. The `ready` budget
+  covers the shell settings, the supply watch, the native host clock and the
+  journal.
+- `CONFIG_KFSW_PARAM` enables stages 5–7 and their budgets. `param_restore`
+  and `boot_delay` run only after parameter initialization succeeds.
+- The boot-delay budget is the restored delay, at most 65535 ms, plus the
+  allowance.
+- Without CSP, startup skips `csp` and `remote`. The other IDs stay fixed.
+- Automatic trial confirmation, when enabled, requires runtime health and
+  zero startup failures.
 
-The NUCLEO Golden composition runs health, startup supervision and the queue
-heartbeat. `config/profiles/nucleo-golden.conf` sets the check interval to
-500 ms and sets `CONFIG_KFSW_HEALTH_TIMING=n`. `tools/ci/golden.py` requires
-health, startup supervision and the queue heartbeat on `nucleo_l496zg`, and
-forbids timing capture there. The F746 recovery composition stays
-health-disabled: `config/profiles/f746-minimal.conf` sets
-`CONFIG_KFSW_HEALTH=n`, and `golden.py` does not require health on
-`nucleo_f746zg`.
+| Composition | Configuration | `tools/ci/golden.py` check |
+| --- | --- | --- |
+| NUCLEO Golden, `nucleo_l496zg` | `config/profiles/nucleo-golden.conf` sets a 500 ms check interval and `CONFIG_KFSW_HEALTH_TIMING=n` | Requires health, startup supervision and the queue heartbeat. Forbids timing capture |
+| F746 recovery, `nucleo_f746zg` | `config/profiles/f746-minimal.conf` sets `CONFIG_KFSW_HEALTH=n` | Does not require health |
 
 ### How long until a fault is seen
 
-Diagnosis and reset are different times.
+| Symbol | Meaning |
+| --- | --- |
+| Dq | `CONFIG_KFSW_HEALTH_QUEUE_DEADLINE_MS` |
+| P | `CONFIG_KFSW_HEALTH_INTERVAL_MS`, the supervisor period |
+| J | How late that wait can return. `CONFIG_KFSW_HEALTH_TIMING` reports the longest value seen as `late_max_ms` |
+| Tmax | The watchdog timeout |
+| budget | The current stage budget |
 
-- Dq is `CONFIG_KFSW_HEALTH_QUEUE_DEADLINE_MS`.
-- P is `CONFIG_KFSW_HEALTH_INTERVAL_MS`, the supervisor period.
-- J is how late that wait can return. With `CONFIG_KFSW_HEALTH_TIMING`, the
-  longest value seen is `late_max_ms`.
-- Tmax is the watchdog timeout.
-- budget is the current stage budget.
+| Event | Limit | Measured from |
+| --- | --- | --- |
+| Stalled queue diagnosed | Dq + P + J | Last heartbeat |
+| Stalled queue hardware reset | Dq + P + J + Tmax | Last heartbeat |
+| Long stage latched | budget + P + J | Stage start |
 
-A stalled system workqueue is diagnosed within Dq + P + J of its last
-heartbeat. The hardware reset is at most Dq + P + J + Tmax from that
-heartbeat: the last successful feed is no later than the diagnosis, and the
-watchdog then has up to Tmax left. On a runtime fault the component can
-still recover before that reset.
-
-A stage that runs long is latched within budget + P + J of the stage start.
-That latch does not recover.
+A runtime fault can recover before the reset. A latched stage cannot.
 
 ### Replacing the defaults
 
-Enable `CONFIG_KFSW_HEALTH_TIMING` (off in flight images; NUCLEO Golden
-forbids it), run `health timing`, and summarise the captures with
-`tools/startup-supervision-timing.py`. The command prints `@TIMING` lines
-the tool parses: stage id, name, budget and duration, takeover time,
-evaluation count, longest lateness, longest evaluation and the longest
-queue gap, and how many stage samples overflowed the store. Put `@META`
-lines for fingerprint, profile, clock and workload in the capture, ahead of
-the `@TIMING` block. `health timing` prints only the `@TIMING` lines. The
-tool's candidates are proposals. Observed maxima are not worst-case guarantees. A host capture
-does not measure MCU flash latency or the physical watchdog bounds. Those
-need HIL.
+1. Enable `CONFIG_KFSW_HEALTH_TIMING`. It is off in flight images and NUCLEO
+   Golden forbids it.
+2. Put `@META` lines for fingerprint, profile, clock and workload in the
+   capture, ahead of the `@TIMING` block.
+3. Run `health timing`. It prints stage durations, takeover time, evaluation
+   and queue delays, and the count of stage samples that overflowed the store.
+4. Summarise the captures with `tools/startup-supervision-timing.py`.
 
-`health startup` prints the phase, the stage id and name, the budget, the
-elapsed and total time, and the failure reason (`none`, `budget`,
-`takeover` or `no_watchdog`). Elapsed and total freeze when the phase
-leaves `startup`.
+The tool proposes values from observed maxima, which do not bound the worst
+case. MCU flash latency and the physical watchdog bounds need HIL.
+
+`health startup` prints the phase, stage, budget, elapsed and total time, and
+the failure reason (`none`, `budget`, `takeover` or `no_watchdog`). The times
+freeze when the phase leaves `startup`.
 
 ## To have a component watched
 
@@ -251,8 +246,8 @@ int start(void)
 }
 ```
 
-A component that registers and never reports resets the node, so register
-only once the component can report.
+Register only once the component can report. A component that registers and
+never reports resets the node.
 
 ```c
 /* app/include/kfsw/app/health_slots.h */
@@ -262,20 +257,21 @@ only once the component can report.
 	SLOT(kiss, 2)                                                          \
 	SLOT(can, 3)                                                           \
 	SLOT(sys_workq, 4)                                                     \
-	SLOT(myservice, 5)
+	SLOT(command, 5)                                                       \
+	SLOT(myservice, 6)
 ```
 
-The index fixes the slot's offsets on the wire, so it is never reused or
-renumbered. Removing a component leaves its index unused. Table 31 holds at
-most 13 slots.
+The index fixes the slot's offsets on the wire. Never reuse or renumber it,
+even after removing a component. The example uses slot 6 after `command`. Check that the
+slot is free in your build. Table 31 holds
+at most 13 slots.
 
-Nothing in C ties the registered name to the slot name.
-`tools/ci/health-slots.py`, run by `quality.sh`, reads the
-`kfsw_health_register()` calls under `app/src`, except the shell's, and refuses
-a slot nothing registers, a registration no slot names, and an index given
-twice. `sys_workq` is the exception: the health service registers it, and the
-check treats that name as service-owned. Slot 4 is that component. Do not
-reuse it.
+`quality.sh` runs `tools/ci/health-slots.py` on the `kfsw_health_register()`
+calls under `app/src`, except the shell's. It refuses these errors.
+
+- A slot nothing registers
+- A registration no slot names
+- An index given twice
 
 ## Reading it
 
@@ -313,41 +309,41 @@ and two parameters for each slot the composition names:
 | `health_<slot>_state` | 0 ok, 1 overdue, 2 absent |
 | `health_<slot>_since_ms` | Milliseconds since its last report; `4294967295` when absent |
 
-`absent` means no component of that name is registered: on a build expected
-to carry it, the registration is missing or misspelled. Ok is zero for both the
-service and a slot, so `> 0` is the comparison for a `limits` rule.
+If a component reads `absent` on a build that should carry it, check for a
+missing or misspelled registration. Ok is zero for the service and for a slot,
+so use `> 0` in a `limits` rule.
 
 ## What happens when a component goes overdue
 
 ![One component stops reporting](../media/health-overdue.svg)
 
-At its next check, health takes the first component past its deadline, sets
-`health_state` to faulted, names it in `health_faulted_by` and stops feeding
-the watchdog. It logs the fault once, emits `KFSW_EVENT_HEALTH_FAULT` from
-source `health` (12; `app` before ICD version 2) with the name as payload, kept
-as protected fault evidence in the event ring and the journal, and writes a last-words note when `CONFIG_KFSW_LASTWORDS` is
-on.
+At its next check, health acts on the first component past its deadline.
 
-Health does not restart the component. If the component reports again before
-the watchdog expires, the next check feeds again and withdraws the note.
-Otherwise the watchdog resets the node, and the next `@BOOT` line carries
-`reset_cause=watchdog`. That recovery is a runtime fault. A latched startup
-failure does not feed again; see Startup supervision.
+1. Sets `health_state` to faulted and names the component in
+   `health_faulted_by`.
+2. Stops feeding the watchdog.
+3. Logs the fault once.
+4. Emits `KFSW_EVENT_HEALTH_FAULT` from source `health` (12, or `app` before
+   ICD version 2) with the name as payload. The event ring and the journal
+   keep it as protected fault evidence.
+5. Writes a last-words note when `CONFIG_KFSW_LASTWORDS` is on.
 
-A feed the driver refuses is returned by `kfsw_health_evaluate()`. `feeding`
-goes to no, and `health_feeds` does not increase.
+Health does not restart the component.
 
-One late component resets the whole node, so set each deadline to survive the
-component's worst cycle. The margin is the watchdog timeout, 8000 ms on the
-NUCLEO, less the time since the last feed.
+| Next | Result |
+| --- | --- |
+| The component reports before the watchdog expires | The next check feeds again and withdraws the note |
+| It does not report | The watchdog resets the node and the next `@BOOT` line carries `reset_cause=watchdog` |
+| The fault was a latched startup failure | Feeding never resumes. See Startup supervision |
+
+One late component resets the whole node. Set each deadline above the
+component's worst cycle. The margin to recover is the watchdog timeout,
+8000 ms on the NUCLEO, less the time since the last feed.
 
 ## Reacting before the reset
 
 A `limits` rule can watch a slot and release a command before the watchdog
-expires. Rules live in a text file in the `limits` directory of the FTP root,
-`limits.txt` by default: five whitespace-separated fields, then the action.
-The action is a command from the command registry with its arguments, not a
-shell command; a file naming an unknown command is refused whole.
+expires.
 
 ```text
 # parameter            cmp  bound  dwell  node  action
@@ -355,14 +351,20 @@ health_csp_state       >    0      2      0     event_stats
 health_app_since_ms    >    3000   1      0     event_tail 0
 ```
 
-`dwell` is how many consecutive sweeps the comparison must hold. A rule fires
-once per crossing and re-arms when the comparison is false again. The `node`
-column is where the action is released.
+Rules live in a text file in the `limits` directory of the FTP root,
+`limits.txt` by default. Each line has five whitespace-separated fields, then
+the action.
 
-Limits sweeps every 10000 ms by default, longer than the 8000 ms watchdog
-timeout on the NUCLEO. For a rule on a health slot to fire before the reset,
-set `limits_interval_ms` so that dwell times the interval is well below the
-watchdog timeout.
+- `dwell` is how many consecutive sweeps the comparison must hold.
+- `node` is where the action is released.
+- The action is a command from the command registry with its arguments. Shell
+  commands are not accepted. A file naming an unknown command is refused whole.
+- A rule fires once per crossing and re-arms when the comparison is false
+  again.
+
+**Shorten the sweep first.** Limits sweeps every 10000 ms by default, longer
+than the 8000 ms watchdog timeout on the NUCLEO. Set `limits_interval_ms` so
+that dwell times the interval is well below the watchdog timeout.
 
 ## Verification
 
@@ -374,13 +376,10 @@ The unit suites cover the service and the slots on `native_sim`:
 ./k-fsw/tools/ci/unit.sh -s kfsw.app.startup.staged -s kfsw.app.startup.parameter_failure
 ```
 
-`tests/unit/services_startup_supervision` is allowed only on
-`native_sim/native/64`. It covers healthy stages, an expired stage, a blocked
-queue, a busy queue, a failed takeover, a refused feed, a full or duplicate
-registration, a failed heartbeat start and a build without the heartbeat.
-
-The `health.parameters` suite covers the slots, including ok, overdue and absent states, the age
-advancing, slots independent of registration order, and fixed offsets.
+| Suite | Coverage |
+| --- | --- |
+| `tests/unit/services_startup_supervision`, allowed only on `native_sim/native/64` | Healthy stages, an expired stage, a blocked queue, a busy queue, a failed takeover, a refused feed, a full or duplicate registration, a failed heartbeat start and a build without the heartbeat |
+| `health.parameters` | Ok, overdue and absent states, the age advancing, slots independent of registration order, and fixed offsets |
 
 On hardware, with a NUCLEO L496 on its ST-LINK:
 
@@ -389,86 +388,110 @@ KFSW_DEBUG_SERIAL=/dev/serial/by-id/usb-...-if02 \
   ./k-fsw/tests/hil/health/health-reset.sh
 ```
 
-The script checks that the board stays up past three watchdog timeouts while
-healthy, both slots read ok and their age changes, a component that stops
-reporting resets the board, the next boot names the watchdog, and the slots
-read ok afterwards. It also checks that a component registered at run time
-creates no parameter, since a table that grew would move the wire offsets.
+The script checks these results.
+
+- The healthy board stays up past three watchdog timeouts.
+- Both slots read ok and their age changes.
+- A component that stops reporting resets the board.
+- The next boot names the watchdog, and the slots read ok afterwards.
+- A component registered at run time creates no parameter.
 
 ## Quiet links and stalled receivers
 
-The `csp` component still probes this node through the router. Two more fixed
-slots cover opened receivers when `CONFIG_KFSW_CSP_LIVENESS=y`: `kiss` at slot
-2 for polling UART reception, and `can` at slot 3 for CAN. Each uses
-`CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS`, normally 8000 ms. Crypto is optional.
+The `csp` component probes this node through the router. With
+`CONFIG_KFSW_CSP_LIVENESS=y`, two more fixed slots cover opened receivers.
 
-The libcsp RX threads count every pass, including idle passes. `comms uart
-info` and `comms can info` print `rx_passes`. The wrapping count advances on a
-quiet link and freezes when the receiver stalls. Packet counters alone cannot
-make that distinction. The liveness work item reports `kiss` only when every
-watched polling receiver advances, and reports `can` independently. A receiver
-missing from a later snapshot remains an obligation. A receiver that never
-opened is a startup failure and is not registered; UART's `receiver_opened`
-signal is separate from `interface_started`, which can survive a failed open.
+| Component | Slot | Covers |
+| --- | --- | --- |
+| `kiss` | 2 | Polling UART reception or interrupt-driven KISS transmission |
+| `can` | 3 | CAN reception |
 
-Quiet links keep feeding indefinitely, including between ground passes. Ground
-contact expiry remains the separate ground watchdog (24 h by default). CAN bus-off alone
-is not a health fault: an external bus fault is not repaired by resetting the
-node, and resets consume boot attempts. Starvation that stops a receiver from
-running does count as a stall.
+Each uses `CONFIG_KFSW_CSP_LIVENESS_DEADLINE_MS`, normally 8000 ms. Crypto is
+optional.
 
-The probe sleeps for `CONFIG_KFSW_CSP_LIVENESS_PERIOD_MS` before each
-sample. Budget for the previous ping and thread scheduling delay as well.
-The probe thread defaults to priority 3 with a 2048-byte stack. Adjust
-`CONFIG_KFSW_CSP_LIVENESS_PRIORITY` and `CONFIG_KFSW_CSP_LIVENESS_STACK_SIZE`
-only after measuring scheduling latency and stack use on the target.
+To check a receiver, run `comms uart info` or `comms can info` twice and
+compare `rx_passes`. The wrapping count advances on a quiet link and freezes
+when the receiver stalls.
 
-The health supervisor checks deadlines every `health_interval_ms`. When a
-report expires, it withholds the next feed within one check interval plus
-scheduling delay. A final sample may reflect progress before suspension.
-Measure from the last report. The separate `sys_workq` heartbeat detects a
-blocked system queue.
+- `kiss` reports only when every watched polling receiver advances. `can`
+  reports independently.
+- A receiver stays watched even if it goes missing from a later snapshot.
+- A receiver that never opened is a startup failure and is not registered.
+  Check UART's `receiver_opened`, because `interface_started` can survive a
+  failed open.
+- Quiet links keep feeding indefinitely, including between ground passes. The
+  ground watchdog (24 h by default) covers ground contact.
+- CAN bus-off alone raises no health fault. A node reset cannot repair an
+  external bus fault and consumes a boot attempt.
+- Starvation that stops a receiver from running counts as a stall.
+
+The probe sleeps for `CONFIG_KFSW_CSP_LIVENESS_PERIOD_MS` before each sample.
+Budget for the previous ping and scheduling delay as well. The probe thread
+defaults to priority 3 with a 2048-byte stack. Measure latency and stack use on
+the target before changing `CONFIG_KFSW_CSP_LIVENESS_PRIORITY` or
+`CONFIG_KFSW_CSP_LIVENESS_STACK_SIZE`.
+
+After a report expires, the supervisor withholds the next feed within one
+`health_interval_ms` plus scheduling delay. Measure from the last report.
 
 Interrupt-driven KISS on NUCLEO and Pico has no polling loop, so its `kiss`
 component watches the transmitter only. A link that stopped sending raises
 `KFSW_EVENT_HEALTH_KISS_TX_STOPPED` once and counts in `csp_kiss_tx_stopped`.
-With `health_kiss_tx_action` 0, the default, `kiss` stays ok and the watchdog is
-fed. With 1, `kiss` stops reporting and the watchdog resets the node; every such
-reset spends a boot attempt, so a transmitter that fails soon after each
-start ends in Golden. A silently disabled RX interrupt on a quiet link is an accepted
-coverage gap. The `app` component, router
-self-ping and the ground watchdog provide the remaining coverage. The UART
-codec worker is also outside this supervision; successful receiver open does
-not prove that worker is healthy. NUCLEO Golden leaves CSP liveness off,
-runs health and startup supervision, and retains its ground watchdog. The
-F746 Golden image leaves health off. Default Linux still leaves health and
-watchdog off.
+
+| `health_kiss_tx_action` | Result |
+| --- | --- |
+| 0 (default) | `kiss` stays ok and the watchdog is fed |
+| 1 | `kiss` stops reporting and the watchdog resets the node |
+
+**Warning.** Every such reset spends a boot attempt. A transmitter that fails
+soon after each start ends in Golden.
+
+These coverage limits apply.
+
+- A silently disabled RX interrupt on a quiet link goes undetected here. The
+  `app` component, router self-ping and the ground watchdog still run.
+- The UART codec worker is outside this supervision, even when the receiver
+  opened successfully.
+- NUCLEO Golden leaves CSP liveness off, runs health and startup supervision,
+  and retains its ground watchdog.
+- The F746 Golden image leaves health off. Default Linux leaves health and
+  watchdog off.
 
 ### Software fault injection
 
-Run `tests/kiss-rx-stall-smoke.sh` for a dedicated Linux diagnostics image with
-a counter watchdog, or `tests/can-rx-stall-smoke.sh` for vcan0 and ground node
-17. The latter reports NOT RUN when vcan0 is unavailable. Both leave the link
-quiet for more than three deadlines, check increasing feeds, discover the RX
-thread ID, suspend it, and check frozen progress and feeds with `faulted_by`
-naming the link. They report hosted reset evidence separately. A hosted result
-is software evidence only.
+| Script | Setup |
+| --- | --- |
+| `tests/kiss-rx-stall-smoke.sh` | Dedicated Linux diagnostics image with a counter watchdog |
+| `tests/can-rx-stall-smoke.sh` | vcan0 and ground node 17. Reports NOT RUN when vcan0 is unavailable |
+
+Both scripts do the following.
+
+1. Leave the link quiet for more than three deadlines and check increasing
+   feeds.
+2. Discover the RX thread ID and suspend it.
+3. Check frozen progress and feeds with `faulted_by` naming the link.
+4. Report hosted reset evidence separately.
+
+A hosted result is software evidence only.
 
 ### Hardware procedure
 
-HIL: NOT RUN until a human observes and records this procedure.
+HIL: NOT RUN. A person must observe and record this procedure.
 
 Build NUCLEO-L496ZG with `config/profiles/nucleo-can.conf` and its overlay,
 plus `tests/hil/fwu/flight-diagnostics.conf`, `CONFIG_KERNEL_SHELL=y`,
 `CONFIG_THREAD_MONITOR=y`, `CONFIG_THREAD_NAME=y`, `CONFIG_INIT_STACKS=y` and
-`CONFIG_THREAD_STACK_INFO=y`. Thread suspend/resume commands are selected by
-this diagnostics configuration. It differs from the flight image.
+`CONFIG_THREAD_STACK_INFO=y`. This diagnostics image adds the thread suspend
+and resume commands and differs from the flight image.
 
-Use the human-confirmed ST-LINK `/dev/serial/by-id/...` console. CAN requires
-an external transceiver on PD0/PD1, termination and common ground, with PCAN
-`can0` at 500 kbit/s. KISS uses USART3 PD8 TX/PD9 RX, crossed FTDI wiring,
-common ground, 3.3 V logic and 115200 baud. Board node is 2, CAN peer 17,
-and KISS peer 1.
+Confirm by hand which `/dev/serial/by-id/...` path is the ST-LINK console.
+
+| Link | Wiring and rate | Peer |
+| --- | --- | --- |
+| CAN | External transceiver on PD0/PD1, termination and common ground, PCAN `can0` at 500 kbit/s | 17 |
+| KISS | USART3 PD8 TX/PD9 RX, crossed FTDI wiring, common ground, 3.3 V logic, 115200 baud | 1 |
+
+Board node is 2.
 
 1. Record image and dependency SHAs, device IDs, effective routes on both ends,
    interfaces and the initial boot-budget state.
@@ -479,7 +502,7 @@ and KISS peer 1.
    Run `kernel thread suspend <hex-id>` once. Names are not accepted as IDs.
 5. Record frozen CAN `rx_passes`, `faulted_by: can`, `feeding: no`, stopped
    feeds, IWDG reset, the second `@BOOT`, reset cause and recovery.
-6. Record actual boot-budget accounting. Repeat only with owner agreement,
+6. Record the boot attempts spent. Get approval before repeating the test,
    because resets can exhaust the flight boot budget and enter Golden.
-7. Confirm the interrupt-driven `kiss` component is absent, including
-   `health_kiss_state=2` in table 31.
+7. Check `health list` after reboot. With `CONFIG_KFSW_CSP_UART_IRQ_TRANSPORT=y`,
+   `kiss` monitors transmission. There is no polling receiver to suspend.

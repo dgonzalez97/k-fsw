@@ -141,6 +141,7 @@ a:focus-visible, input:focus-visible {
   outline-offset: 2px;
 }
 
+.contents object[type="image/svg+xml"],
 .contents img {
   height: auto;
   max-width: 100%;

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="576" viewBox="0 0 720 576" font-family="Arial, Helvetica, sans-serif" font-size="19" text-anchor="middle">
+<title>RDP transfer between FTP client and server</title>
+<rect width="100%" height="100%" rx="12" fill="#f3f7f9"/>
+<path d="M95 54 V564" stroke="#819bad" stroke-width="2" stroke-dasharray="5 5"/>
+<rect x="16" y="12" width="158" height="42" rx="8" fill="#294c69"/>
+<text x="95" y="40" font-weight="bold" fill="#fff">FTP client</text>
+<path d="M625 54 V564" stroke="#819bad" stroke-width="2" stroke-dasharray="5 5"/>
+<rect x="546" y="12" width="158" height="42" rx="8" fill="#126778"/>
+<text x="625" y="40" font-weight="bold" fill="#fff">FTP server</text>
+<text x="360" y="89" fill="#243746">Connect</text>
+<path d="M95 99 H610" stroke="#294c69" stroke-width="2.5"/>
+<path d="M625 99 l-15 -7 v14 Z" fill="#294c69"/>
+<text x="360" y="145" fill="#243746">Confirm</text>
+<path d="M625 155 H110" stroke="#126778" stroke-width="2.5"/>
+<path d="M95 155 l15 -7 v14 Z" fill="#126778"/>
+<text x="360" y="201" fill="#243746">PUT metadata · seq N</text>
+<path d="M95 211 H610" stroke="#294c69" stroke-width="2.5"/>
+<path d="M625 211 l-15 -7 v14 Z" fill="#294c69"/>
+<text x="360" y="257" fill="#243746">ACK N</text>
+<path d="M625 267 H110" stroke="#126778" stroke-width="2.5"/>
+<path d="M95 267 l15 -7 v14 Z" fill="#126778"/>
+<text x="310" y="313" fill="#9b341c">DATA · seq N+1</text>
+<path d="M95 323 H515 m0 -8 l16 16 m-16 0 l16 -16" stroke="#ad381d" stroke-width="3"/>
+<text x="564" y="329" fill="#9b341c" font-weight="bold">Lost</text>
+<text x="360" y="369" fill="#243746">Retry DATA · seq N+1</text>
+<path d="M95 379 H610" stroke="#294c69" stroke-width="2.5"/>
+<path d="M625 379 l-15 -7 v14 Z" fill="#294c69"/>
+<text x="360" y="425" fill="#243746">ACK N+1</text>
+<path d="M625 435 H110" stroke="#126778" stroke-width="2.5"/>
+<path d="M95 435 l15 -7 v14 Z" fill="#126778"/>
+<text x="360" y="481" fill="#243746">Result and file CRC</text>
+<path d="M625 491 H110" stroke="#126778" stroke-width="2.5"/>
+<path d="M95 491 l15 -7 v14 Z" fill="#126778"/>
+<text x="360" y="537" fill="#243746">Close</text>
+<path d="M95 547 H610" stroke="#294c69" stroke-width="2.5"/>
+<path d="M625 547 l-15 -7 v14 Z" fill="#294c69"/>
+</svg>

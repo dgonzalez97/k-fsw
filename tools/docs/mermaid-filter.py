@@ -28,6 +28,9 @@ def convert(lines):
             yield "</pre>\\endhtmlonly\n"
         elif inside:
             yield html.escape(line, quote=False)
+        elif line.startswith("!["):
+            # Doxygen resolves local images from the manual root.
+            yield line.replace("](../media/", "](media/", 1)
         elif line.startswith("#"):
             yield HEADING.sub(r"\1 \2", line)
         else:

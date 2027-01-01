@@ -46,6 +46,7 @@ manual_sources=(
 	"$KFSW_REPO_DIR/docs/architecture/persistence.md"
 	"$KFSW_REPO_DIR/docs/zephyr/index.md"
 	"$KFSW_REPO_DIR/docs/communications/index.md"
+	"$KFSW_REPO_DIR/docs/tools/csp-capture.md"
 	"$KFSW_REPO_DIR/docs/services/index.md"
 	"$KFSW_REPO_DIR/docs/fwu/README.md"
 	"$KFSW_REPO_DIR/docs/targets/index.md"

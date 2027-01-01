@@ -36,6 +36,11 @@ class MermaidFilter(unittest.TestCase):
             "## Links {#radio-links}\n", source[-1],
         ])
 
+    def test_nested_manual_images_use_doxygen_image_path(self):
+        image = "![Transfer](../media/rdp.svg)"
+        link = "[Download](../media/rdp.svg)"
+        self.assertEqual(list(FILTER.convert([image, link])), ["![Transfer](media/rdp.svg)", link])
+
     def test_unterminated_fence_is_refused(self):
         with self.assertRaises(SystemExit):
             list(FILTER.convert(["```mermaid\n", "A --> B\n"]))

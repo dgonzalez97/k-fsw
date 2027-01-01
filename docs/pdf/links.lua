@@ -6,6 +6,7 @@ local references = {
   fault_recovery = { "Fault detection and recovery", "fault_recovery" },
   persistence = { "Persistence", "persistence" },
   zephyr_integration = { "Zephyr integration", "zephyr_integration" },
+  csp_capture = { "Capture CSP traffic", "csp_capture" },
   communications = { "CSP and links", "communications" },
   services = { "Services and storage", "services" },
   targets = { "Boards and targets", "targets" },
