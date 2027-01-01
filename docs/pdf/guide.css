@@ -167,11 +167,17 @@ pre code {
 }
 
 table {
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 8.7pt;
   margin: 4mm 0 6mm;
   width: 100%;
 }
+
+/* The requirements register needs more room for verification details. */
+th:first-child:nth-last-child(4) { width: 15%; }
+th:first-child:nth-last-child(4) + th { width: 27%; }
+th:first-child:nth-last-child(4) + th + th { width: 16%; }
 
 thead {
   display: table-header-group;
@@ -184,7 +190,8 @@ tr {
 th,
 td {
   border: 1px solid #ccd2ce;
-  padding: 2mm 2.4mm;
+  overflow-wrap: break-word;
+  padding: 1.6mm;
   text-align: left;
   vertical-align: top;
 }

@@ -193,7 +193,7 @@ and `csp interfaces`.
 | Command | Arguments | Meaning |
 | --- | --- | --- |
 | `button_test status` | none | Press count, last press and LED states |
-| `test led` | `<green|blue|red> <on|off>` | Switch one LED |
+| `test led` | `<colour> <state>` | Set green, blue or red to `on` or `off` |
 
 ```text
 kfsw:~$ button_test status

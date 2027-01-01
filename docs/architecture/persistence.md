@@ -57,15 +57,19 @@ fails, startup reports the load error and marks the diagnostics invalid.
 
 ## Choosing how a parameter survives a reset
 
+These five examples show what happens to settings and counters on the L496.
+
 | Parameter | After a reset |
 | --- | --- |
-| `csp_packet_trace` | Returns to its compiled default. Changes live only in RAM. |
-| `ground_wtd_timeout` | Uses the mission profile again. PIN-protected changes last one boot. |
-| `boot_delay_ms` | Loads the last valid value from LittleFS or uses the compiled default. |
-| `boot_count` | Startup increments the saved count in LittleFS. Operators can only read it. |
-| `boot_attempts_left` | MCUboot reads the remaining attempts from the boot store. |
+| `csp_packet_trace` | Returns to its compiled default. |
+| `ground_wtd_timeout` | Returns to the mission profile. A PIN is required to change it. |
+| `boot_delay_ms` | Uses the last saved value or the compiled default. |
+| `boot_count` | Startup increments the saved count. This value is read-only. |
+| `boot_attempts_left` | MCUboot reads the boot store and counts each flight start. |
 
-Loading an old parameter snapshot cannot restore spent boot attempts.
+The trace flag and watchdog timeout live in RAM. The boot delay and count
+use a LittleFS snapshot. Loading an old snapshot cannot restore spent
+boot attempts.
 
 ### Flight and Golden routes
 

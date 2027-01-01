@@ -170,6 +170,12 @@ table.markdownTable, table.fieldtable, table.memberdecls {
   box-shadow: none;
 }
 
+/* Let long symbols and paths wrap inside the manual column. */
+table.markdownTable {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 table.markdownTable th, table.fieldtable th {
   background: #eaf1f5;
   color: var(--kfsw-navy);
@@ -182,6 +188,44 @@ table.fieldtable td, table.fieldtable th {
   padding: 0.5em 0.7em;
   text-align: left;
   vertical-align: top;
+}
+
+/* Keep short, two-column lookups side by side. Wider tables show one
+ * record per block when the reading area is narrow. */
+@media screen and (max-width: 1100px) {
+  .contents { container-type: inline-size; }
+
+  @container (max-width: 560px) {
+    table.markdownTable th:first-child:nth-last-child(2) { width: 46%; }
+    table.markdownTable td:first-child code { font-size: 0.92em; }
+  }
+
+  @container (max-width: 740px) {
+    table.kfsw-records, .kfsw-records :is(tbody, tr, td) {
+      display: block;
+    }
+    .kfsw-records tr:first-child {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+    table.kfsw-records td {
+      border: none;
+      padding: 0.4em 0.7em;
+    }
+    table.kfsw-records td:first-child {
+      border-top: 1px solid var(--kfsw-border);
+      background: var(--kfsw-surface);
+    }
+    .kfsw-records td::before {
+      content: attr(data-label);
+      display: block;
+      font-weight: 600;
+      color: var(--kfsw-navy);
+    }
+  }
 }
 
 div.fragment, pre.fragment, code, tt {
@@ -243,7 +287,10 @@ dl.note, dl.warning, dl.attention {
   .contents { margin: 18px 14px !important; }
   div.header { padding: 12px 6px; }
   .title { font-size: 22px; }
-  table.markdownTable, table.fieldtable {
+  table.markdownTable td, table.markdownTable th {
+    padding: 0.4em;
+  }
+  table.fieldtable {
     display: block;
     overflow-x: auto;
   }

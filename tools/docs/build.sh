@@ -53,6 +53,12 @@ if [[ ! -s "$KFSW_DOCS_OUTPUT/html/index.html" ]]; then
 	exit 1
 fi
 
+# Use the rendered column headings as labels on narrow screens.
+cp docs/theme/kfsw-tables.js "$KFSW_DOCS_OUTPUT/html/"
+while IFS= read -r -d '' page; do
+	sed -i 's#</body>#<script src="kfsw-tables.js"></script>\n</body>#' "$page"
+done < <(grep -lZ 'class="markdownTable"' "$KFSW_DOCS_OUTPUT"/html/*.html || true)
+
 # The reader's browser draws the diagrams. KFSW_MERMAID_JS names a local copy
 # of mermaid.min.js for a manual read offline; otherwise the pinned release is
 # fetched, and a reader without a network sees the diagram source instead.
