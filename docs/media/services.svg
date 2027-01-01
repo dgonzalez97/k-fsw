@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1300" viewBox="0 0 1120 1300" font-family="Arial, Helvetica, sans-serif" font-size="27">
+<title>K-FSW Service overview</title>
+<rect y="0" width="1120" height="76" fill="#294c69"/>
+<text x="28" y="47" font-weight="bold" fill="#ffffff">Service</text>
+<text x="356" y="47" font-weight="bold" fill="#ffffff">What it does</text>
+<rect y="76" width="1120" height="148" fill="#ffffff"/>
+<text x="28" y="141" font-weight="bold" fill="#165d70">Firmware update</text>
+<text x="28" y="177" font-weight="bold" fill="#165d70">(FWU)</text>
+<text x="356" y="123" font-weight="normal" fill="#243746">Upload a signed image over FTP or FWU lite. On the</text>
+<text x="356" y="159" font-weight="normal" fill="#243746">NUCLEO-L496ZG swap profile, MCUboot rolls back an</text>
+<text x="356" y="195" font-weight="normal" fill="#243746">unconfirmed trial at the next reset.</text>
+<rect y="224" width="1120" height="148" fill="#f0f6f8"/>
+<text x="28" y="307" font-weight="bold" fill="#165d70">Golden recovery</text>
+<text x="356" y="271" font-weight="normal" fill="#243746">On the L496, Golden boots with its own routes if</text>
+<text x="356" y="307" font-weight="normal" fill="#243746">the primary image is invalid or a confirmed image</text>
+<text x="356" y="343" font-weight="normal" fill="#243746">runs out of boot attempts.</text>
+<rect y="372" width="1120" height="148" fill="#ffffff"/>
+<text x="28" y="437" font-weight="bold" fill="#165d70">Health and</text>
+<text x="28" y="473" font-weight="bold" fill="#165d70">watchdogs</text>
+<text x="356" y="419" font-weight="normal" fill="#243746">A missed deadline stops hardware watchdog</text>
+<text x="356" y="455" font-weight="normal" fill="#243746">feeds. The ground watchdog tracks a separate</text>
+<text x="356" y="491" font-weight="normal" fill="#243746">feed from mission control.</text>
+<rect y="520" width="1120" height="148" fill="#f0f6f8"/>
+<text x="28" y="603" font-weight="bold" fill="#165d70">Parameters</text>
+<text x="356" y="567" font-weight="normal" fill="#243746">Read and change settings locally or over CSP.</text>
+<text x="356" y="603" font-weight="normal" fill="#243746">Save selected values and compare them with</text>
+<text x="356" y="639" font-weight="normal" fill="#243746">flash using param verify.</text>
+<rect y="668" width="1120" height="112" fill="#ffffff"/>
+<text x="28" y="715" font-weight="bold" fill="#165d70">Commands and</text>
+<text x="28" y="751" font-weight="bold" fill="#165d70">procedures</text>
+<text x="356" y="715" font-weight="normal" fill="#243746">Send a command, schedule it for a pass or</text>
+<text x="356" y="751" font-weight="normal" fill="#243746">run a stored procedure.</text>
+<rect y="780" width="1120" height="112" fill="#f0f6f8"/>
+<text x="28" y="845" font-weight="bold" fill="#165d70">Housekeeping</text>
+<text x="356" y="827" font-weight="normal" fill="#243746">Collect parameters in reports, store them on board</text>
+<text x="356" y="863" font-weight="normal" fill="#243746">and send them to the ground for decoding in Yamcs.</text>
+<rect y="892" width="1120" height="112" fill="#ffffff"/>
+<text x="28" y="939" font-weight="bold" fill="#165d70">Events, logs and</text>
+<text x="28" y="975" font-weight="bold" fill="#165d70">limits</text>
+<text x="356" y="939" font-weight="normal" fill="#243746">Record events and run a command when a value</text>
+<text x="356" y="975" font-weight="normal" fill="#243746">stays outside its limits.</text>
+<rect y="1004" width="1120" height="112" fill="#f0f6f8"/>
+<text x="28" y="1069" font-weight="bold" fill="#165d70">File transfer</text>
+<text x="356" y="1051" font-weight="normal" fill="#243746">Resume interrupted transfers and verify the length</text>
+<text x="356" y="1087" font-weight="normal" fill="#243746">and CRC32 before replacing a file.</text>
+<rect y="1116" width="1120" height="184" fill="#ffffff"/>
+<text x="28" y="1217" font-weight="bold" fill="#165d70">Communications</text>
+<text x="356" y="1163" font-weight="normal" fill="#243746">Route CubeSat Space Protocol (CSP) packets</text>
+<text x="356" y="1199" font-weight="normal" fill="#243746">over CAN or UART/KISS. With the boot store</text>
+<text x="356" y="1235" font-weight="normal" fill="#243746">enabled, try a route for one boot and</text>
+<text x="356" y="1271" font-weight="normal" fill="#243746">confirm it from the ground.</text>
+</svg>

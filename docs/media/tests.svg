@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="596" viewBox="0 0 1120 596" font-family="Arial, Helvetica, sans-serif" font-size="27">
+<title>K-FSW Test overview</title>
+<rect y="0" width="1120" height="76" fill="#294c69"/>
+<text x="28" y="47" font-weight="bold" fill="#ffffff">Test</text>
+<text x="356" y="47" font-weight="bold" fill="#ffffff">What it checks</text>
+<rect y="76" width="1120" height="184" fill="#ffffff"/>
+<text x="28" y="177" font-weight="bold" fill="#165d70">Unit tests</text>
+<text x="356" y="123" font-weight="normal" fill="#243746">Zephyr&#x27;s Twister checks how each component</text>
+<text x="356" y="159" font-weight="normal" fill="#243746">handles normal inputs and faults such as</text>
+<text x="356" y="195" font-weight="normal" fill="#243746">interrupted flash writes. Line, function and</text>
+<text x="356" y="231" font-weight="normal" fill="#243746">branch coverage on main.</text>
+<rect y="260" width="1120" height="112" fill="#f0f6f8"/>
+<text x="28" y="325" font-weight="bold" fill="#165d70">Integration tests</text>
+<text x="356" y="307" font-weight="normal" fill="#243746">Linux nodes exchange CSP messages to test routing,</text>
+<text x="356" y="343" font-weight="normal" fill="#243746">file transfers, saved settings and restarts.</text>
+<rect y="372" width="1120" height="112" fill="#ffffff"/>
+<text x="28" y="437" font-weight="bold" fill="#165d70">Robot Framework</text>
+<text x="356" y="419" font-weight="normal" fill="#243746">Operator scenarios run commands and check terminal</text>
+<text x="356" y="455" font-weight="normal" fill="#243746">replies, counters and state changes.</text>
+<rect y="484" width="1120" height="112" fill="#f0f6f8"/>
+<text x="28" y="531" font-weight="bold" fill="#165d70">Hardware in the</text>
+<text x="28" y="567" font-weight="bold" fill="#165d70">loop (HIL)</text>
+<text x="356" y="531" font-weight="normal" fill="#243746">Tests on real boards check wiring, link</text>
+<text x="356" y="567" font-weight="normal" fill="#243746">timing, resets and recovery.</text>
+</svg>

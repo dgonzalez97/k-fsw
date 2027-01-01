@@ -22,30 +22,30 @@ and platform support used by the application.
 
 ## Services
 
-| Service | What it does |
-| --- | --- |
-| [Firmware update (FWU)](docs/fwu/README.md#an-update-from-the-ground) | Upload a signed image over FTP or FWU lite. On the NUCLEO-L496ZG swap profile, MCUboot rolls back a trial if the node resets before confirmation. |
-| [Golden recovery](docs/communications/index.md#golden-recovery-routes) | On the L496, Golden can boot if the primary image is invalid or a confirmed image exhausts its boot budget. Golden keeps its own recovery routes. |
-| [Health and watchdogs](docs/services/health-guide.md) | Health stops feeding the hardware watchdog if a component misses its deadline. The [ground watchdog](docs/services/index.md#ground-watchdog) expects a separate feed from mission control. |
-| [Parameters](docs/services/index.md#parameters) | Read and change settings locally or over CSP. Validate writes, save selected values and check them against flash with `param verify`. |
-| [Commands and procedures](docs/services/index.md#file-based-operations) | Run a command from the ground, schedule it for a pass or execute a stored procedure. |
-| [Housekeeping](docs/services/index.md#housekeeping) | Sample groups of parameters together, store reports and send them to the ground for decoding in Yamcs. |
-| [Events, logs and limits](docs/architecture/fault-recovery.md) | Record what happened and trigger a mission-defined command when a value stays outside its limits. |
-| [File transfer](docs/services/index.md#file-transfer) | Upload, download and resume transfers. Check the length and CRC32 before replacing a file. |
-| [Communications](docs/communications/index.md) | Route CubeSat Space Protocol (CSP) packets over CAN and UART/KISS. With the boot store enabled, try a route change for one boot and confirm it from the ground. |
+| Service | What it does · [Large print](docs/media/services.svg) |
+| :--- | :--- |
+| **[Firmware update (FWU)](docs/fwu/README.md#an-update-from-the-ground)** | Upload a signed image over FTP or FWU lite. On the NUCLEO-L496ZG swap profile, MCUboot rolls back an unconfirmed trial at the next reset. |
+| **[Golden recovery](docs/communications/index.md#golden-recovery-routes)** | On the L496, Golden boots with its own routes if the primary image is invalid or a confirmed image runs out of boot attempts. |
+| **[Health and watchdogs](docs/services/health-guide.md)** | A missed deadline stops hardware watchdog feeds. The [ground watchdog](docs/services/index.md#ground-watchdog) tracks a separate feed from mission control. |
+| **[Parameters](docs/services/index.md#parameters)** | Read and change settings locally or over CSP. Save selected values and compare them with flash using `param verify`. |
+| **[Commands and procedures](docs/services/index.md#file-based-operations)** | Send a command, schedule it for a pass or run a stored procedure. |
+| **[Housekeeping](docs/services/index.md#housekeeping)** | Collect parameters in reports, store them on board and send them to the ground for decoding in Yamcs. |
+| **[Events, logs and limits](docs/architecture/fault-recovery.md)** | Record events and run a command when a value stays outside its limits. |
+| **[File transfer](docs/services/index.md#file-transfer)** | Resume interrupted transfers and verify the length and CRC32 before replacing a file. |
+| **[Communications](docs/communications/index.md)** | Route CubeSat Space Protocol (CSP) packets over CAN or UART/KISS. With the boot store enabled, try a route for one boot and confirm it from the ground. |
 
 ## Modules
 
 A module owns a device or subsystem, its state, commands, parameters and
 tests. Select it in Kconfig and describe its wiring in devicetree.
 
-| Module | What it provides |
-| --- | --- |
-| [GPIO](https://github.com/dgonzalez97/kfsw-modules/tree/develop/button-test) | Debounced input events, press counts and control of three digital outputs |
-| [Temperature](https://github.com/dgonzalez97/kfsw-modules/tree/develop/temperature-sensor-example) | MCU die temperature, sample validity and read failure counts |
-| [Gpredict](https://github.com/dgonzalez97/kfsw-modules/tree/develop/gpredict) | Spacecraft profiles, pass state and antenna pointing angles |
-| [UHF radio](https://github.com/dgonzalez97/kfsw-modules/tree/develop/radio-uhf) | Holybro SiK radio configuration and status over a serial link |
-| **GNU Radio** (proposed) | A ground module could pass frames between a software-defined radio flowgraph and a K-FSW ground node. |
+| Module | What it provides · [Large print](docs/media/modules.svg) |
+| :--- | :--- |
+| **[GPIO](https://github.com/dgonzalez97/kfsw-modules/tree/develop/button-test)** | Debounced input events, press counts and control of three digital outputs. |
+| **[Temperature](https://github.com/dgonzalez97/kfsw-modules/tree/develop/temperature-sensor-example)** | MCU temperature, sample validity and read failure counts. |
+| **[Gpredict](https://github.com/dgonzalez97/kfsw-modules/tree/develop/gpredict)** | Spacecraft profiles, pass status and antenna pointing angles. |
+| **[UHF radio](https://github.com/dgonzalez97/kfsw-modules/tree/develop/radio-uhf)** | Configuration and status of a Holybro SiK radio over a serial link. |
+| **GNU Radio** (proposed) | A K-FSW ground node could exchange frames with a GNU Radio flowgraph for a software-defined radio. |
 
 You could add a **power controller** that reports bus current and switches
 loads, a **payload camera** that schedules exposures and stores images, or
@@ -94,12 +94,12 @@ values.
 
 ## Test your whole flight environment
 
-| Test | What it checks |
-| --- | --- |
-| Unit tests | Zephyr's Twister checks individual components in normal operation and during faults such as interrupted flash writes. [View line, function and branch coverage on `main`](https://dgonzalez97.github.io/k-fsw/main/coverage/index.html). |
-| Integration tests | Linux nodes exchange real CSP messages and exercise routing, file transfers, saved settings and restarts. |
-| [Robot Framework](tests/README.md#robot-framework) | Repeatable operator scenarios drive terminals and check replies, counters and state changes across a sequence of commands. |
-| [Hardware in the loop (HIL)](docs/testing/index.md#bench-tests) | Bench scenarios run against actual boards, probes and links to check wiring, timing, resets and recovery. |
+| Test | What it checks · [Large print](docs/media/tests.svg) |
+| :--- | :--- |
+| **Unit tests** | Zephyr's Twister checks how each component handles normal inputs and faults such as interrupted flash writes. [Line, function and branch coverage on `main`](https://dgonzalez97.github.io/k-fsw/main/coverage/index.html). |
+| **Integration tests** | Linux nodes exchange CSP messages to test routing, file transfers, saved settings and restarts. |
+| **[Robot Framework](tests/README.md#robot-framework)** | Operator scenarios run commands and check terminal replies, counters and state changes. |
+| **[Hardware in the loop (HIL)](docs/testing/index.md#bench-tests)** | Tests on real boards check wiring, link timing, resets and recovery. |
 
 Preview the stages, then run the [software suite](docs/testing/index.md)
 from the workspace root. Neither command accesses a board.

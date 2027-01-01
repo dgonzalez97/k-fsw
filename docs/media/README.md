@@ -1,4 +1,11 @@
-# Terminal demos
+# README tables and terminal demos
+
+The [services](services.svg), [modules](modules.svg) and [tests](tests.svg)
+tables are large-print copies of the [project README](../../README.md).
+After editing a table in the README, run `python3 tools/docs/readme-tables.py`
+from the repository root to regenerate the SVGs.
+
+## Terminal recordings
 
 These short excerpts use the light and dark terminal colours from
 [kfsw.space](https://kfsw.space/). The commands and results are condensed

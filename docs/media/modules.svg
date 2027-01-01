@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="636" viewBox="0 0 1120 636" font-family="Arial, Helvetica, sans-serif" font-size="27">
+<title>K-FSW Module overview</title>
+<rect y="0" width="1120" height="76" fill="#294c69"/>
+<text x="28" y="47" font-weight="bold" fill="#ffffff">Module</text>
+<text x="356" y="47" font-weight="bold" fill="#ffffff">What it provides</text>
+<rect y="76" width="1120" height="112" fill="#ffffff"/>
+<text x="28" y="141" font-weight="bold" fill="#165d70">GPIO</text>
+<text x="356" y="123" font-weight="normal" fill="#243746">Debounced input events, press counts and control</text>
+<text x="356" y="159" font-weight="normal" fill="#243746">of three digital outputs.</text>
+<rect y="188" width="1120" height="112" fill="#f0f6f8"/>
+<text x="28" y="253" font-weight="bold" fill="#165d70">Temperature</text>
+<text x="356" y="235" font-weight="normal" fill="#243746">MCU temperature, sample validity and</text>
+<text x="356" y="271" font-weight="normal" fill="#243746">read failure counts.</text>
+<rect y="300" width="1120" height="112" fill="#ffffff"/>
+<text x="28" y="365" font-weight="bold" fill="#165d70">Gpredict</text>
+<text x="356" y="347" font-weight="normal" fill="#243746">Spacecraft profiles, pass status and</text>
+<text x="356" y="383" font-weight="normal" fill="#243746">antenna pointing angles.</text>
+<rect y="412" width="1120" height="112" fill="#f0f6f8"/>
+<text x="28" y="477" font-weight="bold" fill="#165d70">UHF radio</text>
+<text x="356" y="459" font-weight="normal" fill="#243746">Configuration and status of a Holybro SiK</text>
+<text x="356" y="495" font-weight="normal" fill="#243746">radio over a serial link.</text>
+<rect y="524" width="1120" height="112" fill="#ffffff"/>
+<text x="28" y="571" font-weight="bold" fill="#165d70">GNU Radio</text>
+<text x="28" y="607" font-weight="bold" fill="#165d70">(proposed)</text>
+<text x="356" y="571" font-weight="normal" fill="#243746">A K-FSW ground node could exchange frames with a</text>
+<text x="356" y="607" font-weight="normal" fill="#243746">GNU Radio flowgraph for a software-defined radio.</text>
+</svg>
