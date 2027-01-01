@@ -1,7 +1,8 @@
 # Project status {#project_status}
 
-Linux and NUCLEO-L496ZG are the reference targets. FRDM-K64F and Pico W
-have shell bring-up support.
+Linux and NUCLEO-L496ZG are the reference targets. FRDM-K64F is shell-only
+until tag 2.0. Pico W builds the core services; the only run on the board
+is USB shell bring-up.
 
 ## Recorded status
 
@@ -14,7 +15,7 @@ under `tests/hil/`; use @ref testing to find the relevant fixture.
 | Holybro | Bidirectional CSP, remote parameters, file round trips | No RF range or endurance qualification |
 | Radio encryption | Native peers: AES-256-GCM, key changes, plaintext refusal, replay rejection | Encrypted Holybro acceptance pending |
 | Firmware update | `db64963`: radio upload, boot, and confirmation | Signature checked by MCUboot |
-| Recovery image | `bc6bf7c`: installed on command over the console, swapped in by the bootloader, and reachable over CAN with the recovery parameter set | The automatic path needs an image that boots unconfirmed repeatedly, which a working revert prevents, so it is unproven on the bench |
+| Recovery image | `bc6bf7c`: installed on command over the console, selected in place at the golden address by the boot hook, and reachable over CAN with the recovery parameter set | The automatic path needs an image that boots unconfirmed repeatedly, which a working revert prevents, so it is unproven on the bench |
 | CAN firmware update | `e21233f`: FTP and FWU lite uploads, both slot readbacks, a trial reverted without confirmation, then confirmed and rebooted | NUCLEO at 500 kbit/s; the acceptance leaves the board on the candidate, so the baseline is reinstalled between runs |
 | Housekeeping | `54ac87f`: collection, radio retrieval, and Yamcs archive | Measurements cover one report and bench |
 | Watchdog and health | Reset after starving the watchdog; runs with healthy and overdue components | STM32 watchdog cannot be disarmed once started |
@@ -22,7 +23,8 @@ under `tests/hil/`; use @ref testing to find the relevant fixture.
 | Reset diagnostics | `e21233f`: the note says the reset was commanded and carries the previous uptime, the restart is counted, and the retained log ring continues its numbering with records from before the reset still readable | A power cycle clears RAM, so nothing is retained across one |
 | Procedures | `e21233f` on the hosted target: `on-error` continue and stop, the `if-event` skip guard, `wait`, `stop` cancelling a wait, a missing procedure refused, and the line counters | Not yet run on a board |
 | Button and LEDs | Debounce, press counts, and observed LED operation | Optional profile |
-| FRDM-K64F / Pico W | Boot and shell commands | Services disabled in bring-up profiles |
+| FRDM-K64F | Boot and shell commands | Services disabled in the bring-up profile until tag 2.0 |
+| Pico W | USB shell bring-up on the board | The image builds core services; service HIL has not been run |
 
 ## Flash and RAM budget
 
@@ -33,23 +35,39 @@ that is meant to move them.
 
 | Section | Bytes |
 | --- | --- |
-| `text` | 183,908 |
-| `rodata` | 73,196 |
-| `datas` | 2,254 |
-| `bss` | 77,821 |
-| `noinit` | 155,156 |
+| `text` | 200,268 |
+| `rodata` | 79,712 |
+| `datas` | 2,282 |
+| `bss` | 83,212 |
+| `noinit` | 157,688 |
 
-That is 264,572 bytes of the 983,040-byte flash region, 26.9 per cent, and
-236,308 bytes of the 327,680-byte RAM, 72.1 per cent. Measured on `716e8b5`.
-The figure is the plain image; a signed image under MCUboot is measured against
-its slot instead, which is a different denominator and a different number.
+`size -A` on `build/nucleo_l496zg/zephyr/zephyr.elf`, 15 December 2026.
+`k-fsw` was `9a184cd`. The Zephyr tree also had uncommitted edits in
+`subsys/kvss/zms/zms.c` and `subsys/shell/shell.c`, so this is not a clean
+upstream build. `readelf -lW` loads 284,176 bytes of the 983,040-byte flash
+region, 28.9 per cent, and 244,216 bytes of RAM (`0xce8` + `0x3ad10`).
+That RAM figure is 74.5 per cent of the 327,680-byte part total, and 93.2 per
+cent of the 256 KiB region that ends at `__kernel_ram_end` (`0x20040000`).
+`_image_ram_end` is `0x2003b9f8`, so 17,928 bytes (`0x4608`) remain there.
+The link map names a second region at `0x10000000` (64 KiB) and places nothing
+in that output section. The board overlay still puts a 32 KiB ram disk
+(`/kfsw/tmp`, formatted at every boot) in that region at runtime, and neither
+percentage includes it. Do not read 74.5 per cent as spare room for a payload
+task.
+
+The previous table, commit `716e8b5`, was `text` 183,908, `rodata`
+73,196, flash 264,572 bytes (26.9 per cent) and RAM 236,308 bytes (72.1 per
+cent). The figure is the plain image; a signed image under MCUboot is measured
+against its slot instead, which is a different denominator and a different
+number.
 
 The September size work took `text` down to 138,628 bytes. Composing the
 diagnostics layer, meaning last words, the retained log ring, the hardware
-watchdog and health, spent 8,860 of that back. Everything added since has spent
-the rest: `text` is 45,280 bytes above that September figure.
+watchdog and health, spent 8,860 of that back. This image is 61,640 bytes of
+`text` above that September figure.
 
-Levers, each measured on its own against that image:
+Levers, each measured on its own against the `716e8b5` image, not repeated
+on the 15 December elf:
 
 | Lever | Bytes of `text` | State |
 | --- | --- | --- |
