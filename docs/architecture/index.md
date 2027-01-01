@@ -283,7 +283,6 @@ doesn't change monotonic deadlines.
 - @ref warm_roles_tests describes the cooperative A/B software fixtures and
   configurable watchdog window schedule.
 - @ref persistence shows what is kept in flash and who owns it.
-- @ref cfs_concept_map maps K-FSW to cFS.
 - @ref services covers the services, storage and parameter formats.
 - @ref communications covers packet flow, interfaces and routes.
 - @ref development covers changing a dependency and its manifest pin.

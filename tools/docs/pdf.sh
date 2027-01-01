@@ -44,7 +44,6 @@ manual_sources=(
 	"$KFSW_REPO_DIR/docs/architecture/data-flow.md"
 	"$KFSW_REPO_DIR/docs/architecture/fault-recovery.md"
 	"$KFSW_REPO_DIR/docs/architecture/persistence.md"
-	"$KFSW_REPO_DIR/docs/architecture/cfs-concept-map.md"
 	"$KFSW_REPO_DIR/docs/zephyr/index.md"
 	"$KFSW_REPO_DIR/docs/communications/index.md"
 	"$KFSW_REPO_DIR/docs/services/index.md"
