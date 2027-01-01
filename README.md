@@ -13,7 +13,12 @@ and ground stations.** Choose the services each node needs, then add the
 modules for your hardware. The same code runs on Linux, so you can send
 commands, collect telemetry and rehearse recovery before the first board arrives.
 
-[Get started](docs/getting-started/index.md) · [Try it on Linux](#kfsw-on-linux) · [Command reference](docs/commands/index.md) · [Tested configurations](docs/status/index.md) · [Interactive demo](https://kfsw.space/)
+[Get started](docs/getting-started/index.md) · [Try it on Linux](#kfsw-on-linux) · [Command reference](docs/commands/index.md) · [Tested configurations](docs/status/index.md) · [Webpage](https://kfsw.space/)
+
+The [west manifest](west.yml) pins the modules, services, communications
+and platform support used by the application.
+
+![K-FSW combines modules, services, communications and platform support on Zephyr.](docs/media/layout.svg)
 
 ## Services
 
@@ -32,11 +37,7 @@ commands, collect telemetry and rehearse recovery before the first board arrives
 ## Modules
 
 A module owns a device or subsystem, its state, commands, parameters and
-tests. Select it in Kconfig and describe its wiring in devicetree. The
-[west manifest](west.yml) pins the modules, services, communications and
-platform support used by the application.
-
-![K-FSW combines modules, services, communications and platform support on Zephyr.](docs/media/layout.svg)
+tests. Select it in Kconfig and describe its wiring in devicetree.
 
 | Module | What it provides |
 | --- | --- |
@@ -71,33 +72,13 @@ Omit `-flash_in_ram` to keep simulated flash between runs.
 
 ### Talk to a second node
 
-With `socat` installed, start two Linux nodes connected by a local KISS
-link. This command builds the test images and opens node 1's terminal.
-
-```bash
-./k-fsw/tests/csp-smoke.sh --terminal
-```
-
-After `KFSW CSP TERMINAL: READY`, ask node 2 to identify itself.
-
-```text
-csp ping 2
-csp ident 2
-status 2
-param whichtables 2
-```
-
-`csp ident 2` shows the node address, hostname, model and firmware revision.
-It requests the clock separately. The identity reply has limited space for
-the revision. Use `status 2` for uptime, storage state and individual
-repository revisions. Press Ctrl-D to close the two-node session.
+![With socat installed, run ./k-fsw/tests/csp-smoke.sh --terminal. Node 1 runs csp ping 2, csp ident 2, status 2 and param whichtables 2 over KISS. Press Ctrl-D to exit.](docs/media/two-linux-nodes.gif)
 
 ### Inspect packets in Wireshark
 
-The [CSP 2 dissector](https://github.com/dgonzalez97/kfsw-csp-tools/blob/9cabc2f6eccc07dd5f81299daa04da2b3efbe79a/README.md#wireshark-dissector)
-decodes captures from `csp-kiss dump`. In this Linux capture, packets 1–2
-are the ping, 3–4 identify node 2 and 5–6 read its clock. Select packet 4
-to see the source and destination ports and the hostname in the reply.
+Use the [CSP dissectors](https://github.com/dgonzalez97/kfsw-csp-tools/blob/9cabc2f6eccc07dd5f81299daa04da2b3efbe79a/README.md#wireshark-dissector)
+to inspect live or recorded CSP 2 traffic over KISS and open CSP 1 captures
+from CAN or ZMQ.
 
 ![Wireshark decodes the identity reply from node 2 to node 1, with kfsw-2 visible in the payload.](docs/media/wireshark-csp2.png)
 
@@ -115,7 +96,7 @@ values.
 
 | Test | What it checks |
 | --- | --- |
-| Unit tests | Zephyr's Twister runs individual components against normal inputs and failures such as interrupted flash writes. |
+| Unit tests | Zephyr's Twister checks individual components in normal operation and during faults such as interrupted flash writes. [View line, function and branch coverage on `main`](https://dgonzalez97.github.io/k-fsw/main/coverage/index.html). |
 | Integration tests | Linux nodes exchange real CSP messages and exercise routing, file transfers, saved settings and restarts. |
 | [Robot Framework](tests/README.md#robot-framework) | Repeatable operator scenarios drive terminals and check replies, counters and state changes across a sequence of commands. |
 | [Hardware in the loop (HIL)](docs/testing/index.md#bench-tests) | Bench scenarios run against actual boards, probes and links to check wiring, timing, resets and recovery. |
