@@ -185,8 +185,8 @@ A receipt and cache cannot attest the provenance of arbitrary supplied files.
 Rebuild when their origin is uncertain. Same-host comparisons do not establish
 cross-machine reproducibility; compilers, binutils, libraries and build tools
 must also match. Signed images, MCUboot, map files and other ELF files are
-outside the comparison. B085's `tools/release.py` owns signing policy, signature
-verification and signed-release evidence. M1 does not replace that gate.
+outside the comparison. Use `tools/release.py` to enforce signing policy,
+verify signatures and assemble the signed release bundle.
 
 The `Release manifest` workflow builds, collects, performs a fresh verification,
 and uploads the manifest and diagnostics on `develop` and manual runs. Collection

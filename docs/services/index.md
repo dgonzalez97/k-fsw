@@ -1204,7 +1204,7 @@ writes <path>.part               <- DATA (next offset)
 The receiving side always writes `<path>.part`, syncs it, checks it and renames
 it. An existing file is left alone until the rename.
 
-### Ranges, pacing and status (B071)
+### Ranges, pacing and status
 
 `ftp get <node> <remote> <local> [gap_ms [offset length]]` downloads a
 whole file with an optional inter-block gap, or exactly `length` bytes starting
@@ -1284,9 +1284,9 @@ original requests on old servers when no options are requested. An old server's
 codec rejects opcodes above 17 and replies GET_RESULT/UNSUPPORTED with request
 ID zero. Extended requests and status recognize that refusal and return
 `-ENOTSUP`, with no retry or fallback that could silently ignore a range or
-pacing constraint. Tests cover both mixed-version wire directions using the
-frozen pre-B071 codec and scripted transport; they do not simulate two live CSP
-routers.
+pacing constraint. The compatibility tests pair the original codec with
+the current one in both directions over a scripted transport. They run
+without live CSP routers.
 
 ### Resuming a transfer
 
@@ -1918,9 +1918,9 @@ good. The system workqueue is the internal component `sys_workq` (health
 slot 4): a short work item, period 250 ms and deadline 3000 ms. Callers
 cannot report or unregister it. Stage budgets, the queue period and
 deadline, the takeover limit and the priority order are provisional
-implementation defaults, not measured limits. Final numbers come from
-characterisation (`CONFIG_KFSW_HEALTH_TIMING`, `health timing` and
-`tools/startup-supervision-timing.py`) and owner approval. Host captures
+defaults. Before approving them for flight, measure startup with
+`CONFIG_KFSW_HEALTH_TIMING`, `health timing` and
+`tools/startup-supervision-timing.py`. Host captures
 do not measure MCU flash latency or physical watchdog bounds; those need
 HIL. Queue diagnosis is at most Dq + P + J and the reset at most Dq + P +
 J + Tmax; stage diagnosis is at most the budget plus P + J. @ref health-guide
@@ -2065,7 +2065,7 @@ report of the same class, an explicit RAM clear, or reset. Committed journal
 evidence survives routine rotation and reopen until superseded in its class.
 
 The three `*_EVIDENCE_DEPTH` defaults of four and the one-slot reset and
-lastwords reservations are **PROVISIONAL B067 sizes**. Ordinary capacities are
+lastwords reservations are provisional. Ordinary capacities are
 unchanged even at their minimum settings. This adds six event records, six
 journal queue records, six journal metadata entries and six log records at the
 defaults. The existing journal pending record and writer are reused. The Pico W

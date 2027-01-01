@@ -64,8 +64,7 @@ Never use `[BACKLOG]`. Capitalise the first word of the description. Keep the
 subject under about 72 characters, with no trailing period.
 
 Use a body when the reason or evidence needs explanation, wrapped at 72
-characters. Put backlog card IDs such as `B204` or `item-57` in the body,
-not in the subject.
+characters. Keep issue references in the commit body.
 
 Make one commit per coherent change; related fixes in the same area go in the
 same commit.
@@ -432,13 +431,12 @@ HIL requires a separate authorized bench session and both CAN and KISS evidence.
 
 ## Release evidence
 
-M1's unsigned release manifest uses `tools/release/build.sh`,
+The unsigned release manifest uses `tools/release/build.sh`,
 `tools/release/manifest.py` and `tools/release/verify.sh`; see @ref testing for
 the commands and comparison limits. It compares raw MCU payloads and an
 explicitly normalized Linux executable across fresh builds.
 
-B085's `tools/release.py` owns the signed-release evidence bundle and signing
-checks. Both paths share source validation, exact Zephyr patch validation,
+`tools/release.py` checks signatures and produces the signed release bundle.
+Both paths share source validation, exact Zephyr patch validation,
 configuration hashing and the requirement registry under
-`tests/requirements/release`. M1 adds no second signing policy or physical
-acceptance result.
+`tests/requirements/release`. Record bench results separately.

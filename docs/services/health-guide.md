@@ -61,9 +61,8 @@ Phases are `none`, then `startup`, then `runtime`. A startup failure moves
 to `failed` and stays there.
 
 The stage budgets, the queue period and deadline, the takeover limit, the
-supervisor priority and the main-thread priority are provisional
-implementation defaults, not measured limits. Final values come from
-characterisation and owner approval, described below.
+supervisor priority and the main-thread priority are provisional. Measure
+them on the target board before approving the flight configuration.
 
 Stage IDs only move forward. A disabled stage may be skipped. A repeated or
 backward ID returns `-EPERM` and does not renew the current budget: the
@@ -208,7 +207,6 @@ That latch does not recover.
 
 ### Replacing the defaults
 
-Final budgets and deadlines come from characterisation and owner approval.
 Enable `CONFIG_KFSW_HEALTH_TIMING` (off in flight images; NUCLEO Golden
 forbids it), run `health timing`, and summarise the captures with
 `tools/startup-supervision-timing.py`. The command prints `@TIMING` lines

@@ -2,18 +2,17 @@
 
 [TOC]
 
-Design proposal, 2026-11-30. Use the existing CSP/KISS transport on UART4 for
-the SoM D peer link. B224 now has a pure cooperative role policy and fixed A/B
-software fixtures; see @ref warm_roles_tests.
-Physical memory handoff and low-power operation are not implemented.
-HIL: NOT RUN.
+The proposed SoM D peer link carries CSP over KISS on UART4. The
+@ref warm_roles_tests software tests exercise cooperative handoff between
+fixed A and B identities. Physical memory handoff and low-power operation
+are still unimplemented. The design has yet to run on hardware.
 
 ## What exists
 
 `kfsw-comms/src/uart.c` already creates independently named KISS interfaces
 from a `kfsw,csp-kiss-uarts` devicetree container. Each has its own receive
-context and counters. CSP routes choose the link. B223 removes a configured
-UART neighbour, not the transport or node-to-node communication.
+context and counters. CSP routes select the link without a fixed UART
+neighbour.
 `comms uart test [interface]` exchanges one private KISS frame and does not use a CSP route.
 `kfsw-comms/src/can.c` provides the other existing CSP transport.
 
@@ -115,8 +114,8 @@ Timeout cannot distinguish a failed core from a partition. In particular,
 B selecting itself cannot stop A executing or driving external ports.
 B reset while active can switch memory to a still-running A mid-write.
 Failing back to A does not prove B stopped its high-power workload. Therefore
-autonomous takeover is blocked on D-025's failure policy. Retain the owner's
-firmware-only warm policy; no new hardware interlock is authorised here.
+autonomous takeover requires a way to keep the other core from driving
+shared hardware. This design supports cooperative handoff only.
 Carrier force-A/force-B overrides and static external-port selectors must be
 detected or declared by the operator. Memory selection moves neither UART
 ports nor mission I/O. A failover claim must name which ports actually move.
@@ -133,7 +132,7 @@ TPS3430 with CWD unconnected and SET0=SET1=1 has a nominal 800–1600 ms
 window. Use the tolerance-safe bounds, 920–1360 ms [2]. A proposed WDI falling
 edge schedule is 1100 ms with at most 100 ms total interval error, including
 clock drift, wake and scheduling. That gives 1000–1200 ms, inside those
-bounds. This is an unmeasured budget requiring D-010 approval. Early wake or
+bounds. The timing budget still needs measurement and approval. Early wake or
 traffic must never feed early. Schedule from the last actual feed; do not
 send catch-up pulses. Bootloader, Golden, FWU and normal firmware must all
 meet the initial pulse deadline and preserve the window across handovers.
@@ -171,30 +170,34 @@ This fixture retains the NUCLEO console, internal storage and watchdog. It is
 not a SoM D target and enables no role policy, GPIO wake or shared memories.
 No dependency changes or manifest pin moves are required.
 
-Proposed backlog numbers B224–B227 follow the inspected backlog's B223.
-They must be reconciled into the private tracker before another allocation.
+### Checks before board integration
 
-| Item | Owner and acceptance | Owner question |
-| --- | --- | --- |
-| B224: role/heartbeat policy | `kfsw-services`: pure transition core with injected time and inputs, CSP adapter using existing comms; no hardware side effects in the policy. Tests for boot ordering, session changes, lost/duplicate messages, timeout without promotion, and every handoff interruption. | Approve cooperative-only transfer with suspect/safe on timeout, or specify an acceptable autonomous partition/fencing policy under D-025? Recommend cooperative-only first. |
-| B225: SoM D integration | `k-fsw` board/boot composition, `kfsw-platform` GPIO/PM and memory access mechanisms, `kfsw-comms` multi-CAN support. Gate every shared-memory client, boot hook and output; prove NOR busy/CS, PE1 mismatch and interrupted-write recovery. Add CAN1/CAN2 and external UART profiles under D-016. | How is immutable core identity provisioned, and which external ports must follow takeover under D-009? Recommend fixed A/B compositions and an explicit port matrix for the demonstrator. |
-| B226: external window watchdog | `kfsw-platform` mechanism, health policy in services, composition in `k-fsw`. Test window boundaries, first pulse, standby wake jitter and bootloader/application/FWU transitions. | Approve the 1100 ms / 100 ms budget under D-010, or supply a different measured budget/window? |
-| B227: observed fault acceptance | `k-fsw` HIL procedures after electrical review. Record build SHA, stable probe/serial IDs, current on both rails, clocks, wake latency, ownership and write integrity for each failed/reset core and link partition. | Close D-012 powered-off/back-feed exposure and D-024 supply/protection review before fault injection; resolve D-028 debug/external-cable restrictions. No first-power-up approval is implied. |
+- **Handoff.** Test the role policy in `kfsw-services` with both boot orders,
+  session changes, lost and duplicate heartbeats, and interruption at each
+  step. A timeout alone must never promote a core.
+- **Shared devices.** Define the immutable core identities and which ports
+  follow a transfer. Gate every shared-memory client, boot hook and output.
+  Test NOR busy and chip select, PE1 mismatch and interrupted writes. The
+  board needs CAN1, CAN2 and external UART profiles.
+- **Window watchdog.** Measure the first pulse and jitter after standby.
+  Verify the 1100 ms interval and 100 ms error budget through boot, normal
+  operation and updates.
+- **Fault tests.** Review back-feed, supply protection and cable and debugger
+  connections before applying faults. Record the build revision, probe and
+  serial IDs, current on both rails, clocks, wake latency, ownership and
+  write integrity for each reset and link partition.
 
 HIL must include `csp interfaces`, `csp routes`, `comms uart info`, bidirectional
 `csp ping <node>` and `comms uart test [interface]`, recording
 `tx/rx/txerr/rxerr/drop/frame`. Verify normal and Golden CAN and KISS separately.
 Test a dead peer, stuck heartbeat, missing wake acknowledgement, forced
-selection, B reset during a write and simultaneous boot. Host PTYs prove
-neither wire timing nor prevention of dual high-power operation. The build
-fixture is ready for software review; firmware activation and physical
-acceptance remain blocked on the questions above.
+selection, B reset during a write and simultaneous boot. Host PTYs cannot establish wire timing or rule out simultaneous high-power
+operation. Complete the board checks before enabling handoff in flight.
 
 ## Sources
 
-All URLs were read on 2026-11-30. Hardware contract inputs were the supplied
-SoM D redundancy and pin plans and open decisions D-010, D-012, D-016 and
-D-025, inspected on that date. Their open findings remain open.
+The design uses the SoM D redundancy and pin plans reviewed on 30 November
+2026. The references below were accessed on the same date.
 
 1. [ST STM32L496xx datasheet, DS11585 rev 20, October 2025](https://www.st.com/resource/en/datasheet/stm32l496vg.pdf).
 2. [TI TPS3430 datasheet, SBVS366A, October 2021, sections 6.6 and 7.3.3](https://www.ti.com/lit/ds/symlink/tps3430.pdf).

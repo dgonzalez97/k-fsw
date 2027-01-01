@@ -254,7 +254,8 @@ exceeds the byte interval. Board verification must measure this at the intended
 baud and concurrent system load. Native PTY compositions keep libcsp's polling
 backend and are unaffected by these interrupt-transport limits.
 
-All operational defaults below are **PROVISIONAL, pending owner approval**:
+These defaults are provisional. Measure them at the intended baud rate and
+load before approving them for a mission.
 
 | Kconfig suffix (`KFSW_CSP_UART_`) | Default | Meaning |
 | --- | --- | --- |

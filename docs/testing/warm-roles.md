@@ -1,6 +1,6 @@
 # Cooperative warm roles {#warm_roles_tests}
 
-B224 software fixture, 2026-11-30. `kfsw-services` owns the pure role policy,
+`kfsw-services` implements the cooperative role policy,
 wire encoding, watchdog window schedule and caller-polled CSP adapter. The
 fixture builds fixed A (node 2) and B (node 3) identities. B alone serializes
 cooperative handoff generations. A heartbeat timeout, changed established
@@ -12,8 +12,8 @@ This is a software demonstrator, including when built for NUCLEO. It has no
 shared-memory clients or mission outputs. Selection sense, quiescence, low
 clocks and storage recovery are simulated inputs. No ACTIVE_CORE drive, GPIO
 wake, Stop mode or TPS3430 PE0 feed is implemented. Full application storage
-and early recovery remain outside this fixture and must be gated in B225.
-HIL: NOT RUN.
+and early recovery still need access controls before integration. No
+hardware test has run.
 
 ## Configuration and protocol
 
@@ -62,10 +62,10 @@ libcsp/UART counters retain transport and queue-drop evidence. Counter values
 are not acknowledgements of delivery.
 
 `KFSW_WARM_PORT_FOLLOW_MASK` defaults to zero. No external port follows a
-transfer. Nonzero bit assignments and board actions need the owner's K-2 port
-list. The fixture reports the configured mask and drives no external ports.
+transfer. Define the K-2 port list and board actions before assigning any
+mask bits. The fixture reports the configured mask and drives no external ports.
 
-## B226 scheduling and mechanism boundary
+## Scheduling the external watchdog
 
 The existing platform watchdog uses a zero lower window and feeds at one
 third of the timeout. It has no external WDI edge or nonzero lower-window
@@ -136,13 +136,14 @@ Do not use the test for physical fault injection or power acceptance.
 
 ## Remaining board acceptance
 
-The owner still needs to list ports that follow ownership and approve their
-bit assignments. Final watchdog capacitor, measured wake/jitter budget,
-unique session provisioning and authorized command ingress remain open.
-Keep D-012 powered-off/back-feed, D-024 supply/protection, D-028 debug/external
-cables, brownout selection behavior, B reset during a write and prevention of
-dual high-power execution unresolved. The firmware-only cooperative policy
-adds no independent hardware fence.
+Before board testing, define which ports follow a handoff, their mask bits,
+how to provision unique sessions and which links may carry commands. Select
+the watchdog capacitor and measure wake latency and jitter.
+
+Review back-feed into an unpowered core, supply protection, external cables
+and debugger connections. Check the memory selector during brownout and
+during a reset of B in the middle of a write. The software policy alone
+cannot prevent both cores from running at high power.
 
 Normal and Golden board acceptance must record build SHA, board and stable
 probe/serial IDs, actual selection and power/current on both rails, clocks,
