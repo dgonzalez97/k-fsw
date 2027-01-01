@@ -144,50 +144,46 @@ changed `ground_wtd_timeout` lasts only until the next reset. To return to the
 same image, send `param set <node> boot_attempts_left 3 <pin>`, `csp reboot <node>
 <pin>` and then `gndwdt feed <node>`.
 
-Linux has no MCUboot and no
-automatic consumption.
+The Linux simulator runs without MCUboot and skips automatic boot counting.
 
-Table 32 reports `boot_golden_reason` (0 primary, 1 budget, 2 primary invalid,
-255 unavailable) and `boot_golden_entries` (saturating transition count; 65535
-also means unavailable). Evidence uses NVS ID 3, magic G, version 2, CRC32 and
-history fallback. B007's installation guard was removed with the application
-copy path. Its NVS ID 2 and parameter offset `0x3e` (`boot_golden_blocked`) are
-retired and reserved; existing guard records are ignored, never migrated into
-entry evidence. A blank entry history starts with zero entries and primary as
-the preceding image. PROVISIONAL parameter offsets are `0x3f` for reason and
-`0xb0` for entries; these do not overlap the revisions string.
+### Find out why Golden started
 
-A store open/read fault disables consumption and evidence writes for that boot
-and lets a valid primary run with the compiled budget. Empty or damaged budget
-history uses the compiled maximum; B204 still recovers the newest valid budget
-record. No mount failure formats the store. A failed write is logged; durable
-consumption cannot be guaranteed with faulty flash.
+Read `boot_golden_reason` in table 32. A value of 1 means the budget ran
+out. A value of 2 means the primary image was invalid. A value of 0 means
+no cause was recorded and 255 means the reason is unavailable.
 
-An invalid Golden falls back to a valid primary. If both images are invalid,
-MCUboot panics and its 30 s IWDG resets it without writing the early store.
-By default neither the application nor the hook writes Golden. B020 adds
-`CONFIG_KFSW_GOLDEN_UPDATE` (default n): confirmed flight, with no pending swap,
-may accept an explicit ground replacement that quotes the node PIN.
-Golden itself cannot contain this writer. Stage in slot1 and verify the full
-signature, partition bound and Golden-linked reset vector before any erase.
-The FWU lock protects staging until copying completes. The header is written
-last and the destination is validated again; the flight slot stays untouched.
+`boot_golden_entries` counts transitions from flight to Golden. Rebooting
+Golden leaves the count unchanged. A blank history starts at zero and
+assumes flight was running. The maximum value, 65535, also indicates an
+unavailable count. The provisional offsets are `0x3f` for the reason and
+`0xb0` for the count.
 
-The erase-to-header-commit interval is a non-atomic recovery window: power loss
-can leave Golden invalid. The B002 hook then retains valid flight, even at zero
-budget. Golden protection is lost until ground completes a fresh replacement;
-a concurrent later failure of flight cannot be recovered through invalid Golden.
-The hook tests cover erased Golden, partial header and rejected signature with
-valid flight. Accepted/completed/failed events and since-boot attempt/outcome
-parameters in table 30 expose replacement evidence; @ref firmware_update gives
-the protocol and offsets.
+NVS record 3 stores the entry history with magic `G`, version 2 and CRC32.
+The loader falls back to the newest valid record. The retired installation
+guard's NVS ID 2 and `boot_golden_blocked` offset `0x3e` remain reserved.
+The loader ignores existing guard records.
 
-Owner decision 2026-12-05 resolves B019 with B020: MCUboot software and hardware
-downgrade prevention remain OFF. Golden update requires signature validation,
-without a version or security-counter downgrade guard.
-Provision the newly linked Golden before deploying this MCUboot: an old Golden
-linked for slot0 is rejected by the reset-vector check. @ref firmware_update
-has operator commands and the hardware acceptance contract.
+### If the boot store or an image fails
+
+An empty budget history or one with no valid record gives the node its
+compiled maximum. If MCUboot cannot open or read the store, a valid
+primary can run with the compiled budget. Counting and writes stop for
+that boot. A mount failure never formats the store. A failed write is
+logged and can leave the previous count in flash.
+
+If Golden fails validation, MCUboot starts a valid primary even at zero
+attempts. If both images fail, MCUboot panics and the independent watchdog
+resets it after 30 seconds. The boot store stays untouched.
+
+Provision Golden at its own link address before deploying MCUboot. An
+older recovery image linked for slot 0 fails the reset-vector check.
+MCUboot requires a valid signature but allows a signed older version.
+
+Only a confirmed flight build with `CONFIG_KFSW_GOLDEN_UPDATE=y` can
+replace Golden. A power cut during the copy can leave Golden unusable.
+Check the result in table 30 and replace a damaged image while flight
+still works. See @ref firmware_update for the command sequence, preconditions
+and recovery checks.
 
 The persistent journal (`KFSW_JOURNAL`) keeps boot reports and events of
 warning severity and above in flash, and the trial diagnostics in `/kfsw/boot-trial.dat` count
