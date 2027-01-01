@@ -10,17 +10,24 @@ work="${1:-$(mktemp -d /tmp/kfsw-golden-auto.XXXXXX)}"
 mkdir -p "$work"
 trap 'echo "GOLDEN AUTO: evidence in $work"' EXIT
 
-# shellcheck source=/dev/null
-set -a; . "$here/stm32/nucleo-l496zg/can-bench.env"; set +a
-
 fail() { echo "GOLDEN AUTO RESULT: FAIL - $*"; exit 1; }
 skip() { echo "GOLDEN AUTO RESULT: NOT RUN - $*"; exit 0; }
 
+bench="$here/stm32/nucleo-l496zg/can-bench.env"
+[[ -f "$bench" ]] || skip "missing L496 bench configuration"
+set -a
+# shellcheck source=/dev/null
+. "$bench"
+set +a
+
 probe="${KFSW_STLINK_SERIAL:-${KFSW_L496_STLINK:-}}"
 [[ -n "$probe" ]] || skip "set KFSW_STLINK_SERIAL from the bench environment"
-console="$(ls "/dev/serial/by-id/"*"$probe"*-if02 2>/dev/null | head -1 || true)"
-[[ -n "$console" ]] || skip "no L496 console; is it plugged in?"
-[[ -f "$HOME/.config/kfsw/mcuboot-signing-key.pem" ]] || skip "no MCUboot signing key"
+mapfile -t consoles < <(find /dev/serial/by-id -maxdepth 1 -name "*$probe*-if02" -print 2>/dev/null)
+(( ${#consoles[@]} )) || skip "no L496 console; is it plugged in?"
+(( ${#consoles[@]} == 1 )) || fail "multiple consoles matched the probe serial"
+console="${consoles[0]}"
+key="${KFSW_MCUBOOT_KEY:-$HOME/.config/kfsw/mcuboot-signing-key.pem}"
+[[ -f "$key" ]] || skip "no MCUboot signing key"
 
 cd "$root"
 # shellcheck source=/dev/null
@@ -74,7 +81,6 @@ PYTHON
 # The board must be carrying this tree's image, or image=golden cannot appear
 # whatever the budget does. golden.sh writes the recovery partition as well.
 profiles="$root/config/profiles"
-key="${KFSW_MCUBOOT_KEY:-$HOME/.config/kfsw/mcuboot-signing-key.pem}"
 KFSW_SYSBUILD=1 KFSW_PRISTINE=always KFSW_MCUBOOT_KEY="$key" \
 	KFSW_BUILD_DIR="$root/../build/hil/golden-auto/flight" \
 	KFSW_EXTRA_CONF_FILE="$profiles/nucleo-mcuboot.conf;$profiles/nucleo-mcuboot-fwu.conf;$profiles/nucleo-can.conf" \
@@ -116,17 +122,33 @@ reset_board() {
 		fail "could not reset the board; see $work/reset-$1.log"
 }
 
-# The last attempt runs primary; the next reset selects Golden.
+# Require one complete startup. A second boot could otherwise mix a stale
+# budget report with an unrelated image or readiness marker.
+check_startup() {
+	awk -v image="$2" -v reason="$3" '
+		/@BOOT[[:space:]]/ {
+			boots++
+			valid = ($0 ~ ("[[:space:]]image=" image "([[:space:]]|$)"))
+		}
+		/Boot budget: / {
+			reports++
+			budget = valid && /Boot budget: left=0[[:space:]]/ &&
+				($0 ~ ("[[:space:]]reason=" reason "([[:space:]]|$)"))
+		}
+		/@READY([[:space:]]|$)/ { ready = budget }
+		END { exit !(boots == 1 && reports == 1 && ready) }
+	' "$1"
+}
+
 reset_board one
-capture_boot 60 >"$work/spend.log" 2>&1 || true
-grep -q "left=0" "$work/spend.log" ||
-	fail "the last attempt was not spent; see $work/spend.log"
+capture_boot 60 >"$work/spend.log" 2>&1 || fail "capture failed; see $work/spend.log"
+check_startup "$work/spend.log" application 0 ||
+	fail "expected ready flight with zero attempts left; see $work/spend.log"
 echo "GOLDEN AUTO: the last attempt is spent and the application still ran"
 
 reset_board two
-capture_boot 120 >"$work/boot.log" 2>&1 || true
-grep -q "image=golden" "$work/boot.log" ||
-	fail "the node did not come up as the recovery image; see $work/boot.log"
-grep -q "reason=1" "$work/boot.log" || fail "no budget reason reported"
+capture_boot 120 >"$work/boot.log" 2>&1 || fail "capture failed; see $work/boot.log"
+check_startup "$work/boot.log" golden 1 ||
+	fail "expected ready Golden with budget reason 1; see $work/boot.log"
 echo "GOLDEN AUTO RESULT: PASS - exhausted budget selected Golden in place"
 echo "GOLDEN AUTO: the board is now running Golden; restore the application with west flash"

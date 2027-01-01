@@ -505,7 +505,7 @@ class GoldenAuto(unittest.TestCase):
         (hil / "stm32/nucleo-l496zg/can-bench.env").touch()
         for tool in (tools / "build.sh", tools / "golden.sh", binary / "west", binary / "openocd"):
             BootSelection.tool(tool, "exit 0")
-        BootSelection.tool(binary / "ls", "echo fixture-console")
+        BootSelection.tool(binary / "find", 'echo fixture-console; if [[ -n "${EXTRA_CONSOLE:-}" ]]; then echo second; fi')
         # Called as "-c ..." for the pyserial check, "- console commands wait" for
         # an exchange and "- console wait" for a boot capture.
         BootSelection.tool(binary / "python3", r'''
@@ -514,7 +514,12 @@ case "$#:$3" in
     4:mcuboot*) echo "confirmed: 1" ;;
     4:"golden status") printf "$GOLDEN_REPLY" ;;
     4:"golden attempts 1") echo "attempts left: 1 of 3" ;;
-    3:*) echo "@READY left=0 image=golden reason=1" ;;
+    3:*)
+        if [[ "$3" == 120 ]]; then
+            printf '%b' "$RECOVERY_BOOT"
+        else
+            printf '%b' "$FLIGHT_BOOT"
+        fi ;;
     *) exit 99 ;;
 esac
 ''')
@@ -523,11 +528,55 @@ esac
         self.env.update(PATH=f"{binary}:{os.environ['PATH']}", HOME=str(self.root / "home"),
                         KFSW_STLINK_SERIAL="fixture-probe")
 
+        self.env["FLIGHT_BOOT"] = "@BOOT image=application unit=a\\r\\nBoot budget: left=0 max=3 reason=0 entries=0\\r\\n@READY\\r\\n"
+        self.env["RECOVERY_BOOT"] = "@BOOT image=golden unit=a\\r\\nBoot budget: left=0 max=3 reason=1 entries=1\\r\\n@READY\\r\\n"
+
+    def test_requires_matching_image_budget_and_ready_from_one_boot(self):
+        original = self.env.copy()
+        for key, old, new in (
+                ("FLIGHT_BOOT", "application", "golden"),
+                ("FLIGHT_BOOT", "left=0", "left=1"),
+                ("RECOVERY_BOOT", "reason=1", "reason=10"),
+                ("RECOVERY_BOOT", "reason=1", "reason=2"),
+                ("RECOVERY_BOOT", "image=golden", "image=golden-old"),
+                ("RECOVERY_BOOT", "@READY", ""),
+                ("RECOVERY_BOOT", "Boot budget:", "@BOOT image=application\\nBoot budget:")):
+            with self.subTest(key=key, old=old, new=new):
+                self.env = original.copy()
+                self.env[key] = original[key].replace(old, new)
+                result = self.run_script(r"recovery image: present\\r\\n")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("expected ready", result.stdout)
+
     def run_script(self, reply):
         self.env["GOLDEN_REPLY"] = "golden status\\r\\nreason=0 entries=0\\r\\n" + reply
         return subprocess.run([str(self.script), str(self.root / "evidence")], env=self.env,
                               text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               timeout=10)
+
+    def test_missing_bench_configuration_reports_not_run(self):
+        (self.script.parent / "stm32/nucleo-l496zg/can-bench.env").unlink()
+        result = self.run_script("recovery image: present")
+        self.assertIn("NOT RUN - missing L496 bench configuration", result.stdout)
+        self.assertFalse((self.root / "evidence/build.log").exists())
+
+    def test_ambiguous_console_fails_before_build(self):
+        self.env["EXTRA_CONSOLE"] = "1"
+        result = self.run_script("recovery image: present")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("multiple consoles", result.stdout)
+        self.assertFalse((self.root / "evidence/build.log").exists())
+
+    def test_alternate_key_path_is_checked_before_build(self):
+        key = self.root / "home/.config/kfsw/mcuboot-signing-key.pem"
+        alternate = self.root / "test key.pem"
+        key.rename(alternate)
+        self.env["KFSW_MCUBOOT_KEY"] = str(alternate)
+        result = self.run_script("recovery image: present")
+        self.assertIn("GOLDEN AUTO RESULT: PASS", result.stdout)
+        alternate.unlink()
+        result = self.run_script("recovery image: present")
+        self.assertIn("NOT RUN - no MCUboot signing key", result.stdout)
 
     def test_only_a_present_recovery_image_is_accepted(self):
         for reply in (r"recovery image: present\r\nkfsw:~$ ", r"\033[mrecovery image: present\033[0m\r\n"):
