@@ -1,7 +1,5 @@
 # CSP and links<!-- {#communications} -->
 
-<!-- [TOC] -->
-
 ## CSP in K-FSW
 
 [CubeSat Space Protocol](https://github.com/libcsp/libcsp) provides node

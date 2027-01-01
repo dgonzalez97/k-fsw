@@ -1,7 +1,5 @@
 # Contributing<!-- {#development} -->
 
-<!-- [TOC] -->
-
 ## Start a change
 
 Keep one responsibility per branch, with the tests and docs that change

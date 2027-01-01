@@ -1,7 +1,5 @@
 # Shell commands<!-- {#commands} -->
 
-<!-- [TOC] -->
-
 ## Basics
 
 Type commands at the shell prompt:

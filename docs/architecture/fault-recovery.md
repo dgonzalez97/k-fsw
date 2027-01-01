@@ -1,7 +1,5 @@
 # Fault detection and recovery<!-- {#fault_recovery} -->
 
-<!-- [TOC] -->
-
 The response depends on the fault. The resource monitor and image scrub
 report events. A limit rule can trigger a command. A missed health deadline
 or an expired ground watchdog can reset the node. On the next boot, MCUboot

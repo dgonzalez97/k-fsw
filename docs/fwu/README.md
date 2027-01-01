@@ -1,7 +1,5 @@
 # Firmware update<!-- {#firmware_update} -->
 
-<!-- [TOC] -->
-
 Upload a signed image, reboot into it, then confirm it after checking the node.
 The L4 swap profile restores the previous image if the trial is unconfirmed at
 the next reset. F7 uses the A + Golden recovery arrangement described below.

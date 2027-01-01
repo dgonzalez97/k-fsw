@@ -1,7 +1,5 @@
 # Data flow<!-- {#data_flow} -->
 
-<!-- [TOC] -->
-
 The shell, housekeeping collector and ground station read a module's
 parameters through the same service. Commands travel back to the module
 through registered handlers. Events and logs record the results.

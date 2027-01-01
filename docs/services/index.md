@@ -1,7 +1,5 @@
 # Services<!-- {#services} -->
 
-<!-- [TOC] -->
-
 ## Services
 
 `kfsw-services` provides boot markers, logging, parameters, persistence,

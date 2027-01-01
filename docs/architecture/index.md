@@ -1,7 +1,5 @@
 # Architecture<!-- {#architecture} -->
 
-<!-- [TOC] -->
-
 ## Repositories
 
 `k-fsw` combines four libraries into a flight application. It selects the

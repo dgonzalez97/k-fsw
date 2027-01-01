@@ -1,7 +1,5 @@
 # Peer link and warm redundancy<!-- {#warm_redundancy} -->
 
-<!-- [TOC] -->
-
 The proposed SoM D peer link carries CSP over KISS on UART4. The
 @ref warm_roles_tests software tests exercise cooperative handoff between
 fixed A and B identities. Physical memory handoff and low-power operation

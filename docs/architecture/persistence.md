@@ -1,7 +1,5 @@
 # Persistence<!-- {#persistence} -->
 
-<!-- [TOC] -->
-
 On the L496, three parts of flash survive a reset. LittleFS holds settings
 and files. MCUboot reads the boot budget from a separate partition before
 LittleFS mounts. The bootloader and update service manage the image slots.

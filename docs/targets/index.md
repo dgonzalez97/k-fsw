@@ -1,7 +1,5 @@
 # Boards and targets<!-- {#targets} -->
 
-<!-- [TOC] -->
-
 ## Supported targets
 
 The Zephyr board definition selects the SoC, devices and flash runner.

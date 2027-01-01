@@ -1,7 +1,5 @@
 # Memory footprint<!-- {#footprint} -->
 
-<!-- [TOC] -->
-
 The reports show how much flash and RAM the NUCLEO-L496ZG firmware uses.
 Select a directory in either chart to see its files, then select a file
 to see the size of each symbol.

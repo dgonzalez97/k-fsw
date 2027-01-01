@@ -1,7 +1,5 @@
 # Getting started<!-- {#getting_started} -->
 
-<!-- [TOC] -->
-
 ## Workspace
 
 The `k-fsw` repository contains the application and its west manifest.

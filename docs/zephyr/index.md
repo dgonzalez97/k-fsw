@@ -1,7 +1,5 @@
 # Zephyr integration<!-- {#zephyr_integration} -->
 
-<!-- [TOC] -->
-
 ## Zephyr
 
 Zephyr supplies the RTOS kernel, drivers, board descriptions, shell,

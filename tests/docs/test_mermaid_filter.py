@@ -32,7 +32,7 @@ class MermaidFilter(unittest.TestCase):
             "<!-- keep this note -->\n",
         ]
         self.assertEqual(list(FILTER.convert(source)), [
-            "# Fleet {#flight_manual}\n", "[TOC]\n",
+            "# Fleet {#flight_manual}\n", source[1],
             "## Links {#radio-links}\n", source[-1],
         ])
 
