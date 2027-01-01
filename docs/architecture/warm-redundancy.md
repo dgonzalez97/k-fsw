@@ -1,39 +1,37 @@
 # Peer link and warm redundancy<!-- {#warm_redundancy} -->
 
-The proposed SoM D peer link carries CSP over KISS on UART4. The
-@ref warm_roles_tests software tests exercise cooperative handoff between
-fixed A and B identities. Physical memory handoff and low-power operation
-are still unimplemented. The design has yet to run on hardware.
+This proposed SoM D design links two cores with CSP over KISS on UART4. It has
+not run on hardware, and physical memory handoff and low-power operation are
+unimplemented. To try cooperative handoff in software, see
+@ref warm_roles_tests.
 
 ## What exists
 
-`kfsw-comms/src/uart.c` already creates independently named KISS interfaces
-from a `kfsw,csp-kiss-uarts` devicetree container. Each has its own receive
-context and counters. CSP routes select the link without a fixed UART
-neighbour.
-`comms uart test [interface]` exchanges one private KISS frame and does not use a CSP route.
-`kfsw-comms/src/can.c` provides the other existing CSP transport.
+| Software | Behavior |
+| --- | --- |
+| `kfsw-comms/src/uart.c` | Creates independently named KISS interfaces from a `kfsw,csp-kiss-uarts` devicetree container. Each has its own receive context and counters. CSP routes select the link without a fixed UART neighbour. |
+| `comms uart test [interface]` | Exchanges one private KISS frame without a CSP route. |
+| `kfsw-comms/src/can.c` | Provides the other existing CSP transport. |
+| Role policy | Opt-in. Absent from the normal application. |
+| Health | Checks local software progress. It does not elect an active core or prove that another core stopped executing. |
+| `kfsw-platform/src/watchdog.c` | Uses a zero lower window and feeds at one third of the timeout. It cannot drive the external window watchdog unchanged. |
 
-The role policy is opt-in and absent from the normal application. Health
-checks local software progress;
-it neither elects an active core nor proves another core stopped executing.
-`kfsw-platform/src/watchdog.c` configures a zero lower window and feeds at
-one third of the timeout. It cannot be used unchanged for the external
-window watchdog.
+The SoM D has two powered STM32L496VG devices. These signals come from its
+design and have not been observed on a board.
 
-The supplied SoM D hardware design has two powered STM32L496VG devices:
-UART4 PC10 TX crosses to peer PC11 RX through 1 kOhm; PE2 crosses to peer
-PE3/EXTI3 for wake/heartbeat. B alone drives ACTIVE_CORE using PC2, while
-both PE1 inputs sense it. Low selects A; high selects B. The reset gate on
-B's drive releases memory to A on B reset. PE4/PE5 report peer/own load-switch
-faults, not CPU progress. These are design inputs, not observed board results.
+| Signal | Design input |
+| --- | --- |
+| UART4 PC10 TX | Crosses to peer PC11 RX through 1 kOhm. |
+| PE2 | Crosses to peer PE3/EXTI3 for wake/heartbeat. |
+| PC2 on B | B alone drives ACTIVE_CORE. The reset gate on this drive releases memory to A on B reset. |
+| PE1 on both cores | Senses ACTIVE_CORE. Low selects A. High selects B. |
+| PE4/PE5 | Report peer/own load-switch faults. They do not report CPU progress. |
 
 ## Link choice
 
-The rates below are peripheral limits or proposed settings, not measured
-payload throughput. The Stop capabilities are from ST DS11585 rev 20,
-tables 4, 5 and 11, and sections 3.31, 3.33 and 3.36 [1]. Driver and board
-acceptance remain separate.
+The proposed link is UART4 with KISS/CSP. Rates are peripheral limits or proposed
+settings, and payload throughput is unmeasured. Stop capabilities come from ST
+DS11585 rev 20, tables 4, 5 and 11, and sections 3.31, 3.33 and 3.36 [1].
 
 | Link | Wake from Stop | Rate | Dead/reset peer and isolation | K-FSW reuse |
 | --- | --- | --- | --- | --- |
@@ -42,39 +40,39 @@ acceptance remain separate.
 | I2C | I2C1/2 address match supports Stop 0/1; Stop 2 requires I2C3. | Peripheral ceiling 1 Mbit/s; shared SYS bus budget is 100 kHz. | A stuck SDA/SCL can block both cores and shared devices. Recovery and powered-off isolation need design. | Zephyr device drivers exist, but no K-FSW CSP/I2C peer adapter. Shared sensor/EEPROM access is an additional ownership problem. |
 | CAN1/2, CSP | Do not infer MCU Stop wake from CAN controller sleep wake. Use PE3, then restore controller/transceiver readiness. | Classic CAN ceiling 1 Mbit/s; existing NUCLEO profile uses 500 kbit/s. | Arbitration tolerates simultaneous senders; a dominant fault or shared-bus failure can affect other nodes. Bus-off does not fence a CPU. | Existing CSP/CAN transport binds one chosen controller. Simultaneous CAN1/2 needs comms work and board validation. |
 
-The pinned libcsp already has `csp_if_i2c` driver hooks. An I2C option would
-reuse those in `kfsw-comms`, but still needs a Zephyr transfer/target backend,
-physical addressing and bus recovery. It is not a configured peer link today.
+- **UART.** KISS escaping, CRCs, CSP headers and wake handshakes reduce the byte
+  rate. A dedicated UART keeps peer supervision off the shared spacecraft CAN
+  bus.
+- **CAN.** Keep it for explicit diagnostics. Never silently reroute a timed-out
+  peer heartbeat.
+- **GPIO.** Pulses alone never grant authority.
+- **I2C.** No I2C peer link is configured. The pinned libcsp has `csp_if_i2c`
+  driver hooks. A Zephyr transfer/target backend, physical addressing and bus
+  recovery are missing.
+- **Pins.** Keep UART4 AF8 on PC10/PC11, as defined by nodes `uart4_tx_pc10` and
+  `uart4_rx_pc11` in the LQFP-100 file
+  `modules/hal/stm32/dts/st/l4/stm32l496v(e-g)tx-pinctrl.dtsi`. SPI3 would
+  conflict with the UART4/SD allocation on PC10/PC11/PC12.
 
-The UART byte rate is calculated as 115200 / 10. KISS escaping, CRCs, CSP
-headers and wake handshakes reduce it. No state-replication bandwidth target
-has been supplied. A dedicated UART avoids adding a transport and avoids
-making peer supervision depend on the shared spacecraft CAN bus. Keep CAN
-available for explicit diagnostics; do not silently reroute a timed-out peer
-heartbeat. GPIO pulses alone never grant authority.
+These published designs also separate communication from fault authority. SoM D
+fault containment still needs its own evidence.
 
-UART4 AF8 on PC10/PC11 is verified in the workspace's LQFP-100 file
-`modules/hal/stm32/dts/st/l4/stm32l496v(e-g)tx-pinctrl.dtsi`, nodes
-`uart4_tx_pc10` and `uart4_rx_pc11`. Retain these pins. No alternate-pin
-proposal or OBC hardware edit is needed. SPI3 would also conflict with the
-current UART4/SD pin allocation on PC10/PC11/PC12; it offers no drop-in gain.
-
-Published examples support separating communication from fault authority.
-BIRDS connects its PICs over UART and uses a separate Reset PIC to supervise
-responses [3]. Surrey's DualPi uses redundant compute modules plus an MSP430
-monitor [4]. S4 describes warm-backup processors, bus isolation during recovery
-and multiple watchdog levels [5]. These are examples of design choices, not
-evidence that SoM D implements their fault containment.
+| Design | Example |
+| --- | --- |
+| BIRDS [3] | PICs connect over UART. A separate Reset PIC supervises responses. |
+| Surrey DualPi [4] | Redundant compute modules plus an MSP430 monitor. |
+| S4 [5] | Warm-backup processors, bus isolation during recovery and multiple watchdog levels. |
 
 ## Proposed roles and handoff
 
-Keep both supplies enabled. A stable per-core identity must select the build
-or board configuration; ACTIVE_CORE is an ownership input, not an identity.
-Use distinct CSP node addresses on both cores. The NUCLEO fixture uses 2
-locally and routes node 3 through `PEER`; these are test addresses, not a
-mission allocation. Internal and external KISS links must remain separate
-from the console. Boot initially uses internal memory and low clocks on both
-cores, before any shared storage mount or application output.
+- Keep both supplies enabled.
+- Select the build or board configuration from a stable per-core identity.
+  ACTIVE_CORE indicates ownership only.
+- Use distinct CSP node addresses. The NUCLEO fixture uses test address 2
+  locally and routes test node 3 through `PEER`.
+- Keep internal and external KISS links separate from the console.
+- Boot both cores from internal memory at low clocks before any shared
+  storage mount or application output.
 
 | State | Entry and allowed actions | Exit condition |
 | --- | --- | --- |
@@ -84,69 +82,94 @@ cores, before any shared storage mount or application output.
 | Quiescing | Stop new shared-storage clients, drain outstanding work, finish NOR operations, deassert both CS and disable SPI driving. Enter low clocks before releasing the high-power token. | Send release for the current handoff generation. Any failure leaves the new core ungranted. |
 | Suspect / safe | Record reason, ages, selection mismatch and fault flags. Continue healthy local supervision. No automatic promotion on timeout. | Fresh handshake and recovery, or a later approved fault policy with an independently verified fence. |
 
-For a healthy transfer, B serializes one handoff: the old owner quiesces and
-reports release; B changes PC2 only after release; both read PE1; the new
-owner verifies selection and recovers storage before acknowledging activation.
-A switching failure grants nobody. U11/U12 do not switch all memory lines
-atomically. If a deadline expires, do not roll selection back while the new
-owner may be writing. Remain safe and reconcile the actual owner first.
+B serializes one healthy handoff at a time.
 
-Peer messages need version, core identity, boot/session identity, handoff
-generation, sequence, role, selection sense and health status. Use fixed-width
-fields with explicit encoding, bounded queues and deadlines. Bind release and
-grant to both current sessions; stale, duplicate or reordered messages never
-repeat a switch. A reboot invalidates outstanding grants. Session identity
-across power loss and the authorised command ingress remain design decisions;
-do not invent a shared-memory counter accessible to standby.
+1. The old owner quiesces and reports release.
+2. B changes PC2 after release.
+3. Both cores read PE1.
+4. The new owner verifies selection, recovers storage, then acknowledges
+   activation.
 
-Proposed heartbeat interval is 250 ms, with suspicion after 1000 ms without
-fresh progress. These are simulation inputs awaiting a measured wake/load
-budget, not accepted flight timing. A valid CSP message must advance sequence
-and report the supervised workload's progress; a timer interrupt toggling PE2
-does not establish health. Arm wake before sleep, request wake, receive an
-awake acknowledgement, then transmit KISS data. Bound retries; a lost wake
-acknowledgement inhibits transmission and promotion. Test both directions and
-EXTI3 conflicts. PE3 cannot be treated as a Standby/Shutdown wake pin.
+**Warning.** A switching failure grants nobody, because U11/U12 do not switch all
+memory lines atomically. If a deadline expires, stay safe and find the actual
+owner first. Never roll selection back while the new owner may be writing.
 
-Timeout cannot distinguish a failed core from a partition. In particular,
-B selecting itself cannot stop A executing or driving external ports.
-B reset while active can switch memory to a still-running A mid-write.
-Failing back to A does not prove B stopped its high-power workload. Therefore
-autonomous takeover requires a way to keep the other core from driving
-shared hardware. This design supports cooperative handoff only.
-Carrier force-A/force-B overrides and static external-port selectors must be
-detected or declared by the operator. Memory selection moves neither UART
-ports nor mission I/O. A failover claim must name which ports actually move.
+### Peer messages
+
+- Carry version, core identity, boot/session identity, handoff generation,
+  sequence, role, selection sense and health status.
+- Use fixed-width fields with explicit encoding, bounded queues and deadlines.
+- Bind release and grant to both current sessions. Stale, duplicate or
+  reordered messages never repeat a switch.
+- A reboot invalidates outstanding grants.
+- Session identity across power loss and the authorised command ingress are
+  undefined. Standby must have no access to a shared-memory counter.
+
+### Heartbeat and wake
+
+The simulation sends a heartbeat every 250 ms and suspects the peer after
+1000 ms without fresh progress. Flight timing needs a measured wake/load budget.
+A valid CSP message must advance the sequence and report the supervised
+workload's progress. PE2 toggling alone proves nothing about health.
+
+1. Arm wake before sleep.
+2. Request wake.
+3. Receive an awake acknowledgement.
+4. Transmit KISS data.
+
+Bound retries. A lost wake acknowledgement inhibits transmission and
+promotion. Test both directions and EXTI3 conflicts. PE3 cannot be treated as
+a Standby/Shutdown wake pin.
+
+### Takeover limits
+
+This design supports cooperative handoff only. Autonomous takeover requires a
+way to keep the other core from driving shared hardware.
+
+- Timeout cannot distinguish a failed core from a partition.
+- B selecting itself cannot stop A executing or driving external ports.
+- B reset while active can switch memory to a still-running A mid-write.
+- Failing back to A does not prove B stopped its high-power workload.
+- Carrier force-A/force-B overrides and static external-port selectors must be
+  detected or declared by the operator.
+- Memory selection moves neither UART ports nor mission I/O. A failover claim
+  must name which ports actually move.
 
 ## Low power and watchdogs
 
-Start with supervised low-power run/sleep. Stop is a later board integration:
-RTC/LPTIM wake, elapsed-time accounting, EXTI3 and UART clock restoration need
-proof before enabling it. Every wake stays at low clocks unless activation
-has completed. The present application startup mounts storage before any
-role gate; a standby build must gate that path and early recovery hooks too.
+Start with supervised low-power run/sleep. Before enabling Stop, prove
+RTC/LPTIM wake, elapsed-time accounting, EXTI3 and UART clock restoration.
+Every wake stays at low clocks until activation completes.
 
-TPS3430 with CWD unconnected and SET0=SET1=1 has a nominal 800–1600 ms
-window. Use the tolerance-safe bounds, 920–1360 ms [2]. A proposed WDI falling
-edge schedule is 1100 ms with at most 100 ms total interval error, including
-clock drift, wake and scheduling. That gives 1000–1200 ms, inside those
-bounds. The timing budget still needs measurement and approval. Early wake or
-traffic must never feed early. Schedule from the last actual feed; do not
-send catch-up pulses. Bootloader, Golden, FWU and normal firmware must all
-meet the initial pulse deadline and preserve the window across handovers.
+**Warning.** Application startup currently mounts storage before any role gate.
+A standby build must gate that path and the early recovery hooks.
 
-Health must gate each core's watchdog independently. A dead peer must not
-cause the healthy standby to stop feeding and reset both cores. A local
-health failure stops its own service deliberately. A free-running PWM feed
-would conceal a hung workload. Indefinite Stop violates the watchdog policy;
-the current 8 s internal IWDG setup does not service the external PE0 input.
+| TPS3430 timing, CWD unconnected and SET0=SET1=1 | Value |
+| --- | --- |
+| Nominal window | 800–1600 ms |
+| Tolerance-safe bounds [2] | 920–1360 ms |
+| Proposed WDI falling edge schedule | 1100 ms |
+| Maximum total interval error, including clock drift, wake and scheduling | 100 ms |
+| Resulting interval | 1000–1200 ms |
+
+This timing budget is unmeasured.
+
+- Early wake or traffic must never feed early.
+- Schedule from the last actual feed. Never send catch-up pulses.
+- Bootloader, Golden, FWU and normal firmware must all meet the initial pulse
+  deadline and preserve the window across handovers.
+- Health must gate each core's watchdog independently, so a dead peer cannot
+  reset the healthy standby.
+- A local health failure must stop that core's feed. A free-running PWM feed
+  would conceal a hung workload.
+- Indefinite Stop violates the watchdog policy.
+- The current 8 s internal IWDG setup does not service the external PE0 input.
 
 ## Software checks and later work
 
-The bounded implementation reuses transport code. `tests/multi-kiss-smoke.sh`
-checks bidirectional traffic, exact routes, independent counters, one absent
-peer's timeout, continued traffic on the other UART, and recovery after peer
-restart. Run a fresh build, separately for CSP 2 and CSP 1:
+Run the two-link smoke test on a fresh build for CSP 2, then for CSP 1. It checks
+traffic both ways, routes, separate counters, and recovery after one peer drops
+out and restarts.
 
 ```bash
 KFSW_OUTPUT_ROOT=/tmp/kfsw-peer tests/build-multi-kiss.sh
@@ -164,38 +187,33 @@ KFSW_EXTRA_DTC_OVERLAY_FILE="$PWD/tests/config/nucleo-peer-uart.overlay" \
 tools/build.sh nucleo_l496zg
 ```
 
-This fixture retains the NUCLEO console, internal storage and watchdog. It is
-not a SoM D target and enables no role policy, GPIO wake or shared memories.
-No dependency changes or manifest pin moves are required.
+This NUCLEO fixture keeps its console, internal storage and watchdog. Role
+policy, GPIO wake and shared memories are off.
 
 ### Checks before board integration
 
-- **Handoff.** Test the role policy in `kfsw-services` with both boot orders,
-  session changes, lost and duplicate heartbeats, and interruption at each
-  step. A timeout alone must never promote a core.
-- **Shared devices.** Define the immutable core identities and which ports
-  follow a transfer. Gate every shared-memory client, boot hook and output.
-  Test NOR busy and chip select, PE1 mismatch and interrupted writes. The
-  board needs CAN1, CAN2 and external UART profiles.
-- **Window watchdog.** Measure the first pulse and jitter after standby.
-  Verify the 1100 ms interval and 100 ms error budget through boot, normal
-  operation and updates.
-- **Fault tests.** Review back-feed, supply protection and cable and debugger
-  connections before applying faults. Record the build revision, probe and
-  serial IDs, current on both rails, clocks, wake latency, ownership and
-  write integrity for each reset and link partition.
+| Area | Required check |
+| --- | --- |
+| Handoff | Test the role policy in `kfsw-services` with both boot orders, session changes, lost and duplicate heartbeats, and interruption at each step. A timeout alone must never promote a core. |
+| Shared devices | Define the immutable core identities and which ports follow a transfer. Gate every shared-memory client, boot hook and output. Test NOR busy and chip select, PE1 mismatch and interrupted writes. The board needs CAN1, CAN2 and external UART profiles. |
+| Window watchdog | Measure the first pulse and jitter after standby. Verify the 1100 ms interval and 100 ms error budget through boot, normal operation and updates. |
+| Fault tests | Review back-feed, supply protection and cable and debugger connections before applying faults. For each reset and link partition, record the build revision, probe and serial IDs, current on both rails, clocks, wake latency, ownership and write integrity. |
 
-HIL must include `csp interfaces`, `csp routes`, `comms uart info`, bidirectional
-`csp ping <node>` and `comms uart test [interface]`, recording
-`tx/rx/txerr/rxerr/drop/frame`. Verify normal and Golden CAN and KISS separately.
-Test a dead peer, stuck heartbeat, missing wake acknowledgement, forced
-selection, B reset during a write and simultaneous boot. Host PTYs cannot establish wire timing or rule out simultaneous high-power
+HIL must cover:
+
+- `csp interfaces`, `csp routes`, `comms uart info`, bidirectional
+  `csp ping <node>` and `comms uart test [interface]`, recording
+  `tx/rx/txerr/rxerr/drop/frame`
+- Normal and Golden CAN and KISS, each verified separately
+- A dead peer, stuck heartbeat, missing wake acknowledgement, forced
+  selection, B reset during a write and simultaneous boot
+
+Host PTYs cannot establish wire timing or rule out simultaneous high-power
 operation. Complete the board checks before enabling handoff in flight.
 
 ## Sources
 
-The design uses the SoM D redundancy and pin plans reviewed on 30 November
-2026. The references below were accessed on the same date.
+Accessed on 30 November 2026.
 
 1. [ST STM32L496xx datasheet, DS11585 rev 20, October 2025](https://www.st.com/resource/en/datasheet/stm32l496vg.pdf).
 2. [TI TPS3430 datasheet, SBVS366A, October 2021, sections 6.6 and 7.3.3](https://www.ti.com/lit/ds/symlink/tps3430.pdf).

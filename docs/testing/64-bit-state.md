@@ -1,9 +1,8 @@
 # Shared 64-bit state audit
 
-This audit covers `kfsw-services` and `kfsw-platform`. On 32-bit targets an
-unprotected 64-bit copy can combine halves from different updates. The table
-records the shared state and the contexts that access it. Paths are relative
-to the named repository; line numbers identify declarations or access sites.
+On 32-bit targets an unprotected 64-bit copy can combine halves from different
+updates. This table lists the shared 64-bit values in `kfsw-services` and
+`kfsw-platform` and what protects each one.
 
 | Repository and file:line | State | Writer context | Reader context | Consequence and protection |
 | --- | --- | --- | --- | --- |
@@ -26,34 +25,36 @@ to the named repository; line numbers identify declarations or access sites.
 | `kfsw-platform/src/time.c:7` | Monotonic return values | Zephyr timer | Calling thread or ISR | No module-owned shared 64-bit variable. `k_uptime_get()`/`k_uptime_ticks()` read through Zephyr's timeout spinlock. The Cortex-M SysTick 64-bit cycle accessor uses its driver spinlock. |
 | `kfsw-platform/src/storage.c:277`, `src/wallclock.c:28` | Capacity/free-byte and wallclock results | Calling thread via filesystem/RTC APIs | Same caller | 64-bit arithmetic and output copies use caller-owned storage; no cached shared 64-bit value in these modules. |
 
-The scan also covered local deadlines and wire encode/decode values in
-parameter CSP, remote log, remote execution, FBO parsing/waiting, HK storage
-and remote collection, FTP space checks, and FWU file seeking/client reads.
-Those values are local arithmetic or caller-owned records. HK wire sample
-seconds are `uint32_t`. FTP offsets, sizes and result byte counts are
-`uint32_t`, and aggregate byte totals use `atomic_t`. FWU progress and image
-sizes are `uint32_t` under `fwu_lock`. No width reduction or new locking
-framework is needed.
+These other values need no further protection.
+
+| Values | Result |
+| --- | --- |
+| Local deadlines and wire encode/decode values in parameter CSP, remote log, remote execution, FBO parsing/waiting, HK storage and remote collection, FTP space checks, and FWU file seeking/client reads | Local arithmetic or caller-owned records |
+| HK wire sample seconds | `uint32_t` |
+| FTP offsets, sizes and result byte counts | `uint32_t` |
+| FTP aggregate byte totals | `atomic_t` |
+| FWU progress and image sizes | `uint32_t` under `fwu_lock` |
 
 ## Regression coverage
 
-`tests/unit/services_health_fault` selects both `native_sim/native` and
-`native_sim/native/64`. It advances a fake monotonic clock across the low-word
-rollover, then uses the fault log call to let another thread report and replace
-the overdue component before lastwords and the event are emitted. The note
-must retain the original elapsed time and the event must retain the original
-name. The test also checks healthy feeding and recovery.
+Both suites are software evidence only. Watchdog acceptance needs hardware.
 
-The watchdog release/feed functions are substituted: this is software
-concurrency evidence, not watchdog hardware acceptance. The test controls the
-interleaving rather than relying on a probabilistic torn load.
+`tests/unit/services_health_fault` runs on `native_sim/native` and
+`native_sim/native/64` with a fake watchdog and clock.
 
-`tests/unit/services_startup_supervision` runs on
-`native_sim/native/64` only. Its first six scenarios are
-`kfsw.services.startup_supervision.healthy`,
-`stage_expiry`, `queue_blocked`, `queue_busy`, `takeover_failure` and
-`feed_failure`. A latched startup failure stays latched, a blocked or busy
-system workqueue is faulted as `sys_workq` from outside that queue, a failed
-takeover starves the watchdog, and a refused feed is returned and not
-counted. The watchdog is a fake device. This is software evidence, not
-hardware acceptance.
+1. The clock crosses the low-word rollover.
+2. Another thread replaces the overdue component while the fault is logged.
+3. The note must keep the original elapsed time and the event the original name.
+4. Healthy feeding and recovery must still work.
+
+`tests/unit/services_startup_supervision` runs on `native_sim/native/64` only,
+with a fake watchdog device. These scenarios use the
+`kfsw.services.startup_supervision.` prefix.
+
+| Scenario | Expected result |
+| --- | --- |
+| `healthy` | Healthy stages reach runtime |
+| `stage_expiry` | The startup failure stays latched |
+| `queue_blocked`, `queue_busy` | The system workqueue is faulted as `sys_workq` from outside that queue |
+| `takeover_failure` | The watchdog starves |
+| `feed_failure` | The refused feed is returned and not counted |

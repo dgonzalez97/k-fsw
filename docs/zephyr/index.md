@@ -2,16 +2,15 @@
 
 ## Zephyr
 
-Zephyr supplies the RTOS kernel, drivers, board descriptions, shell,
-filesystems, and build tools used by K-FSW. Its native simulator runs the
-application on Linux for service and integration tests.
+Zephyr supplies the kernel, drivers, shell, filesystems and build tools. Its native
+simulator runs the application on Linux.
 
-Kconfig selects software features. Devicetree describes the devices and
-their wiring. This keeps board details out of the services.
+| Input | Describes |
+| --- | --- |
+| Kconfig | Software features |
+| Devicetree | Devices and their wiring |
 
-K-FSW modules and services call Zephyr APIs directly. A port to another
-RTOS must adapt their kernel, device, storage and build dependencies as
-well as the platform layer.
+K-FSW modules and services call Zephyr APIs directly.
 
 ## Kernel use
 
@@ -23,30 +22,25 @@ well as the platform layer.
 | Timeout and sleep | Bounded waits and periodic work |
 | Spinlock | Short event-ring updates |
 
-Calls that wait on a mutex, the filesystem or the network must run in a thread.
-Check each public API before calling it from an ISR. UART reception ingests
-bytes and leaves packet routing to the CSP router thread.
+Calls that wait on a mutex, the filesystem or the network must run in a thread. Check
+each public API before calling it from an ISR.
 
 See Zephyr's [threads](https://docs.zephyrproject.org/4.4.0/kernel/services/threads/index.html)
 and [mutexes](https://docs.zephyrproject.org/4.4.0/kernel/services/synchronization/mutexes.html).
 
 ## Devices
 
-Devicetree identifies an instance; Zephyr creates its `struct device`.
-Check `device_is_ready()` before using the driver API.
+Devicetree identifies an instance and Zephyr creates its `struct device`. Check
+`device_is_ready()` before using the driver API.
 
-For example, a chosen UART selects the device consumed by the KISS adapter.
-A chosen flash partition selects the LittleFS volume. K-FSW services use
-Zephyr's filesystem calls once storage is mounted.
+| Chosen node | Consumer |
+| --- | --- |
+| UART | KISS adapter |
+| Flash partition | LittleFS volume, used through Zephyr's filesystem calls once mounted |
 
 See the [device model](https://docs.zephyrproject.org/4.4.0/kernel/drivers/index.html).
 
 ## Kconfig
-
-Every service, adapter and limit is a Kconfig symbol. The golden recovery
-image drops the shell and the file services by configuration alone
-(`config/profiles/nucleo-golden.conf`), from the same tree as the full
-composition.
 
 Configuration is combined at build time:
 
@@ -57,23 +51,24 @@ app/prj.conf
   -> build/<target>/zephyr/.config
 ```
 
-`CONFIG_KFSW_*` symbols select services and their startup and shell code.
-Dependencies are checked by Kconfig: remote parameters need PARAM and CSP;
-FTP needs CSP and storage.
-
 Inspect the generated result from the workspace root:
 
 ```bash
 grep '^CONFIG_KFSW_' build/linux/zephyr/.config
 ```
 
-Change the source `.conf` or Kconfig file and rebuild.
+To change it, edit the source `.conf` or Kconfig file and rebuild.
+
+`CONFIG_KFSW_*` symbols select every service, adapter and limit. Kconfig checks the
+dependencies. Remote parameters need PARAM and CSP. FTP needs CSP and storage. The
+golden recovery image drops the shell and the file services through
+`config/profiles/nucleo-golden.conf` alone.
+
 See the [Kconfig guide](https://docs.zephyrproject.org/4.4.0/build/kconfig/index.html).
 
 ### Browsing the options
 
-Zephyr ships the same terminal chooser the Linux kernel uses. It needs a build
-directory that has already been configured, so build the target first:
+Build the target first. The chooser needs a configured build directory.
 
 ```bash
 source .venv/bin/activate
@@ -82,13 +77,18 @@ west build -t menuconfig -d build/nucleo_l496zg
 
 ![The chooser on a configured build directory](../media/menuconfig-root.png)
 
-Arrow keys move, space toggles, `/` searches the whole tree and `?` shows where
-a symbol is defined and what depends on it. `west build -t guiconfig` opens the
-same thing as a window instead, which needs an X display.
+| Key | Action |
+| --- | --- |
+| Arrow keys | Move |
+| Space | Toggle |
+| `/` | Search the whole tree |
+| `?` | Show the value's origin, defining file and line, dependents and menu path |
+| `C` | Add the symbol name to each line, as used in a `.conf` file |
 
-It lists every option the build knows, not only K-FSW's: `CONFIG_SHELL_STACK_SIZE`
-and `CONFIG_CSP_BUFFER_COUNT` sit under their own subsystems. The K-FSW options
-are five menus, one per repository:
+`west build -t guiconfig` opens the same options in a window and needs an X display.
+
+Look up `CONFIG_SHELL_STACK_SIZE` and `CONFIG_CSP_BUFFER_COUNT` under their
+own subsystems. K-FSW has one menu per repository.
 
 ```text
   K-FSW platform             kfsw-platform
@@ -98,33 +98,25 @@ are five menus, one per repository:
   K-FSW application          k-fsw/app
 ```
 
-`K-FSW application` is the first entry at the top; the other four are under
-`Modules`, next to the HALs and the Zephyr modules, each one named after the
-repository it comes from and the path it was resolved to.
+`K-FSW application` is the first entry at the top. The other four are under `Modules`.
 
 ![The K-FSW repositories under the Modules menu](../media/menuconfig-modules.png)
 
-Inside a menu the options are nested the way they depend on each other, so
-turning off a service takes its ports, stacks and limits with it. `C` adds the
-symbol name to each line, which is what a `.conf` file wants:
+Options are nested by dependency. Turning off a service takes its ports, stacks and
+limits with it.
 
 ![The services menu with symbol names shown](../media/menuconfig-services.png)
-
-`?` on any line answers where the value came from, down to the file and line
-that defines it and the menu path that reaches it:
 
 ![Symbol information for a single option](../media/menuconfig-symbol.png)
 
 ### Keeping what you chose
 
-The chooser writes `build/<target>/zephyr/.config`, which is a build artefact. It
-survives an incremental `west build` and reaches `autoconf.h`, so a change can be
-tried straight away, but a pristine build regenerates it from the `.conf` files
-and the choice is gone. `tools/build.sh` builds with `west build -p auto`, and
-`tools/golden.sh` and CI use `always`.
+The chooser writes `build/<target>/zephyr/.config`, which a pristine build regenerates
+from the `.conf` files. `tools/build.sh` uses `west build -p auto`. `tools/golden.sh` and
+CI use `always`.
 
-Copy the file first, then compare. `diffconfig -m` prints the difference in
-`.conf` format. Here, remote execution was turned on in a build without it:
+To keep a change, print the difference in `.conf` format. This example turns on remote
+execution in a build without it.
 
 ```bash
 cp build/nucleo_l496zg/zephyr/.config /tmp/before
@@ -143,20 +135,17 @@ CONFIG_KFSW_REMEXEC_SERVER_STACK_SIZE=3072
 CONFIG_KFSW_REMEXEC_TIMEOUT_MS=5000
 ```
 
-Turning one option on brings its defaults with it. Keep only the lines that
-are a decision; the six defaults above are already in Kconfig.
+Keep only the first line here, because the other six are Kconfig defaults. Put it in the
+target's board file, such as `app/boards/nucleo_l496zg.conf`, or in a profile under
+`config/profiles/` for a variant.
 
-Then put the kept lines where that target or variant is composed: a board file
-such as `app/boards/nucleo_l496zg.conf` for everything that target always has,
-or a profile in `config/profiles/` for a variant. To find which file sets an
-option today, read `build/<target>/zephyr/.config-trace.json`, where every
-symbol carries its value and the file and line it came from.
+To find the file and line that set an option, read
+`build/<target>/zephyr/.config-trace.json`.
 
 ### A composition with profiles
 
-List the available fragments and try CAN with CSP 1 on the L496. The
-`+ overlay` label means the profile supplies both software options and
-hardware bindings.
+List the available fragments and try CAN with CSP 1 on the L496. The `+ overlay` label
+means the profile supplies both software options and hardware bindings.
 
 ```bash
 ./k-fsw/tools/build.sh --list-profiles
@@ -164,32 +153,31 @@ hardware bindings.
 west build -t menuconfig -d build/nucleo_l496zg+nucleo-can+csp-v1
 ```
 
-Each `--profile NAME` appends `config/profiles/NAME.conf` and, when present,
-`NAME.overlay` after the files supplied through `KFSW_EXTRA_CONF_FILE` and
-`KFSW_EXTRA_DTC_OVERLAY_FILE`. Use each profile once, in the order you want
-the fragments applied. The output path includes each profile unless you set
-`KFSW_BUILD_DIR` explicitly. Keep one directory per composition to avoid
-reusing a cached configuration.
+- Each `--profile NAME` appends `config/profiles/NAME.conf` and, when present,
+  `NAME.overlay` after the files supplied through `KFSW_EXTRA_CONF_FILE` and
+  `KFSW_EXTRA_DTC_OVERLAY_FILE`.
+- Use each profile once. Fragments apply in the given order.
+- The output path includes each profile unless `KFSW_BUILD_DIR` is set. Keep one directory
+  per composition to avoid reusing a cached configuration.
+- The option does not check board compatibility or set up sysbuild, a signing key or
+  MCUboot. Follow the update guide for those.
 
-For Linux, pass the same ordered names to the launcher. Each combination
-gets its own build and simulated flash under `KFSW_OUTPUT_ROOT`. The first
-run builds a missing image. Repeat the build after changing source files.
+For Linux, pass the same ordered names to the launcher. Each combination gets its own
+build and simulated flash under `KFSW_OUTPUT_ROOT`. Repeat the build after changing source
+files.
 
 ```bash
 ./k-fsw/tools/kfsw-linux build --profile linux-temperature
 ./k-fsw/tools/kfsw-linux run --profile linux-temperature -flash_in_ram
 ```
 
-Omit `-flash_in_ram` to keep settings across runs. For an existing custom
-build, set `KFSW_BUILD_DIR` and omit `--profile`. The launcher requires a
-compiled executable in that directory. Use `KFSW_CSP_VERSION=1` for CSP 1
-with `kfsw-linux`. Semihosting requires a supported Cortex-M target.
+- Omit `-flash_in_ram` to keep settings across runs.
+- For an existing custom build, set `KFSW_BUILD_DIR` and omit `--profile`. The launcher
+  requires a compiled executable in that directory.
+- Semihosting requires a supported Cortex-M target.
 
-For the two Linux test nodes, set `KFSW_CSP_VERSION=1` on both build and
-run commands to select CSP 1. This uses `linux-csp1` and
-`tests/linux-node2-csp1` under `KFSW_OUTPUT_ROOT` (default `build`).
-Leave the version unset or use `2` for `linux` and `tests/linux-node2`.
-An explicit `KFSW_BUILD_DIR` overrides the path for either node.
+For CSP 1 on the two Linux test nodes, set `KFSW_CSP_VERSION=1` on both build and run
+commands.
 
 ```bash
 KFSW_CSP_VERSION=1 ./k-fsw/tools/kfsw-linux build
@@ -199,9 +187,12 @@ KFSW_CSP_VERSION=1 ./k-fsw/tools/run-linux.sh --node 1 --uart_stdinout
 KFSW_CSP_VERSION=1 ./k-fsw/tools/run-linux.sh --node 2 --uart_stdinout
 ```
 
-The list includes fragments for special compositions. A matching name
-does not check board compatibility or enable sysbuild, select a signing key
-or set up MCUboot. Follow the update guide for those builds.
+| `KFSW_CSP_VERSION` | Node 1 and node 2 paths under `KFSW_OUTPUT_ROOT` (default `build`) |
+| --- | --- |
+| `1` | `linux-csp1` and `tests/linux-node2-csp1` |
+| Unset or `2` | `linux` and `tests/linux-node2` |
+
+An explicit `KFSW_BUILD_DIR` overrides the path for either node.
 
 ### Finding a setting
 
@@ -216,15 +207,15 @@ or set up MCUboot. Follow the update guide for those builds.
 | K-FSW services | Parameter tables and CSP access | `kfsw-services/Kconfig.param` |
 | K-FSW services | Firmware transfer, recovery and boot policy | `kfsw-services/Kconfig.fwu` and `Kconfig.boot` |
 
-For a new service, include its fragment from `kfsw-services/Kconfig` in
-the intended menu order. Keep the enabling symbol and dependent options
-together. The first matching default wins. Run the menu checks from the
-workspace root with `.venv/bin/python -B -m unittest discover -s kfsw-services/tests`.
+For a new service, include its fragment from `kfsw-services/Kconfig` in the intended menu
+order. Keep the enabling symbol and dependent options together. The first matching default
+wins. Run the menu checks from the workspace root with
+`.venv/bin/python -B -m unittest discover -s kfsw-services/tests`.
 
 ## Devicetree
 
-Use overlays for hardware instances, pins, baud rates, and flash regions.
-The NUCLEO UART/KISS profile uses:
+Use overlays for hardware instances, pins, baud rates and flash regions. The NUCLEO
+UART/KISS profile uses:
 
 ```text
 Kconfig:     CONFIG_KFSW_CSP_KISS_UART=y
@@ -232,17 +223,18 @@ chosen:      kfsw,csp-uart = &usart3
 UART:        PD8/PD9, 115200 baud, 8N1
 ```
 
-`kfsw,storage-partition` selects the storage partition. `kfsw,tmp-disk` selects
-the `zephyr,ram-disk` behind `/kfsw/tmp`; the NUCLEO points it at SRAM2 with
-`ram-region = <&sram1>`.
-`kfsw,lastwords-ram` selects a small region for the reset note. The NUCLEO keeps
-its last 32 bytes of SRAM2 for it, so that flight and Golden, which are linked
-separately, find the note at the same address. Without it the note stays in
-`__noinit` memory of the running image.
-Multi-link profiles declare separate named interfaces; see @ref communications.
+| Chosen node | Selects | NUCLEO |
+| --- | --- | --- |
+| `kfsw,storage-partition` | Storage partition | |
+| `kfsw,tmp-disk` | `zephyr,ram-disk` behind `/kfsw/tmp` | SRAM2, with `ram-region = <&sram1>` |
+| `kfsw,lastwords-ram` | Small region for the reset note | Last 32 bytes of SRAM2 |
 
-Inspect `build/<target>/zephyr/zephyr.dts` to confirm the final hardware
-description. See the [devicetree guide](https://docs.zephyrproject.org/4.4.0/build/dts/index.html)
+Flight and Golden are linked separately and find the reset note at the same address.
+Without `kfsw,lastwords-ram` the note stays in `__noinit` memory of the running image.
+Multi-link profiles declare separate named interfaces, see @ref communications.
+
+Inspect `build/<target>/zephyr/zephyr.dts` to confirm the final hardware description. See
+the [devicetree guide](https://docs.zephyrproject.org/4.4.0/build/dts/index.html)
 and [overlay how-to](https://docs.zephyrproject.org/4.4.0/build/dts/howtos.html).
 
 ## Boards and K-FSW targets
@@ -255,20 +247,19 @@ and [overlay how-to](https://docs.zephyrproject.org/4.4.0/build/dts/howtos.html)
 | `frdm_k64f` | `frdm_k64f/mk64f12` |
 | `rpi_pico_w` | `rpi_pico/rp2040/w` |
 
-`config/targets/<target>.env` maps the target to its board and tool defaults.
-Board configuration and overlays live under `app/boards/`; optional
-compositions live under `config/profiles/`.
+| Path | Content |
+| --- | --- |
+| `config/targets/<target>.env` | Board mapping and tool defaults |
+| `app/boards/` | Board configuration and overlays |
+| `config/profiles/` | Optional compositions |
 
-See @ref targets for supported features and bench results. For new hardware,
-start with Zephyr's [board-porting guide](https://docs.zephyrproject.org/4.4.0/hardware/porting/board_porting.html).
+See @ref targets for supported features and bench results. For new hardware, start with
+Zephyr's [board-porting guide](https://docs.zephyrproject.org/4.4.0/hardware/porting/board_porting.html).
 
 ## west
 
-`west update` checks out the revisions in `west.yml`.
-`west build`, `west flash`, and `west debug` invoke Zephyr's tooling.
-
-Before switching branches or updating Zephyr, follow the patch removal
-steps in @ref update_workspace. Keep any local dependency edits separate.
+Before switching branches or updating Zephyr, follow the patch removal steps in
+@ref update_workspace. Keep local dependency edits separate.
 
 From the workspace root:
 
@@ -279,15 +270,13 @@ west update
 ./k-fsw/tools/zephyr-patch.sh
 ```
 
-West leaves dependencies on a detached HEAD. See @ref development for
-how to work on a dependency branch.
+`west update` checks out the revisions in `west.yml` and leaves dependencies on a detached
+HEAD. See @ref development for how to work on a dependency branch. `west build`,
+`west flash` and `west debug` invoke Zephyr's tooling.
 
 See the [west guide](https://docs.zephyrproject.org/4.4.0/develop/west/index.html).
 
 ## Build output
-
-CMake resolves the board, Kconfig, devicetree, and module sources; Ninja
-compiles and links the image.
 
 | File under `build/<target>/` | Use |
 | --- | --- |

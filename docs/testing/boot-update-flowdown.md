@@ -1,16 +1,14 @@
 # Boot and update requirement flowdown<!-- {#boot_update_flowdown} -->
 
-This flowdown uses public SUIT and MCUboot documents for the boot and in-orbit
-update requirements. It does not assert SUIT
-conformance. SAVOIR-GS-002 (boot software) and GS-001 are ESSR-restricted and
-were not used. No SAVOIR requirement identifiers or text are reproduced.
-The local identifiers allow additional source parents to be attached later.
+This page traces each boot and in-orbit update requirement to its public source
+and its tests. The sources are SUIT and MCUboot documents. SUIT conformance is
+not asserted. HIL: NOT RUN.
 
 ## Sources and baseline
 
-The source texts are paraphrased, with no normative quotations. RFC 9124 and
-RFC 9019 are Informational RFCs. MCUboot sections use their document headings
-because the design document does not assign requirement numbers.
+Source texts are paraphrased. RFC 9124 and RFC 9019 are Informational RFCs.
+MCUboot has no requirement numbers, so its document headings identify sections.
+The restricted documents SAVOIR-GS-001 and SAVOIR-GS-002 were not used.
 
 | Document | Identity | SHA-256 of inspected local source |
 | --- | --- | --- |
@@ -18,85 +16,103 @@ because the design document does not assign requirement numbers.
 | [RFC 9019](https://www.rfc-editor.org/rfc/rfc9019) | April 2021; sections 3, 4, 4.1, 6 and 7 | `b29e6c39ff2db10cb4c138c0c45bd47a478386a6b053b02129b3704efa1008e6` |
 | [MCUboot design.md](https://github.com/mcu-tools/mcuboot/blob/ee39e2d694bd827ffd1bebbce2f571a9154e6ec2/docs/design.md) | revision `ee39e2d694bd827ffd1bebbce2f571a9154e6ec2` | `8d23b015f9e60dd49a80b44c5c9eee0a3e3b8928abae78064541f8ee64d57c13` |
 
-Committed implementation/test baseline: k-fsw `2399dd22778851905491f4ca5f62020e83833057`,
-kfsw-platform `7ee75b432b4d6020c12bd1b305538ff8fd161d26`, and kfsw-services
-`098cc91ca2e3e576dd00d811040e4cebb38cb171`. Source drift needs reassessment.
-These fingerprints identify inspected inputs, not an approval or execution result.
-The [Golden build checks and selector corrections](https://github.com/dgonzalez97/k-fsw/commit/fa946f71d7487ef7880d90924367e36dfa361d2b)
+| Repository | Committed implementation/test baseline |
+| --- | --- |
+| k-fsw | `2399dd22778851905491f4ca5f62020e83833057` |
+| kfsw-platform | `7ee75b432b4d6020c12bd1b305538ff8fd161d26` |
+| kfsw-services | `098cc91ca2e3e576dd00d811040e4cebb38cb171` |
+
+These hashes identify the reviewed inputs only. Review the matrix again when a
+source changes. The
+[Golden build checks and selector corrections](https://github.com/dgonzalez97/k-fsw/commit/fa946f71d7487ef7880d90924367e36dfa361d2b)
 were added after this baseline.
 
-The machine-readable manifest at `tests/requirements/boot-update/requirements.json`
-uses the shared version-1 schema at `tests/requirements/release/schema.json`.
-Each local requirement has explicit parents and exact case selectors or `none`
-with a reason. Multiple children of one public parent are refinements, not
-independent claims that each satisfies that whole parent. Boot attempts, store
-history, Golden selection, budget refills and startup supervision are project
-recovery-policy refinements of RFC 9019, not rules prescribed by that RFC.
+The manifest is `tests/requirements/boot-update/requirements.json`, with the
+schema in `tests/requirements/release/schema.json`.
+
+- Each local requirement lists its parents and exact test cases, or `none` with a
+  reason.
+- Several local requirements can refine one public parent. None covers the whole
+  parent alone.
+- Boot attempts, store history, Golden selection, budget refills and startup
+  supervision are K-FSW recovery policy beyond RFC 9019.
 
 ## Coverage rules
 
-`covered` means existing named tests cover the allocated local obligation;
-`partially` means an existing selector and at least one missing verification;
-`gap` means no existing selector covers the obligation. `not applicable` is
-scope tailoring with a reason. `DEVIATION` is a documented exception to a parent
-requirement. Exceptions are counted separately from gaps. `not allocated` in the HIL column
-means a software-only obligation or a tailored/deviation row, not physical PASS.
+| Status | Meaning |
+| --- | --- |
+| `covered` | Existing named tests cover the allocated local obligation. |
+| `partially` | An existing selector and at least one missing verification. |
+| `gap` | No existing selector covers the obligation. |
+| `not applicable` | Scope tailoring with a reason. |
+| `DEVIATION` | Documented exception to a parent requirement, counted separately from gaps. |
+| `not allocated` in the HIL column | Software-only obligation or a tailored/deviation row. It does not mean physical PASS. |
 
-The software column includes unit cases, Python build-gate regressions and hosted
-Robot cases tagged `software`. The physical column contains only Robot cases
-tagged `physical`.
-Selectors describe available tests, not successful runs. HIL: NOT RUN for this
-flowdown. No physical acceptance, signing-facility assurance or qualification is
-inferred. Missing implementation mechanisms remain gaps even when nearby API
-checks exist. No missing capability is waived solely because SUIT is absent.
+HIL: NOT RUN for this flowdown. A selector names an available test and does not
+record a pass. A missing mechanism stays a gap even when a nearby API has tests.
+Physical acceptance, signing-facility assurance and qualification need separate
+evidence.
 
-Python selectors name a class directly inheriting an imported `unittest.TestCase`
-and its method. The Golden regression uses resolved `.config` fixtures;
-`tools/ci/golden.py` builds the complete composition and checks its generated
-`.config`, devicetree partition and signed-image fit. On NUCLEO-L496ZG it also
-requires the FWU lite/CSP server function in the linked ELF. BOOT-014 still
-needs runtime evidence that the consumer starts and handles an update.
-Unit selectors name the ZTEST suite and case exactly, including `test_`.
-Use the directory's `testcase.yaml` for the Twister scenario; non-default and
-conditional variants are stated in the matrix. The checker validates declaration
-existence across source branches, not preprocessor reachability or execution.
-The restart fixtures require reuse of one flash file. Robot selectors use the
-file's default suite name and exact test name; they do not execute the fixture.
+| Selector | Rule |
+| --- | --- |
+| Software column | Unit cases, Python build-gate regressions and hosted Robot cases tagged `software`. |
+| Physical column | Only Robot cases tagged `physical`. |
+| Python | Names a class directly inheriting an imported `unittest.TestCase` and its method. |
+| Unit | Names the ZTEST suite and case exactly, including `test_`. The directory's `testcase.yaml` gives the Twister scenario. The matrix states non-default and conditional variants. |
+| Robot | Uses the file's default suite name and exact test name. It does not execute the fixture. |
 
-The working-tree suite `tests/unit/platform_mcuboot_auth` calls MCUboot's real
-`bootutil_img_validate` on simulated flash, including its SHA-256, key lookup,
-ASN.1 parsing and TinyCrypt ECDSA P-256 verification. It accepts an image signed
-with the run's trust anchor and rejects another key, an unsigned image (with a
-valid digest), and an otherwise identical signed image with one payload byte
-flipped; those three are refused without signature verification. ECDSA rejection
-is exercised by the other-key image carrying the trusted KEYHASH, and by the
-altered payload with a recomputed SHA-256 TLV and the original signature. The
-algorithm comes from `app/sysbuild.conf`; `app/sysbuild/mcuboot.conf` does not
-override it, and MCUboot selects TinyCrypt by default. The trust anchor is
-derived from `KFSW_MCUBOOT_KEY`, defaulting to
-`~/.config/kfsw/mcuboot-signing-key.pem` as the project scripts do; public
-development keys are rejected, and a set variable that does not name a file fails
-configuration. With the variable unset and no default file, as in CI, the anchor
-is a freshly generated key and nothing about the project key is checked.
-Project-key evidence needs a run logging `trust anchor: project`. Only the public
-key and signed test inputs enter the build output. See the suite README for scope
-and invocation. This adds software evidence for BOOT-001 outside the pinned
-baseline, without asserting target boot invocation, physical rejection or key
-custody assurance. The physical gap remains.
+The checker confirms that each named test is declared. It does not check
+preprocessor reachability or run anything. The restart fixtures must reuse one
+flash file.
+
+**Golden build gate.** `tools/ci/golden.py` builds the complete composition and
+checks its generated `.config`, devicetree partition and signed-image fit. On
+NUCLEO-L496ZG it also requires the FWU lite/CSP server function in the linked
+ELF. BOOT-014 still needs runtime evidence that the consumer starts and handles
+an update.
+
+**Signature validation.** The suite `tests/unit/platform_mcuboot_auth` runs
+MCUboot's real `bootutil_img_validate` on simulated flash, with SHA-256 and
+TinyCrypt ECDSA P-256 verification.
+
+| Image | Result |
+| --- | --- |
+| Signed with the run's trust anchor | Accepted |
+| Signed with another key | Rejected without signature verification |
+| Unsigned, with a valid digest | Rejected without signature verification |
+| Signed, with one payload byte flipped | Rejected without signature verification |
+| Signed with another key, carrying the trusted KEYHASH | Rejected by ECDSA |
+| Altered payload, recomputed SHA-256 TLV and original signature | Rejected by ECDSA |
+
+The algorithm comes from `app/sysbuild.conf`. The key comes from
+`KFSW_MCUBOOT_KEY`.
+
+| `KFSW_MCUBOOT_KEY` | Trust anchor |
+| --- | --- |
+| Names a file | That key. Public development keys are rejected. |
+| Set, but does not name a file | Configuration fails. |
+| Unset | `~/.config/kfsw/mcuboot-signing-key.pem`, as in the project scripts. Public development keys are rejected. |
+| Unset with no default file, as in CI | Freshly generated key. Nothing about the project key is checked. |
+
+To prove the project key was used, look for `trust anchor: project` in the log.
+Only the public key and signed test inputs enter the build output. See the suite
+README for how to run it.
+
+This is software evidence for BOOT-001 outside the pinned baseline. The physical
+gap remains.
 
 ## Hosted interrupted staging selectors
 
-H2 adds eight exact software Robot selectors in `tests/hil/fwu.robot`, listed
-in the [FWU checkpoint matrix](../../tests/hil/fwu/README.md#hosted-staging-recovery-h2).
-They cover FTP and lite at erase pages 1/80 and committed bytes 512/65,536.
-Their declarations are required by `tests/requirements/software.json` in the
-ROBOT job. Registration does not establish a runtime PASS.
+Eight software Robot cases in `tests/hil/fwu.robot` interrupt FTP and lite
+uploads at erase pages 1/80 and committed bytes 512/65,536. The
+[FWU checkpoint matrix](../../tests/hil/fwu/README.md#hosted-staging-recovery-h2)
+lists them. `tests/requirements/software.json` requires them in the ROBOT job.
+Registration alone is no runtime PASS.
 
 ## Counts
 
-Counts are derived from the manifest, once per local identifier and once per
-unique `(document, section, original requirement ID)` parent. Repeated parent
-references and multiple tests do not increase either denominator.
+Each local identifier and each unique
+`(document, section, original requirement ID)` parent counts once.
 
 | Local requirement status | Count |
 | --- | ---: |
@@ -183,9 +199,8 @@ Parent applicability does not assert complete coverage; use every child and its 
 
 ## Tailoring and deviation
 
-These scope decisions describe the selected on-device full-image composition.
-Off-device obligations still need system-level evidence; this flowdown cannot
-accept private-key custody or a signing facility on the strength of runtime tests.
+Scope is the on-device full-image composition. Off-device obligations, including
+private-key custody and the signing facility, need system-level evidence.
 
 | Local requirement | Source requirement | Reason / decision |
 | --- | --- | --- |
@@ -208,9 +223,7 @@ accept private-key custody or a signing facility on the strength of runtime test
 
 ## Verification backlog
 
-Each entry names a proposed missing case, not an existing selector. Implementation
-work named in an entry must precede its acceptance test. These gaps are retained;
-this documentation change does not add firmware behavior or close them.
+Each entry names a missing test. All gaps remain open.
 
 - KFSW-BOOT-001 (physical): Boot / Wrong Key And Altered Primary Never Execute: exercise both candidates and an already-installed altered primary on NUCLEO. The standalone rollback.sh is supporting evidence, not a Robot selector.
 - KFSW-BOOT-002 (physical): Boot / Golden Starts At Its Linked Address Without Copying Flight: verify the program counter, rejected Golden signature and unchanged flight slot.
@@ -258,42 +271,40 @@ this documentation change does not add firmware behavior or close them.
 
 ## Limits and later physical execution
 
-The hook tests mock `boot_go` and `bootutil_img_validate`. They verify selection,
-ordering and failure policy, not MCUboot cryptographic implementation or real swap
-resumption. Golden replacement tests exercise real signatures, but do not prove
-the boot hook's real validation path. MCUboot's signed-image digest does not cover
-all unused partition bytes. CRC and an unsigned transfer digest prove neither
-signer identity nor actor rights; the node PIN is a separate control.
-Image bounds and Golden's reset vector do not establish general device compatibility.
+| Evidence | Limit |
+| --- | --- |
+| Hook tests | Mock `boot_go` and `bootutil_img_validate`. They verify selection, ordering and failure policy. They do not verify MCUboot cryptography or real swap resumption. |
+| Golden replacement tests | Exercise real signatures. They do not prove the boot hook's real validation path. |
+| MCUboot signed-image digest | Does not cover all unused partition bytes. |
+| CRC and unsigned transfer digest | Prove neither signer identity nor actor rights. The node PIN is a separate control. |
+| Image bounds and Golden's reset vector | Do not establish general device compatibility. |
+| `tests/hil/mcuboot/` and `tests/hil/golden-*.sh` | Supporting references only. `tests/hil/mcuboot/rollback.sh` is not a Robot case. |
+| CAN interruption Robot case | Resets during staging erase and write only. MCUboot swapping is not interrupted. |
+| Hosted lossy-link Robot cases | Establish software exchange over a PTY bridge. They do not establish physical CAN or RF performance. |
 
-Golden replacement requires `CONFIG_KFSW_GOLDEN_UPDATE=y`. Its unit suite is
-`kfsw.services.golden_update`. Replacement has an erase/body/header window in
-which Golden can be lost. Confirmed flight is the fallback during that window;
-simultaneous flight corruption is not covered by an atomic-replacement guarantee.
-The flight CAN fixture does not test an enabled Golden replacement campaign.
+**Warning. Golden replacement** can lose Golden during the erase/body/header
+window. Confirmed flight is the only fallback, and replacement is not atomic if
+flight is corrupted at the same time. It requires `CONFIG_KFSW_GOLDEN_UPDATE=y`.
+Its unit suite is `kfsw.services.golden_update`. The flight CAN fixture does not
+cover it.
 
-Standalone procedures under `tests/hil/mcuboot/` and `tests/hil/golden-*.sh` are
-supporting references only. In particular, `tests/hil/mcuboot/rollback.sh` is
-not a Robot case. The CAN interruption Robot case resets during staging erase
-and write, not during MCUboot swapping. Hosted lossy-link Robot cases establish
-software exchange over a PTY bridge, not physical CAN or RF performance.
+**Hosted staging** runs with MCUboot disabled. It cannot execute, confirm or
+revert a candidate, spend boot attempts or resume an interrupted swap, so
+KFSW-BOOT-004/006/012 gain no evidence from it. Its resets happen between flash
+operations and do not cover power loss during a flash pulse.
 
-All eight H2 staging checkpoints have hosted analogues; their complete boot
-outcomes remain bench-only. The hosted composition disables MCUboot. It cannot
-execute a candidate, confirm or revert it, consume MCUboot boot attempts, or
-resume an interrupted swap. KFSW-BOOT-004/006/012 and every existing missing
-verification entry remain unchanged. Between-operation native resets also do
-not establish recovery from electrical power loss during a flash pulse.
+**Bench acceptance** needs separate authorization. Use the
+[existing NUCLEO FWU fixture](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/hil/fwu/README.md).
 
-This change authorizes no bench execution. For later acceptance, use the
-[existing NUCLEO FWU fixture](https://github.com/dgonzalez97/k-fsw/blob/2399dd22778851905491f4ca5f62020e83833057/tests/hil/fwu/README.md) with human-confirmed
-wiring, by-id console identity, CAN at 500 kbit/s and a separate UART/KISS link.
-Record image/configuration hashes, effective routes, both transport counters,
-bidirectional pings, candidate identity, confirmation state, boot budget/reason
-and Golden entry count. Check normal and Golden compositions. A source route
-example is not proof of the effective route table. Preserve local bench inputs.
+1. Have a person confirm the wiring. Use by-id console identity, CAN at
+   500 kbit/s and a separate UART/KISS link.
+2. Check normal and Golden compositions.
+3. Record image/configuration hashes, the effective routes read from the node,
+   both transport counters, bidirectional pings, candidate identity, confirmation
+   state, boot budget/reason and Golden entry count.
+4. Preserve local bench inputs.
 
-Validate the traceability data and tooling from the workspace root:
+Validate the traceability data and tooling from the workspace root.
 
 ```bash
 ./.venv/bin/python k-fsw/tools/requirement_trace.py
@@ -303,6 +314,6 @@ Validate the traceability data and tooling from the workspace root:
 ./k-fsw/tools/ci/docs.sh
 ```
 
-The quality stage explicitly checks both release and boot/update manifests.
-It checks schema, safe test paths, named ZTEST declarations, Python
-`unittest.TestCase` methods, Robot declarations and Robot software/physical tags. It does not run the referenced firmware or physical tests.
+The quality stage checks the schema, test paths, test declarations and Robot tags
+in the release and boot/update manifests. It does not run the referenced firmware
+or physical tests.

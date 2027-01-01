@@ -1,21 +1,23 @@
 # Firmware update<!-- {#firmware_update} -->
 
-Upload a signed image, reboot into it, then confirm it after checking the node.
-The L4 swap profile restores the previous image if the trial is unconfirmed at
-the next reset. F7 uses the A + Golden recovery arrangement described below.
-The watchdog causes that reset only when it is configured and health
-monitoring stops feeding it.
+Upload a signed image, reboot into it, check the node, then confirm it.
+
+| Target | If the new image fails |
+| --- | --- |
+| L4 swap profile | The next reset restores the previous image if the trial is unconfirmed |
+| F746 | A + Golden recovery, described below |
+
+A hung image resets on its own only when the watchdog and health monitoring are
+configured.
 
 ## Slots and image states
 
 The NUCLEO-L496ZG swap profile uses three image partitions.
 
 - **Slot 0** holds the running flight image.
-- **Slot 1** receives the upload. After a swap it holds the previous image
-  until the trial ends.
-- **Golden** holds a recovery image that MCUboot can run in place.
-  Provision it with `tools/golden.sh flash` as described in @ref development.
-  Replacing Golden from flight requires a separate build option.
+- **Slot 1** receives the upload. After a swap it holds the previous image.
+- **Golden** holds a recovery image that runs in place. Provision it with
+  `tools/golden.sh flash` (@ref development).
 
 See @ref targets for the flash addresses.
 
@@ -32,39 +34,31 @@ stateDiagram-v2
     Golden --> Staged: operator uploads a new image
 ```
 
-`Confirmed` is a normal node. An update moves it to `Staged`: the image is in
-slot 1, checked, and MCUboot has been asked for a trial swap
-(`boot_request_upgrade(BOOT_UPGRADE_TEST)` in `kfsw-services/src/fwu/fwu.c`).
-Nothing changes until the next reset. At that reset MCUboot checks the
-signature of slot 1, swaps the two slots and starts the new image as a
-`Trial`.
+| State | Meaning |
+| --- | --- |
+| `Confirmed` | Normal node |
+| `Staged` | The image is in slot 1 and checked, and a trial swap is requested (`boot_request_upgrade(BOOT_UPGRADE_TEST)` in `kfsw-services/src/fwu/fwu.c`). Nothing changes until the next reset |
+| `Trial` | MCUboot checked the signature, swapped the slots and started the new image |
+| `Golden` | Recovery image running in place |
 
-A trial ends in one of two ways. The operator checks the node and writes
-`boot_confirmed` (table 32, offset `0x28`), and the new image stays. Or the
-node resets for any reason before that, and MCUboot swaps the previous image
-back. While MCUboot still needs slot 1 for that revert, the update service
-refuses a new upload and an abort with `busy`.
+**Ending a trial.** Write `boot_confirmed` (table 32, offset `0x28`) to keep the new
+image. **Any earlier reset restores the previous one.** Uploads and aborts return `busy`
+while the trial runs.
 
-The MCUboot hook is the second recovery path. After swaps and reverts it
-consumes an attempt before jumping to the primary, including on commanded
-resets. A valid trial runs even at zero; a confirmed image with zero budget,
-or an invalid slot0, selects Golden. MCUboot validates its signature and bounds
-and executes it from `0x080c0000`, leaving the flight image in slot0.
+**Entering Golden.** Every primary start spends one boot attempt, including commanded
+resets. A valid trial runs even at zero. A confirmed image with zero budget, or an invalid
+slot0, selects Golden. MCUboot checks Golden's signature and runs it from `0x080c0000`.
+The flight image stays in slot0.
 
-Golden leaves the budget at zero and cannot confirm the flight image.
-It supervises startup and the system workqueue. Its ground watchdog
-defaults to 24 hours.
+**Running Golden.** The budget stays at zero. Golden cannot confirm the flight image. Its
+ground watchdog defaults to 24 hours.
 
-To leave Golden, refill `boot_attempts_left` and reboot, or activate a new
-flight image and reboot. Both FTP and FWU lite refill the budget on
-activation. If a trial fails, MCUboot restores the previous flight image.
-The remaining budget determines whether that image can start.
+**Leaving Golden.** Refill `boot_attempts_left`, or activate a new flight image, then
+reboot. Activation through FTP or FWU lite refills the budget.
 
 ## An update from the ground
 
-With FWU lite, the operator sends a signed image from the ground node's
-console. The flight application writes each block directly to slot 1.
-MCUboot checks the signature and swaps the slots after the flight node resets.
+Send a signed image with FWU lite from the ground node's console.
 
 ```mermaid
 sequenceDiagram
@@ -105,18 +99,15 @@ sequenceDiagram
     end
 ```
 
-If the link drops, repeat `send` with the same image to resume. Use
-`validate` to check the stored bytes. The `flash` command schedules a trial
-swap. Check `fwu_swap_scheduled` in table 30 before issuing `csp reboot`.
-After the reset, `boot_image` in table 32 identifies the running image.
+- If the link drops, repeat `send` with the same image to resume.
+- Check `fwu_swap_scheduled` in table 30 before issuing `csp reboot`.
+- After the reset, `boot_image` in table 32 identifies the running image.
 
-FTP upload to `/firmware.bin` takes the same writer and ends in the same
-`Staged` state, with a CRC32 check instead of the SHA-256.
+FTP upload to `/firmware.bin` ends in the same `Staged` state after a CRC32 check.
 
 ## Selecting the update paths
 
-`CONFIG_KFSW_FWU` is the shared flash writer, transfer ownership and bootloader
-backend. The front ends are selected separately:
+Both paths need `CONFIG_KFSW_FWU`. Select the front ends separately.
 
 | Selection | Configuration |
 | --- | --- |
@@ -125,50 +116,42 @@ backend. The front ends are selected separately:
 | Both | `CONFIG_KFSW_FWU_STANDARD=y`, `CONFIG_KFSW_FWU_LITE=y` |
 | Neither (build warning) | `CONFIG_KFSW_FWU_STANDARD=n`, `CONFIG_KFSW_FWU_LITE=n` |
 
-Enable the shared backend for either path. Lite over CSP also needs
-`CONFIG_KFSW_FWU_LITE_CSP=y`. Standard defaults on when the shared backend is
-selected, preserving existing compositions. L496 Golden selects lite only;
-F746 Golden carries both FTP and lite. Generic FTP remains independent. In a
-lite-only build, `firmware.bin`
-is an ordinary FTP filename, and the normal `fwu` shell group is absent.
+- Lite over CSP also needs `CONFIG_KFSW_FWU_LITE_CSP=y`.
+- Standard is on by default.
+- L496 Golden selects lite only. F746 Golden carries both FTP and lite.
+- In a lite-only build, `firmware.bin` is an ordinary FTP filename and the `fwu` shell
+  group is absent.
 
-Both update paths accept the same target-specific artifact bytes. MCUboot
-images include the header, payload and signature TLVs; use `zephyr.signed.bin`.
-Build a separate artifact for each target. Native tests prove transfer and
-stored bytes; they do not execute a received MCU image.
+Both paths accept `zephyr.signed.bin`, built separately for each target. Native tests
+check transfer and stored bytes. They do not execute a received MCU image.
 
 ## Replacing Golden from flight
 
-Only confirmed flight can replace Golden. Finish or cancel any pending
-swap first. The operation leaves the flight image in slot 0 untouched.
+Only a confirmed flight image can replace Golden. Finish or cancel any pending swap
+first. Slot 0 stays untouched.
 
-**Golden is unavailable during the copy.** A power loss after erase can
-leave the node without a recovery image. MCUboot can still start a valid
-flight image, even at zero attempts. If that image also fails, Golden
-cannot recover the node until a valid copy is installed.
+**Golden is unavailable during the copy.** A power loss after the erase can leave the node
+without a recovery image. MCUboot can still start a valid flight image, even at zero
+attempts. If that image also fails, the node has no recovery until a valid copy is
+installed.
 
 ### Build the flight image
 
-Replacement is off by default (`CONFIG_KFSW_GOLDEN_UPDATE=n`). On the
-NUCLEO-L496ZG swap profile, add `nucleo-mcuboot-fwu-lite.conf` and then
-`nucleo-golden-update.conf` to the usual MCUboot and FWU configuration.
-The latter enables the writer and the event service. Golden itself cannot
-include the writer. Pico W leaves it disabled. A receiver built without the
-writer rejects the command and omits the handler, validator and copy code.
+Replacement is off by default (`CONFIG_KFSW_GOLDEN_UPDATE=n`). On the NUCLEO-L496ZG swap
+profile, add `nucleo-mcuboot-fwu-lite.conf` and then `nucleo-golden-update.conf` to the
+usual MCUboot and FWU configuration.
 
-This profile requires MCUboot ECDSA P-256 signatures. The build embeds the
-public key from the application's signing key pair and rejects other
-algorithms. MCUboot accepts a correctly signed older version because the
-version and hardware security-counter checks are disabled.
-
-The profile sets the upload server stack to the 6144-byte default for this
-feature. Peak stack use on the board has yet to be measured.
+- Golden itself cannot include the writer. Pico W leaves it disabled.
+- A receiver built without the writer rejects the command.
+- The profile requires MCUboot ECDSA P-256 signatures and embeds the application's public
+  key.
+- **Downgrades are accepted.** MCUboot runs a correctly signed older version.
+- The upload server stack is 6144 bytes. Peak use on the board is not measured.
 
 ### Stage and install the image
 
-Build `zephyr.signed.bin` for the Golden address with `nucleo-golden.overlay`.
-Upload it to slot 1 and verify the stored bytes. Only the last command
-writes Golden. Use `golden` in place of `flash` for this image.
+Build `zephyr.signed.bin` for the Golden address with `nucleo-golden.overlay`. Only the last
+command writes Golden.
 
 ```text
 fwu_lite send <node> /absolute/path/to/golden/zephyr.signed.bin
@@ -176,30 +159,28 @@ fwu_lite validate <node>
 fwu_lite golden <node> <pin>
 ```
 
-The `golden` command (FWU lite opcode 7) requires the target node's PIN.
-The sender's node number and link confer no authority. The receiver checks
-that the request belongs to the current verified transfer and generation.
-It rejects stale requests, active readers and missing or incorrect PINs.
+The `golden` command (FWU lite opcode 7) requires the target node's PIN and the current
+verified transfer. Stale requests and active readers are rejected.
 
-Before erasing Golden, the receiver checks the image against the partition
-size, parses the MCUboot header and TLVs, and verifies the signer key hash
-and P-256 signature. The SHA-256 digest covers the header, body and protected
-TLVs. The reset vector must select Thumb code inside the image body at
-Golden's address. Unsupported flags, invalid or duplicate TLVs and failed
-checks leave the existing Golden image intact.
+Before erasing Golden, the receiver checks:
 
-The FWU lock excludes other uploads, aborts, reads and activation while the
-receiver validates and copies the image. It writes the body and signature
-first, commits the header last and checks the destination again. A reset
-after the last write can leave a valid image even if the reply was lost.
-The command neither reboots the node nor schedules a flight swap.
+- the image against the partition size
+- the MCUboot header and TLVs
+- the signer key hash and P-256 signature
+- the SHA-256 digest over the header, body and protected TLVs
+- that the reset vector selects Thumb code inside the image body at Golden's
+  address
+
+A failed check leaves the existing Golden image intact.
+
+The header is written last and the destination is checked again. Other FWU operations wait
+during the copy. The command neither reboots the node nor schedules a flight swap.
 
 ### Check the result
 
 The copy can take longer than a ground contact. If the reply is lost, check
-the transfer status and table 30 before retrying. Repeating a successful
-request in the same session returns the result without another erase or
-attempt. Use `abort` from the owning session to free the staging slot.
+`fwu_lite status <node>` and table 30 before retrying. Repeating a successful request in the
+same session erases nothing. Free the staging slot with `fwu_lite abort <node>`.
 
 | Parameter | Offset | Meaning |
 | --- | --- | --- |
@@ -209,57 +190,74 @@ attempt. Use `abort` from the owning session to free the staging slot.
 | `golden_update_result` | `0x34` | Last signed errno; zero on success |
 | `golden_update_state` | `0x38` | 0 idle, 1 accepted/writing, 2 completed, 3 failed/refused |
 
-The 32-bit counters wrap and reset on boot. Parameter reads wait for the
-writer lock. The FWU log and event (source 11, ID 1) record acceptance
-before erase, completion after verification, or failure. The payload holds
-the state (`u8`), result (`i32`) and attempt count (`u32`) in big-endian
-order. Only journaled records survive a restart.
+The 32-bit counters wrap and reset on boot. Parameter reads wait for the writer. The FWU log
+and event (source 11, ID 1) record acceptance, completion and failure. The event payload
+holds the state (`u8`), result (`i32`) and attempt count (`u32`) in big-endian order. Only
+journaled records survive a restart.
 
 ### Software checks
 
-- `tests/unit/services_golden_update` uses real signatures and simulated
-  flash to test refusals, read and write errors, erase failures, header
-  ordering and repeated requests.
-- `platform_mcuboot_hook` checks that confirmed flight can still boot when
-  Golden is erased, has a partial header or fails signature verification.
-- `tools/ci/golden-update.py <off-build> <on-build>` checks the writer in
-  both builds and verifies the downgrade settings. `tools/ci/golden.py`
-  checks the Golden image's features, size and link address.
+- `tests/unit/services_golden_update` tests refusals, flash errors and repeated requests
+  with real signatures on simulated flash.
+- `platform_mcuboot_hook` checks that confirmed flight boots with an erased or invalid
+  Golden.
+- `tools/ci/golden-update.py <off-build> <on-build>` checks the writer and downgrade
+  settings.
+- `tools/ci/golden.py` checks the Golden image's features, size and link address.
 
 ## Permanent Golden replacement of A
 
-The F746 recovery composition carries standard FTP and FWU lite over CSP.
-`tools/ci/golden.py --board nucleo_f746zg` builds it with
-`f746-minimal.conf`, `f746-golden.conf`, `f746-zms-storage.conf`,
-`f746-boot-budget.conf` and `f746-golden-upload.conf`, plus the CAN, UART,
-flash-map, recovery-target and boot-mode overlays. Do not layer the L496
-`nucleo-mcuboot-fwu.conf` swap/scrub profile into it.
-
-The layout is boot 64 KiB, executable Golden 192 KiB, A 256 KiB and files
-512 KiB. There is no B slot. FTP uses LittleFS over the shared ZMS owner.
-Golden disables parameter persistence, swap integration, scrub, Golden
-replacement, automatic confirmation and stable-run budget refill. If storage
-mount fails, FTP is unavailable; lite, parameters and commands still start.
-Unknown media is refused without formatting it.
-
-From any ground node with a matching return route, with the PIN of the board last:
+This applies to the F746, where slot A holds the only flight image. End the upload with the
+PIN of the board.
 
 ```text
 ftp put 3 /build/zephyr.signed.bin /firmware.bin 1234
 ftp get 3 /boot/firmware_1.bin /build/readback.bin
 ```
 
-Compare the readback with the uploaded signed artifact. `firmware_1.bin` is
-physical A and `firmware_2.bin` is permanent Golden. Both file views are
-read-only. A reader of A excludes uploads and aborts; active or failed writes
-exclude A readers. Recovery bounds reads by the complete partition without a
-swap trailer, including F746's single-sector A. Golden bytes must remain
-unchanged throughout both upload paths. Upload completion does not reboot the
-node or establish MCUboot signature acceptance.
+Compare the readback with the uploaded file. The upload does not reboot the node. MCUboot
+checks the signature at the next boot.
 
-The supported composition matrix has seven full cells. H denotes hosted
-native_sim, L denotes L496, F denotes F746, 1 means replacement of A from
-recovery, 2 means the A/B swap layout, and S/L denote standard FTP/lite.
+**There is no previous-A rollback.** Golden writes A directly. Starting or aborting an
+upload erases all of A. After an interrupted upload, MCUboot must reject A and return to
+Golden.
+
+**A complete valid signed A may boot after any reset**, even before validation or
+activation.
+
+**Layout.** There is no B slot.
+
+| Region | Size |
+| --- | --- |
+| Boot | 64 KiB |
+| Executable Golden | 192 KiB |
+| A | 256 KiB |
+| Files | 512 KiB |
+
+**Build.** `tools/ci/golden.py --board nucleo_f746zg` builds the F746 recovery image with
+FTP and FWU lite over CSP. It uses `f746-minimal.conf`, `f746-golden.conf`,
+`f746-zms-storage.conf`, `f746-boot-budget.conf` and `f746-golden-upload.conf`, plus the
+CAN, UART, flash-map, recovery-target and boot-mode overlays. Do not add the L496
+`nucleo-mcuboot-fwu.conf` profile.
+
+**Golden configuration.** Golden disables parameter persistence, swap integration, scrub,
+Golden replacement, automatic confirmation and stable-run budget refill. If storage does
+not mount, FTP is unavailable, and lite, parameters and commands still start. Unknown media
+is never formatted.
+
+**File views.** `firmware_1.bin` is A and `firmware_2.bin` is Golden. Both are read-only. An
+open reader of A blocks uploads and aborts.
+
+**Lite sequence.**
+
+1. Upload and run `fwu_lite validate`. It checks the stored CRC32 and SHA-256.
+2. Run `fwu_lite flash`. Expect state `ready` with `swap_scheduled=false`.
+3. Reset the board with a separate command. MCUboot verifies the signature before it
+   selects A.
+4. If A is rejected, upload again from Golden. Transfer state is lost at a restart.
+
+The codes in this support table combine target (H hosted native_sim, L L496, F F746), layout
+(1 replacement of A, 2 A/B swap) and path (S standard FTP, L lite).
 
 | Target/layout | Standard FTP | Lite |
 | --- | --- | --- |
@@ -268,35 +266,17 @@ recovery, 2 means the A/B swap layout, and S/L denote standard FTP/lite.
 | L496 swap | L2S | L2L |
 | F746 recovery replacement | F1S | F1L |
 
-H1S supplements the seven full cells; it is not an eighth full acceptance
-cell. L496 replacement and F746 swap cells remain excluded by layout. This
-matrix describes composition support, not physical acceptance.
+The table shows build support and gives no physical acceptance. H1S has core coverage only.
 
-Only permanent Golden writes A. BEGIN erases all of A, destroying the previous
-image. ABORT also erases A. An interrupted upload may leave A incomplete;
-MCUboot must reject it and return to Golden. There is no previous-A rollback.
-A complete valid signed A may boot after an independent reset before explicit
-validation or activation: Golden writes A directly. These commands do not add
-a boot gate to the approved A + Golden layout. Transfer state is volatile; after a restart
-begin a new upload rather than resuming it.
+**Tests.** `tools/ci/unit.sh` runs the recovery guard and restart check after Twister. For
+a focused run:
 
-VERIFY flushes flash and independently reads the declared artifact bytes,
-checking their CRC32 and SHA-256. START_FLASHING requires that verification:
-READY means the image is verified, with
-`swap_scheduled=false`. It does not reset the board. Command a reset separately;
-MCUboot verifies the signature before selecting A. CRC is not authentication.
-Golden remains available for another upload if A is rejected. The existing L4
-swap profiles retain their offset, trailer and trial rollback behavior.
+1. Build `tests/unit/services_fwu` with recovery enabled.
+2. Run
+   `python3 tests/unit/services_fwu/check_recovery.py /tmp/<build-directory>`.
 
-The native FWU and FWU-lite suites include recovery variants. `tools/ci/unit.sh`
-runs the recovery guard and restart check after Twister. For a focused run,
-build `tests/unit/services_fwu` with recovery enabled, then run
-`python3 tests/unit/services_fwu/check_recovery.py /tmp/<build-directory>`
-to check rejected compositions and restart after a partial upload. The restart
-process selects only the inspection test, which checks idle service state and
-inherited partial bytes before any abort or BEGIN. These checks
-use simulated flash; they do not establish signature enforcement or physical
-Golden fallback.
+It checks rejected configurations and a restart after a partial upload on simulated flash.
+Signature enforcement and physical Golden fallback need a bench test.
 
 ## Firmware files
 
@@ -307,24 +287,19 @@ With `CONFIG_KFSW_FWU_FILES`, FTP exposes both flash slots:
 | `/boot/firmware_1.bin` | Primary slot (`slot0`): the running image |
 | `/boot/firmware_2.bin` | Secondary slot (`slot1`): the uploaded or previous image |
 
-On the NUCLEO swap profile, MCUboot moves the candidate into the primary slot.
-The previous image remains in the secondary slot until the next upload or
-`fwu abort` erases it. These names identify slots, not firmware versions.
-
 ```text
 ftp ls 2 /boot
 ftp get 2 /boot/firmware_1.bin /build/running.bin
 ftp get 2 /boot/firmware_2.bin /build/previous.bin
 ```
 
-The files read flash directly; they use no space in the board's LittleFS
-partition. They contain the MCUboot header, payload and TLVs, without slot
-padding or swap metadata. The local mount is `/kfsw/boot`.
-
-Both files are read-only. A secondary-slot reader blocks upload, abort and swap
-requests until it closes. An incomplete or failed upload is unavailable.
-A readable image has passed structural checks; MCUboot checks its signature
-before booting it.
+- The previous image stays in the secondary slot until the next upload or `fwu abort`
+  erases it.
+- The files are read-only and use no LittleFS space. They contain the MCUboot header,
+  payload and TLVs. The local mount is `/kfsw/boot`.
+- A secondary-slot reader blocks upload, abort and swap requests until it closes.
+- An incomplete or failed upload is unavailable. A readable image has passed structural
+  checks. MCUboot checks its signature at boot.
 
 ## FTP upload
 
@@ -334,23 +309,19 @@ Place `zephyr.signed.bin` in the sending node's filesystem, then run:
 ftp put 2 /build/zephyr.signed.bin /firmware.bin 1234
 ```
 
-The last argument is the PIN of the receiving node. Leave it out only for a node
-from v1.2.5 or earlier, which accepts uploads from node 16.
+- The last argument is the PIN of the receiving node. Leave it out only for a node from
+  v1.2.5 or earlier, which accepts uploads from node 16.
+- `/firmware.bin` is the reserved upload path (`CONFIG_KFSW_FTP_FIRMWARE_PATH`).
+- Local paths are relative to `/kfsw/ftp` on the sending node. Linux host paths do not
+  work here.
 
-`/firmware.bin` is the reserved upload path
-(`CONFIG_KFSW_FTP_FIRMWARE_PATH`). It writes the secondary slot directly.
-FTP paths such as `/build/zephyr.signed.bin` are relative to `/kfsw/ftp` on the
-sending node; they are not paths on its Linux host.
-
-Successful completion checks the IEEE CRC32 against received and independently
-read stored bytes, flushes the image to flash and schedules a trial boot. FTP
-retains its existing CRC-only wire metadata; content-based resume belongs to
-FWU lite. Read it back through `/boot/firmware_2.bin` before
-resetting the board.
+A complete upload passes a CRC32 check of the stored bytes and schedules a trial boot. Read
+it back through `/boot/firmware_2.bin` before resetting the board. FTP uploads cannot
+resume.
 
 ## Boot, check, confirm
 
-On the flight console:
+Reboot into the candidate from the flight console.
 
 ```text
 fwu status
@@ -358,44 +329,43 @@ reboot 1234
 mcuboot
 ```
 
-Check the running version over the link with `csp ident 2`. A completed upload
-does not prove that the candidate booted. Check node health and read back the
-previous image before accepting the candidate. Confirm it through the boot table,
-with the PIN of the node:
+1. Check the running version with `csp ident 2`.
+2. Check node health.
+3. Read back the previous image.
+4. Confirm the candidate with the PIN of the node.
 
 ```text
 param set 2 boot_confirmed 1 1234
 param get 2 boot_attempts
 ```
 
-`boot_attempts` drops to 0 once the confirmation is written. A value above 0
-means the image is still on trial and the next reset reverts it.
+`boot_attempts` reads 0 once the confirmation is written. Above 0, the image is still on
+trial and the next reset reverts it. On the board's own console, use `mcuboot confirm`.
 
-On the board's own console, `mcuboot confirm` does the same.
+To revert, reset without confirming.
 
-To revert, reset without confirming. Upload and abort requests return `busy`
-while MCUboot needs the secondary image for trial rollback. An unreadable
-trailer also blocks erasure, including Golden replacement. A TEST request cut
-short by a reset leaves a damaged trailer magic: MCUboot ignores that image, and
-the next upload erases it. If a TEST request
-succeeds but its readback fails, a reset may still install the trial. Keep
-the node powered, check the trailers and have the owning session cancel the
-request before resetting. The service forgets session ownership at reset.
-Do not use the MCUboot maintenance shell to change slots during an upload.
+| Case | Behavior |
+| --- | --- |
+| MCUboot needs the secondary image for trial rollback | Upload and abort requests return `busy` |
+| Trailer unreadable | Erasure is blocked, including Golden replacement |
+| TEST request cut short by a reset | The trailer magic is damaged. MCUboot ignores that image and the next upload erases it |
+| TEST request succeeds but its readback fails | A reset may still install the trial. Keep the node powered, check the trailers and have the owning session cancel the request before resetting |
+
+The service forgets session ownership at reset. Do not use the MCUboot
+maintenance shell to change slots during an upload.
 
 ## CAN profile
 
-The NUCLEO updates over CAN with the MCUboot, update and CAN profiles combined,
-and FWU lite if wanted. The exact build, signed with the same key as the
-installed bootloader, and the upload, readback, revert and confirmation tests
-are in [tests/hil/fwu/README.md](https://github.com/dgonzalez97/k-fsw/blob/main/tests/hil/fwu/README.md). The image to
-send is `build/<target>/app/zephyr/zephyr.signed.bin`.
+1. Build the NUCLEO with the MCUboot, update and CAN profiles, plus FWU lite if wanted. See
+   [tests/hil/fwu/README.md](https://github.com/dgonzalez97/k-fsw/blob/main/tests/hil/fwu/README.md)
+   for the exact build and tests.
+2. Set the host adapter and flight node to 500 kbit/s.
+3. Send `build/<target>/app/zephyr/zephyr.signed.bin`, signed with the key of the installed
+   bootloader.
 
-The host adapter and flight node use 500 kbit/s. The radio uses the same
-services; match the UART baud rate at each radio end. When radio encryption is
-enabled, establish both sessions with `comms uhf connect` before uploading. See
-@ref communications for key setup. Firmware signatures and radio keys serve
-separate purposes; keep separate keys for them.
+The same commands work over the radio. Match the UART baud rate at each radio end. With
+encryption, run `comms uhf connect` before uploading (@ref communications). Use separate keys
+for firmware signatures and the radio.
 
 ## Errors
 
@@ -409,26 +379,19 @@ separate purposes; keep separate keys for them.
 | `-EIO` when scheduling | Check MCUboot configuration and the write offset |
 | `fwu abort` fails | Read the flash error and retry cleanup; the slot may still contain bytes |
 
-`fwu abort` erases the secondary slot, including any previous image kept there.
-A failed erase leaves the service in `failed` with its transfer details intact.
+**`fwu abort` erases the secondary slot, including any previous image kept there.** A failed
+erase leaves the service in `failed`.
 
 ## FWU lite
 
-FWU lite uploads directly through CSP without an intermediate receiver file.
-Its protocol is independent of the underlying CSP interface: the effective CSP
-route selects CAN or UART/KISS. I2C requires a working CSP interface in the
-communications layer; this update does not add one or automatic link switching.
-
-Nodes built with `tools/k-ground` enable `CONFIG_KFSW_FWU_LITE_HOST_FILES` by
-default and can read an absolute host path outside `/kfsw/`. Put the generated
-test artifact at the project checkout root, keeping it out of Git:
+Copy the signed image to the checkout root. Keep it out of Git.
 
 ```bash
 cp /absolute/path/to/build/app/zephyr/zephyr.signed.bin ./firmware.bin
 sha256sum ./firmware.bin
 ```
 
-Then use the Linux KFSW console:
+Send it from the ground node's console.
 
 ```text
 fwu_lite send 2 /absolute/path/to/k-fsw/firmware.bin
@@ -437,73 +400,64 @@ fwu_lite validate 2
 fwu_lite flash 2 1234
 ```
 
-`send` reports receipt only. It does not validate, activate or reset the target.
-`flash` quotes the PIN of the target, `CONFIG_KFSW_NODE_PIN`. A node from v1.2.5
-or earlier, its Golden image included, has no PIN and ignores a request that
-quotes one: the sender then reports outcome-unknown. Leave the PIN out for such a
-node. A newer node refuses a request without it.
-`validate` independently reads stored bytes and checks CRC32 and SHA-256,
-leaving `verified`. `flash` requires that state and leaves `ready`; repeating
-it returns the same outcome without scheduling or counting another update.
-Check `swap_scheduled` and the target's boot arrangement before a separate reset.
-MCUboot retains flight signature authority; the digest is content identity,
-not sender authentication or pre-boot signature validation. The separate
-Golden operation above adds signature validation before writing recovery.
+| Command | Effect |
+| --- | --- |
+| `send` | Reports receipt only. Does not validate, activate or reset the target |
+| `validate` | Independently reads stored bytes and checks CRC32 and SHA-256, leaving `verified` |
+| `flash` | Requires `verified` and the target's PIN, `CONFIG_KFSW_NODE_PIN`. Leaves `ready`. Repeating it returns the same outcome without scheduling or counting another update |
+| `abort` | Erases the upload, from the owning sender |
 
-For a short contact, repeat the same `send` command after restoring the route.
-The receiver must stay powered. The sender reconciles the artifact descriptor,
-transfer identity and progress, checks the local prefix CRC, then continues
-without erasing accepted bytes. A changed image or another sender is refused.
-Timeout and retry exhaustion preserve the upload. Use `fwu_lite abort <node>`
-from the owning sender to deliberately erase it before replacing the image.
-Failed cleanup retains the identity so the owner can retry.
+Check `swap_scheduled` before a separate reset. `validate` does not authenticate the sender or
+check the signature. MCUboot checks the signature at boot.
 
-Status distinguishes `received` bytes, including the live RAM buffer, from
-`committed` bytes physically written. A failed multi-buffer write can commit a
-prefix without accepting the complete block; only `failed` may therefore report
-more committed than received bytes. Status remains readable and the owner can
-retry abort. Neither count means verified. Session state and
-accepted RAM bytes do not survive a receiver restart; begin a fresh upload after
-reset. No durable checkpoint or automatic failover is provided in this version.
+**PIN on older nodes.** Leave the PIN out for a node from v1.2.5 or earlier, its Golden image
+included. It ignores a request with a PIN and the sender reports outcome-unknown. A newer
+node refuses a request without one.
 
-Blocks have byte offsets and CRC32. Replies bind to the operation, request,
-transfer and generation. Identical retries include the short final block;
-changed duplicates and stale handles are rejected. Both ends use the same
-configured block size, default 160 bytes. RDP remains optional and off by
-default. Older lite wire formats are incompatible; update the sender and
-receiver together. Firmware artifact format is unchanged.
+**Files.** Nodes built with `tools/k-ground` read absolute host paths outside `/kfsw/`
+(`CONFIG_KFSW_FWU_LITE_HOST_FILES`). A hardware sending node reads its own filesystem.
 
-A hardware sending node reads a file in its own filesystem. A receiving board
-needs no filesystem staging for lite. FTP uses a file in the sending node's
-filesystem, so stage the same root artifact there when testing the normal path.
+**Links.** The CSP route selects CAN or UART/KISS. There is no automatic link switching.
+
+**Resuming.** Restore the route and repeat the same `send`. The receiver must stay powered.
+Accepted bytes are kept after a timeout. A changed image or another sender is refused. To
+replace the image, run `fwu_lite abort <node>` from the original sender first.
+
+**Progress.** Neither count means verified.
+
+| Status field | Counts |
+| --- | --- |
+| `received` | Accepted bytes, including the live RAM buffer |
+| `committed` | Bytes physically written |
+
+Only the `failed` state can show more committed than received bytes. Retry abort in that case.
+
+**After a receiver restart, begin a new upload.** Transfer progress is lost.
+
+**Protocol.** Blocks have byte offsets and CRC32. Both ends must use the same block size, 160
+bytes by default. RDP is optional and off by default. Older lite wire formats are
+incompatible, so update the sender and receiver together.
 
 ### Hosted acceptance
 
-The hosted fixtures run the production endpoints and compare the target slot
-with the exact source bytes. Without an input override they create an ignored,
-temporary test artifact at the checkout root. Use a signed target artifact for
-the same-image check:
+These tests upload between two Linux nodes and compare the slot with the source bytes.
+Without `KFSW_FWU_TEST_IMAGE` they create a temporary image.
 
 ```bash
 KFSW_FWU_TEST_IMAGE="$PWD/firmware.bin" tests/k-ground-fwu-lite-smoke.sh --lossy --contacts
 KFSW_FWU_TEST_IMAGE="$PWD/firmware.bin" tests/k-ground-fwu-ftp-smoke.sh --lossy
 ```
 
-Set `KFSW_CSP_VERSION=1` to repeat with CSP v1. Lite loss tests drop BEGIN and
-final-block replies; contact tests interrupt three contacts while the receiver
-stays running. These software checks provide no physical boot evidence.
+Set `KFSW_CSP_VERSION=1` to repeat with CSP v1. `--lossy` drops replies and `--contacts`
+interrupts three contacts. These software checks provide no physical boot evidence.
 
 ## Returning from Golden over CAN<!-- {#firmware_golden_return} -->
 
-A node that is running Golden stays on the recovery image until its boot
-attempts are refilled or an application is installed. To start the image it
-already has, see @ref fault_recovery. These steps install a new one over CAN from a ground node. The reboot
-and swap times were measured on a NUCLEO-L496ZG on 20 November 2026, with CAN at
-1 Mbit/s and CSP v1. The upload was measured there on 21 November at 500 kbit/s,
-in one pass with no block resent.
+Install a new application over CAN from a ground node. To restart the image the node already
+has, see @ref fault_recovery.
 
-The host CAN interface needs a transmit queue of 1000 frames. With the default
-of 10, sends fail with ENOBUFS and the upload stops:
+Set the host CAN transmit queue to 1000 frames. With the default of 10, sends fail with
+ENOBUFS and the upload stops.
 
 ```bash
 sudo ip link set can0 txqueuelen 1000
@@ -517,10 +471,9 @@ sudo ip link set can0 txqueuelen 1000
 
    The newest `@BOOT` line shows `image=golden`.
 
-2. Upload the application image. The path is read on the ground node's host, so
-   it must be absolute, and the ground node needs
-   `CONFIG_KFSW_FWU_LITE_HOST_FILES`. The image is
-   `build/<target>/app/zephyr/zephyr.signed.bin`.
+2. Upload `build/<target>/app/zephyr/zephyr.signed.bin`. The path is on the
+   ground node's host and must be absolute. The ground node needs
+   `CONFIG_KFSW_FWU_LITE_HOST_FILES`.
 
    ```text
    fwu_lite send <node> /absolute/path/to/zephyr.signed.bin
@@ -541,31 +494,27 @@ sudo ip link set can0 txqueuelen 1000
    The output is `Stored image verified; activation not requested`, then status
    lines that include `state: verified`.
 
-4. Schedule the swap:
+4. Schedule the swap. This does not reset the node.
 
    ```text
    fwu_lite flash <node> <pin>
    ```
 
    The output is `Node <node> activation accepted; swap scheduled: yes`, then
-   `No reset requested; check target boot behavior before resetting`. This
-   command does not reset the node.
+   `No reset requested; check target boot behavior before resetting`.
 
-5. Reset the node:
+5. Reset the node. `<pin>` is the node PIN. The compiled default is `1234`.
 
    ```text
    csp reboot <node> <pin>
    ```
 
-   The reply is `rebooting in 500 ms`. The node does not restart at once: it
-   waits for its watchdog, about 20 s on the bench, and then MCUboot takes about
-   40 s to swap the slots and start the application as a trial. Allow about a
-   minute in total. `<pin>` is the node PIN; the compiled default is
-   `1234`.
+   The reply is `rebooting in 500 ms`. Allow about a minute. The watchdog reset takes about
+   20 s and the MCUboot swap about 40 s.
 
-   Keep the bus quiet until the node answers again. On 20 November the ground
-   polled housekeeping five times a second during the slower trial start. The
-   node ran out of CSP buffers within about six seconds and panicked.
+   **Keep the bus quiet until the node answers again.** On the bench, housekeeping polls
+   five times a second during the trial start used up the CSP buffers within about six
+   seconds and the node panicked.
 
 6. Wait for the application to start:
 
@@ -573,12 +522,12 @@ sudo ip link set can0 txqueuelen 1000
    log remote <node>
    ```
 
-   Repeat until the newest `@BOOT` line shows `image=application`. If it still
-   shows `image=golden` after the wait in step 5, the application has not
-   started. Do not go on to step 7. Read the log for the cause, then repeat from
-   step 4.
+   Repeat until the newest `@BOOT` line shows `image=application`. If it still shows
+   `image=golden` after a minute, read the log for the cause and repeat from step 4. Do not
+   go on to step 7.
 
-7. Confirm the application, with the PIN of the node.
+7. Check the node's health as in Boot, check, confirm above. Then confirm the
+   application with the PIN of the node.
 
    ```text
    param set <node> boot_confirmed 1 <pin>
@@ -586,143 +535,112 @@ sudo ip link set can0 txqueuelen 1000
    ```
 
    The set command prints the stored value. `boot_attempts` reads 0 once the
-   confirmation is written. Check the node's health before this step, as in the
-   Boot, check, confirm section above. `boot_confirmed` cannot be cleared once
-   it is set.
+   confirmation is written. `boot_confirmed` cannot be cleared once it is set.
 
-If step 7 is skipped, the application stays on trial until the next reset. Any
-reset, including a watchdog reset or a commanded reboot, makes MCUboot swap the
-previous image back. Activation refilled the boot attempts, so the node then
-runs that previous image, not Golden. Check it with step 1 and repeat from
-step 2.
+**Without step 7, any reset restores the previous image.** The node then runs that image,
+because activation refilled the boot attempts. Check it with step 1 and repeat from step 2.
+
+Measured on a NUCLEO-L496ZG with CSP v1. Reboot and swap ran on 20 November 2026 with CAN at
+1 Mbit/s. The upload ran on 21 November 2026 at 500 kbit/s with no block resent.
 
 ## Related
 
 - @ref targets has the flash map and MCUboot configuration.
-- `tests/hil/mcuboot/rollback.sh`: bootloader revert and wrong-key tests.
+- `tests/hil/mcuboot/rollback.sh` has the bootloader revert and wrong-key tests.
 
 ## Boot budget and MCUboot
 
-The NUCLEO composition completes swaps and reverts before selecting an image.
-`CONFIG_KFSW_MCUBOOT_HOOK` supports swap-using-offset with the dedicated
-NVS partition and F746 firmware-loader mode with the shared ZMS owner.
-`CONFIG_KFSW_BOOT_BUDGET` schedules the stable flight
-refill; it performs no application-side counting. Linux does not count boots.
+`boot_attempts_left` (table 32, `0x2b`) and `boot_attempts_max` (`0x3c`) are
+read/write u8 parameters.
 
-On the L496 swap layout every primary start spends one attempt, including a
-commanded reset. The last
-attempt still runs. At zero, a valid unconfirmed trial still runs so MCUboot
-can revert it on the next reset. Otherwise MCUboot validates Golden using its
-own hash/signature/TLV validator with populated swap geometry. The complete
-image must fit 192,512 bytes, and its reset vector must point into its body in
-the Golden partition. Both images invalid means panic followed by the 30 s
-IWDG reset, with no store writes. Invalid Golden with valid primary continues
-the primary. A store I/O fault disables counting and writes for that boot;
-a store that is empty or has no valid budget uses the compiled maximum.
+| Action | Effect |
+| --- | --- |
+| `golden attempts 3` or `param set boot_attempts_left 3` | Refills immediately in the platform boot store. `param save` is unnecessary |
+| Set `boot_attempts_max` | Accepts 3, 5 or 10, default 3. Raising it never refills. Lowering it clamps |
+| Stable healthy flight run | Refills after 600 s by default. While the ground watchdog is armed it also needs a ground feed in the same run. Golden never schedules this refill |
+| FWU activation | Refills. A refill that cannot be stored is counted in `fwu_budget_refill_failed` (table 30, offset `0x3c`) and does not invalidate the activation |
+| `golden_enter <pin>` (command ID 24), or shell `golden enter [node] <pin>` | Sets the budget to zero and schedules a commanded reboot. It does not copy an image or request a swap. MCUboot trial/revert precedence still applies |
 
-The F746 uses the same boot budget API. Its MCUboot hook first calls the
-pinned firmware loader, which validates and selects A or Golden. An actual A
-launch consumes one attempt; the last allowed attempt runs. At an already
-exhausted budget, the hook checks `bootmode_set(BOOT_MODE_TYPE_BOOTLOADER)`
-and reboots only if it succeeds. On the next boot MCUboot consumes that
-request and tries Golden. Invalid Golden retains MCUboot's valid-A fallback;
-the hook remembers the consumed request and does not request another reset
-on that boot. A boot-mode read/write error also keeps valid A and logs the
-error. Golden launches never consume A attempts.
+Snapshots and defaults never overwrite the budget. Refill it before planned reboots.
 
-Both F746 recipes reserve `0x2004ff00..0x2004ffff` outside kernel SRAM and
-select the same retained boot-mode byte. Cache management enables the pinned
-retained-RAM driver's flush before reset on Cortex-M7. Hardware retention
-across reset remains a bench acceptance requirement. The F746 composition
-uses the application's existing fatal-error reboot and commanded reset;
-it does not arm a watchdog or detect a scheduler hang.
+`CONFIG_KFSW_MCUBOOT_HOOK` counts starts in MCUboot. `CONFIG_KFSW_BOOT_BUDGET` schedules the
+stable flight refill. Linux does not count boots.
 
-The F746 ZMS store uses IDs `0x10000` for budget and `0x10002` for entry
-evidence; logical disk sectors use IDs 1 through 48. Bootloader, A and Golden
-use the same format, initialization, locking and failed-append recovery.
-No second store mounts over the region. Record CRC validation and bounded
-history recovery remain unchanged. Garbage collection can discard older
-history. ZMS CRC/I/O failures remain errors rather than granting attempts.
+**L496 swap layout.** MCUboot completes swaps and reverts before selecting an image.
 
-`boot_attempts_left` (table 32, `0x2b`) and `boot_attempts_max` (`0x3c`) remain
-read/write u8 parameters. Accepted maxima are 3, 5 and 10; default 3. Raising
-the maximum never refills, lowering clamps. `golden attempts 3` or
-`param set boot_attempts_left 3` refills immediately in the platform boot store;
-`param save` is unnecessary. Snapshots and defaults never overwrite it.
-Operators refill before planned reboots if they need to preserve the budget.
-A stable healthy flight run refills after 600 s by default. While the ground
-watchdog is armed it also needs a ground feed in the same run. Golden never
-schedules this refill. FWU activation refills. A refill that cannot be stored
-is counted in `fwu_budget_refill_failed` (table 30, offset `0x3c`) and does not
-invalidate the activation.
+| Case | Result |
+| --- | --- |
+| Last attempt | Still runs |
+| Zero, valid unconfirmed trial | Still runs, so MCUboot can revert it on the next reset |
+| Zero otherwise | MCUboot validates Golden with its own hash/signature/TLV validator and populated swap geometry |
+| Golden invalid, primary valid | Continues the primary |
+| Both invalid | Panic, then the 30 s IWDG reset, with no store writes |
+| Store I/O fault | Counting and writes are disabled for that boot |
+| Store empty or without a valid budget | Uses the compiled maximum |
 
-`golden_enter <pin>` (command ID 24), or shell `golden enter [node] <pin>`,
-sets the budget to zero and schedules a commanded reboot. It does not copy an
-image or request a swap. MCUboot trial/revert precedence still applies.
+The complete Golden image must fit 192,512 bytes, and its reset vector must
+point into its body in the Golden partition.
 
-Read-only evidence in table 32:
+**F746.** MCUboot's firmware loader validates and selects A or Golden.
+
+- Each launch of A consumes one attempt, and the last allowed attempt runs. Golden launches
+  consume none.
+- At zero, the hook requests Golden with `bootmode_set(BOOT_MODE_TYPE_BOOTLOADER)` and
+  reboots.
+- If Golden is invalid or the boot-mode request fails, a valid A still starts.
+- Both images reserve `0x2004ff00..0x2004ffff` outside kernel SRAM for the boot-mode byte.
+  Hardware retention across reset still needs bench acceptance.
+- **This build does not arm a watchdog or detect a scheduler hang.**
+
+**F746 ZMS store.** IDs are `0x10000` for budget and `0x10002` for entry evidence. Logical
+disk sectors use IDs 1 through 48. Garbage collection can discard older history. ZMS CRC/I/O
+failures grant no attempts.
+
+Table 32 holds read-only evidence.
 
 | Parameter | Offset | Meaning |
 | --- | --- | --- |
 | `boot_golden_reason` | `0x3f` (PROVISIONAL) | 0 no classified reason, 1 budget, 2 primary invalid (swap hook), 255 unavailable |
 | `boot_golden_entries` | `0xb0` (PROVISIONAL) | PRIMARY to GOLDEN transitions, saturating at 65535; 65535 also unavailable |
 
-F746 firmware-loader selection does not distinguish button entry from invalid
-A; both have reason 0 when the budget is nonzero. A blank entry history starts
-with primary and zero transitions. Repeated Golden
-starts leave the count unchanged. NVS ID 3 stores `G`, version 2, last image,
-reason, little-endian u16 entries and CRC32. Reads walk valid history, including
-an interrupted append. The boot budget uses the newest valid record under ID 1.
-The two 2 KiB NVS pages remain at `0xef000..0xeffff`; no mount error formats them.
+On the F746, button entry and an invalid A both give reason 0 when the budget is nonzero.
+Repeated Golden starts leave the count unchanged.
 
-The old installation guard used NVS ID 2 and `boot_golden_blocked` at
-offset `0x3e`. Both remain reserved. The loader ignores old guard records
-and version 1 entry records. Golden refuses even a manual request to
-confirm a trial in slot 0.
+**L496 NVS store.** The boot budget uses the newest valid record under ID 1. ID 3 stores `G`,
+version 2, last image, reason, little-endian u16 entries and CRC32. The two 2 KiB NVS pages
+are at `0xef000..0xeffff`. No mount error formats them. NVS ID 2 and `boot_golden_blocked` at
+offset `0x3e` are reserved.
 
-Build Golden with `nucleo-golden.overlay` and provision it before the new
-bootloader. An older image linked for slot0 fails the vector check. The flash
-layout is unchanged. Build checks enforce hook configuration, equal compiled
-attempt limits, MCUboot's 64 KiB limit, Golden composition, size and vector.
+**Provisioning.** Build Golden with `nucleo-golden.overlay` and **provision it before the new
+bootloader**. An older image linked for slot0 fails the vector check.
 
-Software checks:
+Run the software checks.
 
 ```sh
 ./k-fsw/tests/boot-budget-smoke.sh
 ./k-fsw/tools/ci/golden.py --board nucleo_l496zg
 ```
 
-The hosted model calls the real decision functions and NVS across process
-restarts; it proves three primary starts, Golden latch, refill exit, unchanged
-image partitions and byte cuts during an entry append. It does not execute
-MCUboot or prove physical transport behaviour.
+The smoke test checks three primary starts, the Golden latch, the refill exit and interrupted
+entry writes. It does not execute MCUboot or test physical links.
 
 ### Boot and recovery bench tests
 
-The full sequence below has yet to run on hardware.
+**The full sequence has not run on hardware.** @ref project_status lists the L496 results so
+far. These tests corrupt and rewrite flash, so use a dedicated bench session.
 
-Use the bench `.env` identities, ST-Link, console by-id, CAN at 500 kbit/s and
-KISS UART. Golden routes remain `3 CAN,17 CAN,16 KISS,0/0 KISS`. Record repository
-SHAs, dirty diffs, hook configuration, image sizes, both budget parameters,
-reason and entries. Capture effective routes, CAN/KISS tx/rx/txerr/rxerr/drop/frame
-and bidirectional pings in flight and Golden. Run the hardware scripts only in a dedicated bench session.
+**Setup.** Use the bench `.env` identities, ST-Link, console by-id, CAN at 500 kbit/s and KISS
+UART. Golden routes are `3 CAN,17 CAN,16 KISS,0/0 KISS`.
 
-- G3: use `tests/hil/golden-hang-smoke.sh confirmed`. The confirmed image spins
-  in PRE_KERNEL_1, before the old budget init. After N+1 watchdog resets expect
-  `@BOOT ... image=golden`, reason 1. Compare slot0 dumps after the completed
-  swap and after recovery: identical bytes.
-- G6: `tests/hil/golden-slot0-smoke.sh` flips one byte at `0x08010400`; expect
-  Golden on the next reset, reason 2. Compare the full slot0 dump, allowing
-  only that byte to differ.
-- G6b: corrupt Golden too. Expect ~30 s resets. Dump budget twice: identical.
-- Latch: reset Golden and expire its ground watchdog. Expect Golden again and
-  the same transition count.
-- Exit: refill `boot_attempts_left` to 3 and reboot. Expect the retained flight
-  image with 2 left, unless invalid.
-- FWU from Golden: upload through FWU lite, activate, reboot into the new trial
-  and confirm it from the flight image. Repeat interrupted CAN uploads; each
-  primary boot after a cut spends exactly one attempt.
+**Record.** Save repository SHAs and diffs, hook configuration, image sizes, both budget
+parameters, reason and entries. In flight and Golden, save routes, CAN/KISS counters and pings
+in both directions.
 
-The L496 check in @ref project_status covers
-budget exhaustion, Golden contact and exit to a confirmed primary. The complete
-fault-injection sequence above still needs a dedicated hardware run.
+| Test | Action | Expect |
+| --- | --- | --- |
+| G3 | `tests/hil/golden-hang-smoke.sh confirmed`. The confirmed image spins in PRE_KERNEL_1, before the old budget init | After N+1 watchdog resets, `@BOOT ... image=golden`, reason 1. Slot0 dumps after the completed swap and after recovery are identical |
+| G6 | `tests/hil/golden-slot0-smoke.sh` flips one byte at `0x08010400` | Golden on the next reset, reason 2. Only that byte differs in the full slot0 dump |
+| G6b | Corrupt Golden too | ~30 s resets. Two budget dumps are identical |
+| Latch | Reset Golden and expire its ground watchdog | Golden again and the same transition count |
+| Exit | Refill `boot_attempts_left` to 3 and reboot | The retained flight image with 2 left, unless invalid |
+| FWU from Golden | Upload through FWU lite, activate, reboot into the new trial and confirm it from the flight image. Repeat interrupted CAN uploads | Each primary boot after a cut spends exactly one attempt |

@@ -2,17 +2,19 @@
 
 ## Basics
 
-Type commands at the shell prompt:
+Wait for `@READY`, then type commands at the shell prompt:
 
 ```text
 kfsw:~$ status
 ```
 
-Wait for `@READY` before using services. `help` lists the commands in the
-build and `<command> -h` shows the syntax. Tab completes command and
-subcommand names, but not arguments such as a node or a path. When more than
-one name fits, Tab lists them one per line with their help. A command with
-the wrong number of arguments prints its usage:
+- `help` lists the commands in the build.
+- `<command> -h` shows the syntax. Required arguments are `<name>` and optional
+  ones `[name]`. For example, `ftp -h` shows `get <node> <remote> <local>` and
+  `put <node> <local> <remote>`.
+- Tab completes command and subcommand names.
+
+The wrong number of arguments prints the usage.
 
 ```text
 kfsw:~$ ftp generate
@@ -20,14 +22,10 @@ generate: wrong parameter count
 generate - Create deterministic local data: generate <path> <bytes 0..32768>
 ```
 
-Help lists required arguments as `<name>` and optional arguments as
-`[name]`. For example, `ftp -h` shows the order of the file paths in
-`get <node> <remote> <local>` and `put <node> <local> <remote>`.
-
 ## Commands and build options
 
-The shell needs `CONFIG_KFSW_DEBUG_SHELL`. Each command group depends on its
-service (`app/CMakeLists.txt`):
+The shell needs `CONFIG_KFSW_DEBUG_SHELL`. If a command is missing from `help`, check its
+option in the build.
 
 | Command | Build option |
 | --- | --- |
@@ -61,21 +59,19 @@ service (`app/CMakeLists.txt`):
 
 ## Two registries
 
-`help` lists the shell. `cmd list` lists the command registry. A name in one
-need not be in the other.
+Type shell commands at a terminal. Use registered commands from the ground, procedures and
+limits.
 
-A shell command is a Zephyr `SHELL_CMD_REGISTER` group: text in, text out,
-reachable only from a terminal. It exists only where `CONFIG_SHELL` is on. The
-golden recovery profile builds without it, because the shell is a quarter of
-that image and nobody can reach the console of a node in orbit.
+| | Shell command | Registered command |
+| --- | --- | --- |
+| Listed by | `help` | `cmd list` |
+| Defined as | Zephyr `SHELL_CMD_REGISTER` group | Command service entry with a name and numeric ID |
+| Input and output | Text | Up to four typed arguments and a typed result |
+| Reached from | A terminal | The callers below |
+| Present with | `CONFIG_SHELL`. The golden recovery profile builds without it to save a quarter of the image | `CONFIG_KFSW_COMMAND` |
 
-A registered command is an entry in the command service: a name, a numeric ID,
-up to four typed arguments and a typed result. The registry is a static array
-of `CONFIG_KFSW_COMMAND_MAX_COMMANDS` entries (32 by default), fixed once
-startup ends. A composition whose definition sets exceed that count fails
-startup with `-ENOSPC`.
-
-The registry is what everything other than a terminal calls:
+The registry holds `CONFIG_KFSW_COMMAND_MAX_COMMANDS` entries, 32 by default. More
+definitions fail startup with `-ENOSPC`.
 
 | Caller | Names the command |
 | --- | --- |
@@ -85,21 +81,12 @@ The registry is what everything other than a terminal calls:
 | Limits, when a parameter crosses a bound | by name, from the limit |
 | The ground watchdog, on another node | by name |
 
-Each caller reaches the same definition and the same handler. With
-`CONFIG_KFSW_EVENT`, every dispatch records a `COMMAND_INVOKED`,
-`COMMAND_UNKNOWN` or `COMMAND_REJECTED` event carrying the command ID, the
-source node and the status. A shell group that calls a service API directly
-leaves none of that behind, so an action the ground or a procedure has to run
-belongs in the registry even when an operator reaches it by typing.
+With `CONFIG_KFSW_EVENT`, every dispatch records a `COMMAND_INVOKED`, `COMMAND_UNKNOWN` or
+`COMMAND_REJECTED` event with the command ID, source node and status. Table 28 counts them in
+`cmd_invoked`, `cmd_failed`, `cmd_unknown` and `cmd_rejected`. The counters start at zero at
+each boot and wrap at 2^32.
 
-Table 28 counts the same outcomes in `cmd_invoked`, `cmd_failed`,
-`cmd_unknown` and `cmd_rejected`. They start at zero at each boot and wrap at
-2^32; the ICD gives each one's definition.
-
-`remexec` goes the other way: it runs an allowlisted shell line on another
-node, on CSP port 8, and returns the text that line printed.
-
-`cmd` reads the registry and runs nothing:
+`cmd` lists the registry and runs nothing.
 
 | Command | Prints |
 | --- | --- |
@@ -134,14 +121,9 @@ revisions:
   kfsw-libparam: c8a7c104
 ```
 
-A trailing `+` marks a repository with uncommitted changes at build time.
-`status 2` runs the `info` command on node 2, which returns its uptime and
-storage state, then reads its revisions from its `boot_revisions` parameter.
-
-Role and name are labels set in the build. `time` is time since boot; wall
-time is in `csp clock`. An image is identified by its revision, the `git
-describe` of the build. No compile date is reported, because the date a file
-was compiled says little about the image it ends up in.
+- A trailing `+` on a revision marks uncommitted changes at build time.
+- `status 2` shows uptime, storage state and revisions of node 2.
+- Wall time is in `csp clock`.
 
 ## Logging
 
@@ -153,21 +135,17 @@ was compiled says little about the image it ends up in.
 | `log remote` | `<node> [count] [min level]` | Another node's newest messages, text or dictionary |
 | `journal remote` | `<node> [count]` | Another node's newest journal records, in one read |
 
-`log history` needs `CONFIG_KFSW_LOG_HISTORY` and holds
-`CONFIG_KFSW_LOG_HISTORY_DEPTH` messages: 32 by default, 96 on the L496 and 16
-in the golden profiles. It prints 32 at a time; `log history 67` prints the ones
-before message 67. The `log_level` and `log_levels` parameters set the same filters as
-`log level`.
+- `log history` needs `CONFIG_KFSW_LOG_HISTORY` and prints 32 messages at a time.
+  `log history 67` prints the ones before message 67.
+- `CONFIG_KFSW_LOG_HISTORY_DEPTH` is 32 by default, 96 on the L496 and 16 in the golden
+  profiles.
+- The `log_level` and `log_levels` parameters set the same filters as `log level`.
+- `log_remote_format` on the serving node picks text (0) or dictionary (1). Decode
+  `pkg=00000000:<hex> crc32=<hex>` lines with `tools/ground/log-decode.py --elf`.
 
-`log_remote_format` on the serving node picks text (0) or dictionary (1).
-Dictionary lines show `pkg=00000000:<hex> crc32=<hex>`;
-`tools/ground/log-decode.py --elf` turns them back into text. See @ref logging.
+See @ref logging.
 
 ## UHF radio
-
-`comms uhf status` prints the radio implementation, the expected hardware and serial
-settings, and the link state. With `CONFIG_KFSW_RADIO_UHF_CRYPTO`, `comms uhf connect`
-starts new encrypted sessions with the configured partner node (`CONFIG_KFSW_RADIO_UHF_CRYPTO_PARTNER`).
 
 ```text
 kfsw-gnd-uhf# comms uhf status
@@ -182,8 +160,9 @@ hardware status: unavailable
 RF link: unknown
 ```
 
-`comms uhf status` doesn't talk to the modem. Traffic and errors are in `comms uart info`
-and `csp interfaces`.
+These are build settings. Check traffic and errors with `comms uart info` and
+`csp interfaces`. With `CONFIG_KFSW_RADIO_UHF_CRYPTO`, `comms uhf connect` starts new
+encrypted sessions with the partner node (`CONFIG_KFSW_RADIO_UHF_CRYPTO_PARTNER`).
 
 ## Button and LED example
 
@@ -202,9 +181,8 @@ led_red: off
 debounce_ms: 30
 ```
 
-Holding the button counts one press, and the counts reset at boot. `temp
-status` prints the temperature example's cached die temperature and read
-counters.
+Holding the button counts one press. Counts reset at boot. `temp status` prints the
+temperature example's cached die temperature and read counters.
 
 ## CSP
 
@@ -232,11 +210,8 @@ CSP ping 2: success
 rtt_ms: ...
 ```
 
-The first line of a ping is the route it uses.
-
-`csp debug on` logs each packet's source and destination node and port,
-priority, flags, size and interface, so the trace also lands in `log history`.
-It is off by default and affects only this node.
+The first line of a ping is a matching route. Turn on the packet trace to see the actual link
+in `VIA`. The trace affects only this node and also lands in `log history`.
 
 ```text
 kfsw:~$ csp debug on
@@ -248,8 +223,8 @@ CSP ping 2: success
 rtt_ms: 60.000
 ```
 
-With several links, `csp routes` shows the interface and next hop of each
-static route. A single-node prefix is `/5` in CSP 1 and `/14` in CSP 2.
+With several links, `csp routes` shows the interface and next hop of each static route. A
+single-node prefix is `/5` in CSP 1 and `/14` in CSP 2.
 
 ```text
 kfsw:~$ csp routes
@@ -257,22 +232,21 @@ kfsw:~$ csp routes
 11/14 -> KISS_2 via 11
 ```
 
-The router checks local destinations and connected subnets before static
-routes. `csp ping` prints one matching route before sending. To check the
-actual links, run `csp debug on` and inspect `VIA` in both directions. In
-flight, a valid, nonempty `csp_route_table` saved on the node replaces the built-in
-static routes at the next boot. With a boot store it is on trial for that
-start. Confirm it with `csp routes keep [node] <pin>` after testing the links.
-Golden keeps its own compiled routes. Its `csp_route_table` is read-only.
+A saved `csp_route_table` replaces the built-in routes at the next boot. With a boot store it
+is on trial for that start. Test the links, then confirm it with
+`csp routes keep [node] <pin>`. Golden keeps its own compiled routes.
 
-If a ping goes unanswered, check the peer address and `csp routes`. Inspect
-link counters with `csp interfaces`, UART errors with `comms uart info` and
-`free_buffers` with `csp info`.
+If a ping goes unanswered, check:
+
+1. The peer address and `csp routes`.
+2. Link counters with `csp interfaces`.
+3. UART errors with `comms uart info`.
+4. `free_buffers` with `csp info`.
 
 ### Restarting a node
 
-`csp reboot <node> <pin>` restarts a node if the pin matches, and `reboot <pin>`
-restarts this one:
+`csp reboot <node> <pin>` restarts another node. `reboot <pin>` restarts this
+one.
 
 ```text
 kfsw:~$ csp reboot 2 4321
@@ -288,14 +262,15 @@ rebooting in 500 ms
 
 The ticket is zero unless the command ends in `--retry`.
 
-The pin has four digits and is set in the build with `CONFIG_KFSW_NODE_PIN`
-(`1234` by default, for testing; `0000` is refused by the build). It cannot be read or changed at run time. It is text, so
-`0007` doesn't match `7`. Any node that quotes it may restart this one. It
-travels in clear text, so anyone listening on the link can learn it. The shell
-history keeps stars in its place.
+- `CONFIG_KFSW_NODE_PIN` sets the four-digit PIN in the build. The default `1234` is for
+  testing. The build refuses `0000`.
+- The PIN cannot be read or changed at run time. `0007` doesn't match `7`.
+- Any node with the PIN may restart this one.
+- **The PIN travels in clear text.** Anyone listening on the link can learn it. The shell
+  history shows stars in its place.
 
-After a restart the boot table shows why the previous run ended, on a node with
-`CONFIG_KFSW_LASTWORDS` (the NUCLEO-L496ZG and the Pico W):
+Table 32 shows why the previous run ended, on a node with `CONFIG_KFSW_LASTWORDS` (the
+NUCLEO-L496ZG and the Pico W).
 
 ```text
 kfsw:~$ param table 2 32
@@ -304,12 +279,9 @@ kfsw:~$ param table 2 32
 32  0x38  last_uptime_ms   u32  r  5427214
 ```
 
-All three at zero means no valid reset note was found: power loss, or a reset
-before a note was written. Check the hardware reset cause as well.
+All three at zero means power loss or an early reset. Check the hardware reset cause too.
 
 ## Links: `comms`
-
-Each link a composition carries is a subcommand of `comms`.
 
 | Command | Arguments | Meaning |
 | --- | --- | --- |
@@ -319,22 +291,24 @@ Each link a composition carries is a subcommand of `comms`.
 | `comms can test` | `<node>` | Ping a remote unicast node with a 64-byte payload. CAN must be the sole outgoing link. The reply can use another link |
 | `comms uhf status` | none | See UHF radio, above |
 
-The link test defaults to disabled. Enable `CONFIG_KFSW_CSP_UART_LINK_TEST=y`
-explicitly on both endpoints with `CONFIG_UART_INTERRUPT_DRIVEN=y`, using polling
-RX or the whole-frame IRQ transport.
-The legacy interrupt RX transport does not support the test (`-ENOTSUP`).
-`rx_bytes` counts raw bytes during the attempt;
-the result also prints malformed-frame and drop deltas.
+The link test is disabled by default. Enable `CONFIG_KFSW_CSP_UART_LINK_TEST=y`
+with `CONFIG_UART_INTERRUPT_DRIVEN=y` on both endpoints, using polling RX or the
+whole-frame IRQ transport. The legacy interrupt RX transport does not support it
+(`-ENOTSUP`).
 
-`comms uart test` names the interface, for example `comms uart test KISS_1`.
-It does not look up a CSP route. PASS is one exchange in both directions at
-the reported nominal baud. `BAUD_MISMATCH` means the two configurations
-disagree. Silence is `NO_RESPONSE` with cause `undetermined`, and a corrupt
-receive is `RX_CORRUPT` with baud mismatch only `suspected`. A looped-back
-request is `SELF_ECHO`. On a hosted PTY the same line includes
-`evidence=software` and `baud_verification=configured-only`. `csp ping` is
-still the CSP reachability check. On the NUCLEO the commands run on the
-ST-LINK console and the frames leave on USART3.
+`comms uart test KISS_1` names the interface and looks up no CSP route:
+
+| Result | Meaning |
+| --- | --- |
+| PASS | One exchange in both directions at the reported nominal baud |
+| `BAUD_MISMATCH` | The two configurations disagree |
+| `NO_RESPONSE` | Silence, cause `undetermined` |
+| `RX_CORRUPT` | Corrupt receive, baud mismatch only `suspected` |
+| `SELF_ECHO` | The request was looped back |
+
+On a hosted PTY the line includes `evidence=software` and
+`baud_verification=configured-only`. Use `csp ping` to check CSP reachability. On the NUCLEO,
+type the command on the ST-LINK console. The frames leave on USART3.
 
 ## Parameters
 
@@ -346,15 +320,6 @@ ST-LINK console and the frames leave on USART3.
 | `param get` | `[node] <name>` | Read a value |
 | `param set` | `[node] <name> <value>` | Write a value |
 | `param describe` | `[table]` | What each parameter is, with its unit |
-
-`layer` names the part of K-FSW that defines a table and `holds` describes
-its contents. With persistence enabled, local output also has `kept`, the
-number of values eligible for the shared snapshot. It excludes values
-stored separately by their owner. The count is available even before the
-first save.
-Remote table summaries carry their own names and descriptions. For an older
-node without table-list support, names and descriptions come from this build
-by table ID; an unknown table is named `-`.
 
 ```text
 kfsw:~$ param whichtables
@@ -368,6 +333,11 @@ kfsw:~$ param whichtables
  25  service  log                8     3  Log levels, colour and counters
 ```
 
+- `kept` counts the values that go into the saved snapshot. It appears in local output with
+  persistence enabled.
+- For an older remote node, names come from this build by table ID. An unknown table is named
+  `-`.
+
 ```text
 kfsw:~$ param listall
 table       addr  name                              type    mode  value
@@ -379,14 +349,18 @@ telemetry   0x00  tm_uptime_s                       u32     r     0
 log         0x00  log_level                         u8      wp    1
 ```
 
-Mode letters: `r` read-only, `w` writable, `p` saved in the snapshot, `b`
-applied at the next boot. Strings are printed quoted and arrays as lists.
-Input is parsed with the parameter's type; overflow, negative unsigned values
-and bad numbers are rejected.
+| Mode letter | Meaning |
+| --- | --- |
+| `r` | Read-only |
+| `w` | Writable |
+| `p` | Saved in the snapshot |
+| `b` | Applied at the next boot |
+| `a` | Remote writes need the PIN of the node |
 
-`echo_enabled` makes the console repeat what it receives, and is off by
-default. Zephyr ignores Tab and the arrow keys while echo is off, so run
-`param set echo_enabled 1` for completion and command history.
+Values out of range for the parameter's type are rejected.
+
+Turn on `echo_enabled` for Tab completion and command history. It is off by default, and
+Zephyr ignores Tab and the arrow keys while echo is off.
 
 ```text
 kfsw:~$ param set echo_enabled 1
@@ -396,7 +370,7 @@ K-FSW status
 
 ### Remote nodes
 
-With `CONFIG_KFSW_PARAM_CSP`, put the node before the other arguments:
+Put the decimal node number first. This needs `CONFIG_KFSW_PARAM_CSP`.
 
 ```text
 kfsw:~$ param get 2 log_level
@@ -406,18 +380,17 @@ kfsw:~$ param set 2 log_level 2
 kfsw:~$ param table 2 25
 ```
 
-The node is a decimal number. Remote value listings show the table number
-instead of its name; `param whichtables <node>` gives the names.
+Remote value listings show the table number. `param whichtables <node>` gives the
+names.
 
-A node says so when it refuses a value, and keeps the old one:
+A refused write keeps the old value.
 
 ```text
 kfsw:~$ param set 2 log_level 9
 param set: node 2 refused the value '9'
 ```
 
-Parameters with mode letter `a` need the PIN of the node after the value, from
-any node:
+Parameters with mode letter `a` need the PIN of the node after the value.
 
 ```text
 kfsw:~$ param set 2 boot_confirmed 1
@@ -428,8 +401,8 @@ kfsw:~$ param set 2 boot_confirmed 1 1234
 2:boot_confirmed = 1
 ```
 
-Check the remote log for the reason. Older firmware may drop rejected writes
-without replying. In that case the ground station prints `did not answer`.
+Check the remote log for the reason. Older firmware may not reply to a rejected write, and
+the ground station then prints `did not answer`.
 
 ### Saving
 
@@ -442,10 +415,9 @@ without replying. In that case the ground station prints `did not answer`.
 | `param defaults` | Reset snapshot values to their defaults in RAM only |
 | `param clear [<node> <pin>]` | Delete the snapshot and leave RAM unchanged, here or on another node |
 
-Without a node these commands act on the local one. They leave the boot attempt budget
-and other owner-managed values alone. With `param_autosave` on, changing
-a snapshot value triggers a save. If the save fails, the new value stays
-in RAM. Check `param get param_save_failures` and the log. See @ref services.
+These commands leave the boot attempt budget alone. With `param_autosave` on, changing a
+snapshot value triggers a save. A failed save keeps the new value only in RAM. Check
+`param get param_save_failures` and the log. See @ref services.
 
 ## Storage
 
@@ -472,19 +444,18 @@ tmp_total_bytes: 32768
 tmp_free_bytes: 31744
 ```
 
-`storage test` writes to flash. The `tmp_` lines are the RAM volume,
-formatted at every boot.
+`storage test` writes to flash. The `tmp_` lines are the RAM volume, formatted at every boot.
 
-`storage format <node> <pin>` sends the command `storage_format <pin>`; the
-node checks the PIN. It is refused as busy while a file is open, a file
-transfer runs or an HK report is being stored, so stop those first. Values in
-RAM, the boot store, the firmware slots and Golden are not touched. It also
-works on a node whose storage did not mount at boot. Restart that node
-afterwards, since services such as file transfer start only with storage.
+**`storage format <node> <pin>` deletes every file.**
+
+- Stop open files, transfers and HK storing first. Otherwise it is refused as busy.
+- Values in RAM, the boot store, the firmware slots and Golden are not touched.
+- On a node whose storage did not mount at boot, restart it afterwards.
 
 ## File transfer
 
-Paths are virtual and rooted at `/kfsw/ftp` on the node.
+Paths are rooted at `/kfsw/ftp` on the node. They start with `/` and can't contain `..` or
+empty components.
 
 | Command | Arguments | Meaning |
 | --- | --- | --- |
@@ -498,15 +469,23 @@ Paths are virtual and rooted at `/kfsw/ftp` on the node.
 | `ftp generate` | `<path> <bytes>` | Create a test file of up to 32768 bytes |
 | `ftp verify` | `<first> <second>` | Compare two local files |
 
-Without a node, `ls`, `stat`, `mkdir` and `rm` act on this node, without a
-connection; `put` and `get` need another node. A transfer that would leave
-less than `CONFIG_KFSW_FTP_SPACE_MARGIN_BYTES` (4096) free on its volume is
-refused before any data moves: `not enough free space`.
+```text
+kfsw:~$ ftp generate /build/sample.bin 1024
+kfsw:~$ ftp mkdir 2 /exchange
+kfsw:~$ ftp put 2 /build/sample.bin /exchange/sample.bin
+kfsw:~$ ftp stat 2 /exchange/sample.bin
+kfsw:~$ ftp get 2 /exchange/sample.bin /build/returned.bin
+kfsw:~$ ftp verify /build/sample.bin /build/returned.bin
+```
 
-`ftp rm` refuses directories with entries, read-only paths and the storage
-root. It does not delete recursively. Removing a missing path reports `not found`.
+- Without a node, `ls`, `stat`, `mkdir` and `rm` act on this node. `put` and `get` need
+  another node.
+- `not enough free space` means the transfer would leave less than
+  `CONFIG_KFSW_FTP_SPACE_MARGIN_BYTES` (4096) free.
+- `ftp rm` refuses directories with entries, read-only paths and the storage root. A missing
+  path reports `not found`.
 
-Listing `/` also shows these directories when they exist:
+Listing `/` also shows these directories when they exist.
 
 | Directory | Holds | Writable |
 | --- | --- | --- |
@@ -535,24 +514,10 @@ dir           0 tmp
 entries: 5
 ```
 
-```text
-kfsw:~$ ftp generate /build/sample.bin 1024
-kfsw:~$ ftp mkdir 2 /exchange
-kfsw:~$ ftp put 2 /build/sample.bin /exchange/sample.bin
-kfsw:~$ ftp stat 2 /exchange/sample.bin
-kfsw:~$ ftp get 2 /exchange/sample.bin /build/returned.bin
-kfsw:~$ ftp verify /build/sample.bin /build/returned.bin
-```
-
-Paths must start with `/` and can't contain `..` or empty components.
-
 ## Another node
 
-Groups that can ask another node take the node first, as `param` does:
-`status 2`, `event stats 2`, `journal tail 2 0`, `hk period 2 0 1000`,
-`csp reboot 2 <pin>`, `gndwdt feed 2`. A node gets `cmd_timeout_ms` (3000 by
-default) to answer; one that does not is logged as a warning. The reply comes
-back one field per line, after the node it came from:
+Put the node first, as in `status 2`, `event stats 2`, `journal tail 2 0`,
+`hk period 2 0 1000`, `csp reboot 2 <pin>` and `gndwdt feed 2`.
 
 ```text
 kfsw:~$ status 2
@@ -565,29 +530,25 @@ revisions:
   ...
 ```
 
-Each of these is a command of the command service, sent over CSP port 11; the
-commands are the wire protocol a ground tool speaks. The name is looked up in
-the local registry before the request is sent, so both nodes need the same
-command IDs. A remote request that changes the node can end in `--retry`,
-as in `csp reboot 2 1234 --retry`. See Scripts below. Remote commands need
-`CONFIG_KFSW_COMMAND_CSP`. With `CONFIG_KFSW_CSP_HMAC_REQUIRE` enabled, the
-command socket requires a valid tag on the payload. The tag does not cover
-the source address. Radio encryption protects its own link. Every protected
-action needs the PIN of the node: reboot, Golden entry, firmware upload and
-activation, protected parameters, the limits rules, the clock, stopping a
-procedure, keeping a route trial, formatting storage and clearing the saved
-parameters. See @ref services.
+- Remote commands need `CONFIG_KFSW_COMMAND_CSP` and use CSP port 11.
+- Both nodes need the same command IDs.
+- A node gets `cmd_timeout_ms` (3000 by default) to answer. No answer logs a warning.
+- A request that changes the node can end in `--retry`, as in `csp reboot 2 1234 --retry`.
+  See Scripts below.
+- With `CONFIG_KFSW_CSP_HMAC_REQUIRE`, commands need a valid payload tag. The tag does not
+  cover the source address.
+
+The PIN of the node is required for reboot, Golden entry, firmware upload and activation,
+protected parameters, the limits rules, the clock, stopping a procedure, keeping a route
+trial, formatting storage and clearing the saved parameters. See @ref services.
 
 ### Identifiers
 
-Four kinds of number are part of the wire contract. Two nodes must agree on
-each, and none is reused once it has been given out.
+These numbers go over the link, so nodes must agree on them. Never reuse one.
 
-Each repository gives out parameter tables, commands and event sources from
-its own band, so two repositories cannot pick the same number. The bands are
-in `kfsw-services/include/kfsw/services/ids.h`, and `tools/ci/ids.py`, part
-of `tools/ci/quality.sh`, fails on a duplicate or on a number outside its
-owner's band. Core means `k-fsw`, `kfsw-platform` and `kfsw-comms`.
+Pick new numbers from the repository's band in `kfsw-services/include/kfsw/services/ids.h`.
+`tools/ci/ids.py` fails on a duplicate or a number outside the band. Core means `k-fsw`,
+`kfsw-platform` and `kfsw-comms`.
 
 | Kind | Core | Services | Modules |
 | --- | --- | --- | --- |
@@ -595,17 +556,12 @@ owner's band. Core means `k-fsw`, `kfsw-platform` and `kfsw-comms`.
 | Command | 1 to 15 | 16 to 39 | 40 to 99 |
 | Event source | 50 to 99 | 1 to 49 | 100 to 199 |
 
-The command and event source bands are provisional: they were drawn around
-the numbers already in use, without moving any. Every event source in use
-belongs to the event service, including `app`, which the composition and
-modules share. Health faults have their own source, `health` (12); before
-ICD version 2 they used `app` (4) with the same event ID. Log modules have no bands: they index the level array and the
-stored levels, so new ones are appended to `enum kfsw_log_module` in
-`log.h`, up to 32, whichever repository adds them.
+The command and event source bands are provisional. Health faults use event source `health`
+(12). Before ICD version 2 they used `app` (4) with the same event ID.
 
-**Command IDs.** Composition commands are defined in
-`app/src/commands/command_definitions.c`; a service command carries its ID in
-the service's header.
+Append new log modules to `enum kfsw_log_module` in `log.h`, up to 32.
+
+**Command IDs.** Composition commands are in `app/src/commands/command_definitions.c`.
 
 | ID | Command | Defined in |
 | --- | --- | --- |
@@ -624,29 +580,31 @@ the service's header.
 | 40 to 43 | `gpredict_select`, `gpredict_enable`, `gpredict_park`, `gpredict_clear` | `kfsw-modules`, `gpredict.h` |
 | 64 | `temp_clear` | `kfsw-modules`, `temperature_sensor_example.h` |
 
-**CSP ports.** 0 is management (CMP) and 1 ping, both from libcsp. K-FSW
-serves 8 remote shell execution, 9 file transfer, 10 parameter values, 11
-commands, 12 parameter descriptors, 13 FWU lite, 14 housekeeping, 15
-housekeeping beacons on the receiving node, and 16 log history. Each has a
-Kconfig option; see @ref communications.
+**CSP ports.** K-FSW uses 0 management (CMP), 1 ping, 8 remote shell execution, 9 file
+transfer, 10 parameter values, 11 commands, 12 parameter descriptors, 13 FWU lite, 14
+housekeeping, 15 housekeeping beacons on the receiving node, and 16 log history. See
+@ref communications.
 
-**Parameter tables.** 1 to 24 are core (1 `board`, 2 `system`, 3
-`telemetry`, 4 `csp`, 5 `storage`, 6 `watchdog`), 25 to 49 services (25
-`log` through 40 `limits`) and 50 to 99 modules (50 `radio-uhf`, 51
-`temp_example`, 52 `gpredict`, 67 `button`). `param whichtables` lists
-what a node carries.
+**Parameter tables.** `param whichtables` lists what a node carries.
 
-**Node addresses.** Under CSP 2, the default, nodes are 1 to 16382 and 16383
-is broadcast; under CSP 1 nodes are 1 to 30 and 31 is broadcast. A command
-given a node outside that range is refused before anything is sent, for
-example `Node must be 1..30: 31`. Flight nodes use 1 to 15 and ground roles
-start at 16, which `tools/k-ground` enforces.
+| Band | Tables |
+| --- | --- |
+| Core, 1 to 24 | 1 `board`, 2 `system`, 3 `telemetry`, 4 `csp`, 5 `storage`, 6 `watchdog` |
+| Services, 25 to 49 | 25 `log` through 40 `limits` |
+| Modules, 50 to 99 | 50 `radio-uhf`, 51 `temp_example`, 52 `gpredict`, 67 `button` |
+
+**Node addresses.** Flight nodes use 1 to 15 and ground roles start at 16. A node outside the
+range is refused, for example `Node must be 1..30: 31`.
+
+| Version | Nodes | Broadcast |
+| --- | --- | --- |
+| CSP 2, the default | 1 to 16382 | 16383 |
+| CSP 1 | 1 to 30 | 31 |
 
 ### Running another node's shell commands: `remexec`
 
-`remexec` reads which shell commands a node offers and runs one of them, on
-CSP port 8. It needs `CONFIG_KFSW_REMEXEC`, which the Linux, NUCLEO-L496ZG and
-Pico W images set.
+`remexec` runs an allowlisted shell line on another node and returns its text. It uses CSP
+port 8 and needs `CONFIG_KFSW_REMEXEC`, set in the Linux, NUCLEO-L496ZG and Pico W images.
 
 | Command | Meaning |
 | --- | --- |
@@ -676,8 +634,7 @@ monotonic_us: 4140210
 status: ok
 ```
 
-The serving node's allowlist decides, and `get` reports that list. A command
-not on it is refused by name:
+A command outside the serving node's allowlist is refused.
 
 ```text
 kfsw-ops# remexec 1 run storage test
@@ -686,21 +643,17 @@ command: storage test
 remexec: 'storage test' is not offered for remote execution
 ```
 
-Marking a command marks its arguments as well, so a composition marks only
-commands whose whole argument space is safe from the ground. The list lives in
-`app/src/remexec/remexec_allowlist.c`; @ref services has the allowlist, the
-output cap and the limits.
+The allowlist is in `app/src/remexec/remexec_allowlist.c`. An entry allows every argument, so
+add only commands that are safe with any argument. @ref services has the limits.
 
-A reply that could not carry everything says how much went missing, separately
-from whether the command itself succeeded:
+Long output is truncated.
 
 ```text
 output: 200 of 264 bytes, truncated, 64 dropped
 ```
 
-`remexec` always names another node; a node cannot run its own commands this
-way. `remexec_refused` and `remexec_refusal` in table 38 show what a node
-refused and why, without reading its log.
+A node cannot target itself. `remexec_refused` and `remexec_refusal` in table 38 show what a
+node refused and why.
 
 ## Events
 
@@ -718,9 +671,8 @@ kfsw:~$ event list
 Events listed: 1
 ```
 
-Payloads are printed as bytes; their layout is in the producer's header. A gap
-in `SEQ` means records were overwritten; `event stats` counts them. The ring
-is lost at reset. For another node:
+A gap in `SEQ` means records were overwritten. Payload layouts are in the producer's header.
+Events are lost at reset.
 
 ```text
 kfsw:~$ event tail 2 0
@@ -750,12 +702,8 @@ data: 0002000001000ce9d363
 | `hk beacon` | `<report> <node> <ms>` | Send the latest sample periodically, 0 to stop |
 | `hk save` | none | Save the report settings |
 
-`--retry` applies when a destination node is given.
-
-A leading node sets up that node's reports: `hk define 2 0 3:0 3:8` asks node 2
-to collect its own uptime and free storage as report 0. An entry always holds a
-`:`, so the node is told apart from the report. See @ref ground for Yamcs and
-the ground bridge.
+For example, `hk define 2 0 3:0 3:8` makes node 2 collect its uptime and free storage as report
+0. `--retry` needs a destination node. See @ref ground for Yamcs and the ground bridge.
 
 ## File based operations
 
@@ -770,9 +718,9 @@ the ground bridge.
 | `fbo sched list` | none | Every queued entry with its state |
 | `fbo sched status` | none | Queue counters and the next deadline |
 
-A repeated add returns `repeated=yes` only while the matching entry is
-`scheduled` or `running`. If a reply is lost, check `fbo sched list` and
-the target state before submitting the command again.
+If a reply is lost, check `fbo sched list` and the target state before adding the command
+again. A repeated add returns `repeated=yes` while the matching entry is `scheduled` or
+`running`.
 
 ## Firmware update
 
@@ -792,14 +740,11 @@ the target state before submitting the command again.
 | `golden enter` | `[node] <pin>` | Enter recovery in place and restart; a hosted ground node sends it to another node |
 | `golden attempts` | `[count]` | Read or set the startups left before recovery |
 
-`fwu_lite` needs `CONFIG_KFSW_FWU_LITE_CSP`. `fwu_lite send` reports how many
-blocks had to be resent. Check link counters if retries increase. A transfer
-that stops part way continues from where it left off rather than starting
-again, which is why `validate` is a separate step.
+Repeat an interrupted `fwu_lite send` to resume it. Check link counters if many blocks are
+resent.
 
-After a transfer, check `swap_scheduled` in `fwu status`. If it is not set,
-MCUboot has nothing to swap and boots the old image. @ref firmware_update has
-the procedures.
+After a transfer, check `swap_scheduled` in `fwu status`. If it is not set, MCUboot boots the
+old image. @ref firmware_update has the procedures.
 
 ## Recovery image
 
@@ -809,13 +754,12 @@ golden enter [node] <pin>  enter it in place and restart
 golden attempts [count]    startups left before recovery, or set the budget
 ```
 
-`enter` takes a confirmation pin and sets the budget to zero before reboot.
-MCUboot enters Golden in place; slot0 remains the flight image. `attempts` without a count reads the budget; with one it writes
-it, and the value is persisted. @ref fault_recovery has what spends an attempt.
+`enter` sets the budget to zero and reboots. The flight image stays in slot0. See
+@ref fault_recovery for what spends an attempt.
 
 ## Watchdog and health
 
-@ref services, under Watchdogs, says what feeds each of the three.
+@ref services, under Watchdogs, lists what feeds each one.
 
 ```text
 gndwdt show [node]                 ground watchdog countdown, here or on a node
@@ -837,33 +781,26 @@ health watch <name> <ms> confirm   watch a component that never reports
 health block-workqueue confirm     block the system workqueue; the board resets
 ```
 
-The `watchdog` commands need `CONFIG_KFSW_WATCHDOG` and a `kfsw,watchdog`
-devicetree property. `watchdog status` shows the state (`unconfigured`,
-`configured`, `running` or `starved`), the timeout, the feed interval, the
-number of feeds and the time since the last one.
+The `watchdog` commands need `CONFIG_KFSW_WATCHDOG` and a `kfsw,watchdog` devicetree
+property. The state is `unconfigured`, `configured`, `running` or `starved`.
 
-`watchdog starve confirm` can't be undone: the STM32 independent watchdog
-can't be disarmed, and the board resets within one timeout. `health
-watch` also ends in a reset once the deadline passes. The next boot marker
-shows the cause:
+**`watchdog starve confirm` can't be undone.** The board resets within one timeout.
+`health watch` also ends in a reset once the deadline passes. The next boot marker shows the
+cause.
 
 ```text
 @BOOT sw=v1.0.1 board=nucleo_l496zg/stm32l496xx unit=203037324d46500c0010001f reset=0x00000011 reset_rc=0 reset_cause=watchdog
 ```
 
-The raw mask is printed as well because several causes can be latched at once;
-`0x11` is the reset pin and the watchdog.
+Several causes can be latched at once. Here the raw mask `0x11` is the reset pin and the
+watchdog.
 
 ## Scripts
 
-Remote requests are not retried. With `CONFIG_KFSW_COMMAND_RETRY`, ending one
-with `--retry` sends it with a ticket that suppresses duplicates within that
-invocation. A new invocation is a new operation. A timeout can mean the reply
-was lost after the command ran, so check the state before sending it again.
-
-To drive the shell from a script:
-
 1. Wait for `@READY`.
 2. Send one command and wait for the prompt before sending the next.
-3. Use the C APIs or the CSP services instead when the script needs a stable
-   output format.
+3. Use the C APIs or the CSP services for a stable output format.
+
+Remote requests are not retried by default. With `CONFIG_KFSW_COMMAND_RETRY`, end a request in
+`--retry` to resend it without running it twice. **After a timeout, check the node's state
+before sending the command again.** It may have run with only the reply lost.

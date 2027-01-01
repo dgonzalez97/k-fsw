@@ -2,13 +2,8 @@
 
 ## Start a change
 
-Keep one responsibility per branch, with the tests and docs that change
-needs. Save existing work before updating any repository.
-
-Before switching branches or updating Zephyr, follow the patch removal
-steps in @ref update_workspace. Keep any local dependency edits separate.
-
-From the workspace root:
+Save existing work and remove the old Zephyr patches first (@ref update_workspace). Then run
+from the workspace root.
 
 ```bash
 git -C k-fsw status -sb
@@ -20,16 +15,15 @@ west update
 ./k-fsw/tools/zephyr-patch.sh
 ```
 
-Dependencies normally end up detached at their manifest SHA. Create a branch
-before committing changes in one.
+Keep one responsibility per branch, with its tests and docs. West leaves dependencies on a
+detached `HEAD`, so create a branch before committing in one.
 
 ## Branches and commits
 
-Push changes to `develop`, directly or through a feature PR. Update `main`
-only by merging reviewed release changes; do not push commits directly to it.
-Tag the release merge only after its CI/CD checks pass. Fix failed checks
-through `develop` and merge the correction before releasing.
-Keep unreleased work on `develop`; do not move published tags.
+- Branch from `develop`. Open a pull request against `develop` and wait for CI.
+- Update `main` only by merging reviewed release changes.
+- Tag the release merge after its CI/CD checks pass. Fix failed checks through `develop`.
+- Do not move published tags.
 
 Use `<type>/<issue>-<slug>`, or `<type>/<slug>` when no issue exists.
 
@@ -47,8 +41,7 @@ git config user.name
 git config user.email
 ```
 
-The subject is one or two uppercase subsystem or change-type tags, then the
-thing that changed as a noun phrase:
+Example commit subjects:
 
 ```text
 [MODULES] Button debounce fix
@@ -56,21 +49,16 @@ thing that changed as a noun phrase:
 [SHELL] Help line width fix
 ```
 
-The first tag names the subsystem or kind of change, such as `[MODULES]`,
-`[PLATFORM]`, `[SHELL]` or `[DOCS]`. The optional second tag names the feature.
-Never use `[BACKLOG]`. Capitalise the first word of the description. Keep the
-subject under about 72 characters, with no trailing period.
-
-Use a body when the reason or evidence needs explanation, wrapped at 72
-characters. Keep issue references in the commit body.
-
-Make one commit per coherent change; related fixes in the same area go in the
-same commit.
+- Start with an uppercase subsystem tag such as `[MODULES]`, `[PLATFORM]`, `[SHELL]` or
+  `[DOCS]`. A second tag can name the feature.
+- Describe the change as a capitalised noun phrase, under about 72 characters, with no
+  trailing period.
+- Put reasons, evidence and issue references in the body, wrapped at 72 characters.
+- Make one commit per coherent change.
 
 ## Pull requests
 
-Use the same title format as commits. Keep the body to the change, relevant
-checks, and issue number if there is one:
+Use the commit title format. List the change, the checks and any issue number in the body.
 
 ```text
 [DOCS] Task grouping and demo colours
@@ -86,14 +74,12 @@ git diff --stat
 git diff --check
 ```
 
-Run the checks that cover the change; @ref testing lists them. A docs change
-needs Doxygen, the PDF, the link checks and a look at the result. Record a
-physical test only when someone observed it on the bench.
+Run the checks in @ref testing that cover the change. For docs, build the HTML and PDF and look
+at the result. Record a physical test only when someone observed it on the bench.
 
 ## Change a west dependency
 
-Each reusable repository has its own branch and PR. The composition PR pins
-the dependency commit and contains the integration changes.
+Use one PR in the dependency and one in `k-fsw`, which pins the dependency commit.
 
 1. Branch from the dependency's current manifest pin.
 2. Implement, test, and commit there.
@@ -109,7 +95,7 @@ git status -sb
 git switch -c feature/30-new-service
 ```
 
-After publishing the dependency commit, from the workspace root:
+After publishing the dependency commit, update the pin from the workspace root.
 
 ```bash
 git -C kfsw-services rev-parse HEAD
@@ -119,23 +105,22 @@ west update kfsw-services
 git -C kfsw-services rev-parse HEAD
 ```
 
-The checked-out SHA must match the manifest, and hosted CI must be able to
-fetch it from the declared remote.
+The checked-out SHA must match the manifest. Hosted CI must be able to fetch it
+from the declared remote.
 
 ## Forked dependencies
 
-`libcsp` and `libparam` are pinned to K-FSW forks, `dgonzalez97/kfsw-libcsp`
-and `dgonzalez97/kfsw-libparam`. Check `west.yml` for the exact revisions and
-each fork's `KFSW.md` for its changes from upstream.
+`libcsp` and `libparam` are pinned to `dgonzalez97/kfsw-libcsp` and
+`dgonzalez97/kfsw-libparam`. See `west.yml` for exact revisions and each fork's
+`KFSW.md` for changes from upstream.
 
-Carry a change as one commit with its reason in the message, rebase the branch
-onto upstream instead of merging upstream into it, and move the `west.yml`
-revision the same way as any other dependency. Before tagging a release, check
-whether upstream has new commits or tags since the pin.
+- Carry a change as one commit with its reason in the message.
+- Keep published commits reachable when updating from upstream.
+- Move the `west.yml` revision as for any other dependency.
+- Before tagging a release, check upstream for new commits or tags since the pin.
 
-A merge commit preserves the pinned SHA. Squash or rebase produces a new
-SHA; update the pin and rerun composition CI if either is used. Do not
-rewrite a commit already pinned by another PR.
+Use a merge commit to keep the pinned SHA. After a squash or rebase, update the pin and rerun
+CI. Do not rewrite a commit already pinned by another PR.
 
 ## Choose the repository
 
@@ -147,44 +132,39 @@ rewrite a commit already pinned by another PR.
 | Device or subsystem client | `kfsw-modules` |
 | Startup, targets, shell adapters, tools, integration tests, docs | `k-fsw` |
 
-Public APIs go in that repository's `include/kfsw/` headers and private
-helpers in its source tree. Put module shell handlers inside the module,
-behind its own `*_SHELL` Kconfig option. The app supplies shared parents for
-all enabled children, including UHF when CSP is off.
+| Code | Location and rule |
+| --- | --- |
+| Public API | That repository's `include/kfsw/` headers |
+| Private helper | That repository's source tree |
+| Module shell handler | Inside the module, behind its own `*_SHELL` Kconfig option |
+| Shared shell parent | The app, for all enabled children, including UHF when CSP is off |
+| Board or SoC-specific platform code | `kfsw-platform/boards/<board>/`, with board-local Kconfig and source selection and a generic unsupported fallback |
+| Zephyr driver adapter that names no board | Generic platform code |
 
-Board or SoC-specific platform code belongs in
-`kfsw-platform/boards/<board>/`, with board-local Kconfig and source selection.
-Provide a generic unsupported fallback for other compositions. Zephyr driver
-adapters that do not name a board stay generic.
+**Sensor modules** use the platform's shared sensor workqueue. Add a private queue option with
+default `n` only when measured latency requires it. Keep hardware I/O outside cache locks.
 
-Sensor modules select the platform's shared sensor workqueue by default.
-Offer a module-specific private queue option with default `n` when measured
-latency requires isolation. Allocate neither queue without a sensor backend,
-and keep hardware I/O outside cache locks.
-
-For a new service, add its Kconfig dependencies, conditional build, public
-API, application startup, and tests for enabled and disabled configurations.
-Use devicetree for devices and wiring. See @ref architecture.
+**A new service** needs Kconfig dependencies, a conditional build, a public API, application
+startup, and tests with the service enabled and disabled. Use devicetree for devices and
+wiring. See @ref architecture.
 
 ## VS Code and debugging
 
-Open the multi-repository workspace:
+Open the workspace.
 
 ```bash
 code k-fsw/K-FSW.code-workspace
 ```
 
-It includes the five project repositories and `build/active`. Select the
-compilation database for the target you are editing:
+Select the compilation database for the target you are editing:
 
 ```bash
 ./k-fsw/tools/build.sh linux
 ./k-fsw/tools/select-intellisense.sh linux
 ```
 
-Use `nucleo_l496zg` for MCU configuration. The selector updates symlinks to
-the selected build; it refuses to overwrite regular files. Rebuild to
-refresh generated headers and `compile_commands.json`.
+Use `nucleo_l496zg` for MCU code. Rebuild to refresh generated headers and
+`compile_commands.json`.
 
 For NUCLEO debugging, run these in separate terminals:
 
@@ -193,20 +173,10 @@ For NUCLEO debugging, run these in separate terminals:
 ./k-fsw/tools/debug.sh nucleo_l496zg
 ```
 
-Use `build/nucleo_l496zg/zephyr/zephyr.elf` and check that build's
-`.config` and `zephyr.dts` when diagnosing target-specific behaviour.
+The ELF is `build/nucleo_l496zg/zephyr/zephyr.elf`. For target-specific problems, check
+`.config` and `zephyr.dts` in the same directory.
 
 ## Documentation
-
-Edit guides under `docs/` and document public C APIs in their headers. For a
-procedure, give the command, the expected result and its limits. Link to
-upstream references for RTOS and protocol background.
-
-Draw diagrams as fenced code blocks marked `mermaid`. GitHub draws them in
-place, and `tools/docs/build.sh` passes them through `tools/docs/mermaid-filter.py`
-so the HTML manual draws the same source with a pinned Mermaid release. To read
-the manual offline, point `KFSW_MERMAID_JS` at a local `mermaid.min.js` before
-building. The PDF shows the diagram source.
 
 From the workspace root:
 
@@ -216,16 +186,22 @@ From the workspace root:
 git -C k-fsw diff --check
 ```
 
-Check navigation, images, tables, and links in HTML and PDF. Keep generated
-output out of Git. Update @ref project_status from source and recorded
-test results when capabilities change.
+Check navigation, images, tables and links in HTML and PDF. Keep generated output
+out of Git.
+
+- Edit guides under `docs/`. Document public C APIs in their headers.
+- For a procedure, give the command, the expected result and its limits.
+- Link to upstream references for RTOS and protocol background.
+- Draw diagrams as fenced code blocks marked `mermaid`.
+- Update @ref project_status from source and recorded test results when
+  capabilities change.
+
+GitHub and the HTML manual draw the diagrams. The PDF shows their source. For an offline
+manual, point `KFSW_MERMAID_JS` at a local `mermaid.min.js` before building.
 
 ## Bench gate before a tag
 
-Software CI shows that the code builds and behaves in simulation. Whether the
-board keeps a log across a reset, answers over CAN, or comes back from an
-interrupted update needs the bench, so the bench runs before a tag. Back the
-bench up first.
+Back up the bench, then run these steps before a tag.
 
 | Step | Command | Needs |
 | --- | --- | --- |
@@ -234,47 +210,28 @@ bench up first.
 | 3 | `tests/hil/shell-smoke.sh rpi_pico_w` | a person to copy the UF2 and reconnect the console |
 | 4 | `tests/hil/button-test/button-acceptance.sh` | a person to press the button and judge its behaviour |
 
-Step 2 reports steps 3 and 4 as NOT RUN. CAN acceptance and encrypted radio
-need prepared baselines and inputs (@ref testing); run them separately if
-another fixture has replaced those baselines.
+Step 2 reports steps 3 and 4 as NOT RUN. CAN acceptance and encrypted radio need prepared
+baselines and inputs (@ref testing).
 
-Record which steps ran, which were skipped for want of hardware, and the exact
-output of each. The tag notes list the skipped steps.
+Save the exact output of each step. List the skipped steps in the tag notes.
 
-### Preconditions that nothing checks for you
+### Before a hardware run
 
-Every one of these has cost a bench session at least once.
-
-- **Export the devices.** `run.sh <shape>` does it from `preflight.sh`. Calling a
-  fixture directly does not, and the numbered `/dev/ttyACM*` you get by default
-  is whichever board enumerated first.
-- **Flash the image the fixture expects.** `can.robot` runs the CAN fixture with
-  `--no-build`, so it tests whatever is already on the board. Build and flash it
-  first, or run the fixture without Robot so it builds.
-- **Clear the CAN error counters.** They saturate and stay saturated. The CAN
-  fixture refuses to start unless the interface is `ERROR-ACTIVE`, and one of its
-  assertions wants the counters at zero, so a bus that misbehaved earlier fails a
-  run that is otherwise clean. Bring it up again:
-  `sudo tests/hil/stm32/nucleo-l496zg/can-up.sh 500000 normal`
-- **Set the SocketCAN transmit queue.** The same `can-up.sh` command sets and
-  verifies `txqueuelen 1000`. Check `ip -details link show can0` for `qlen 1000`
-  or higher. The default queue of 10 can drop CFP1 FWU frames and leave the
-  native driver's CAN TX waiting for a completion that never arrives. The
-  `board-can` preflight and both CAN FWU scripts reject a short or missing
-  queue length. Software tests on the default `vcan0` do not use this queue.
-- **One ground profile per build directory.** `tools/k-ground` includes the
-  profile and node number in each build directory, so `kfsw-gnd-can`,
-  `kfsw-gnd-uhf` and a local `-bench.env` variant never overwrite each other's
-  configuration. For example, CAN uses `build/k-ground/kfsw-gnd-can-node-17`;
-  CSP v1 adds the `-csp1` suffix.
-- **A serial bridge needs its driver.** On a kernel that builds `ftdi_sio` as a
-  module it has to be loaded, and a module whose BTF does not validate has to have
-  that section stripped before it will load.
+- **Export the devices** when calling a fixture directly. `run.sh <shape>` does it from
+  `preflight.sh`. The default `/dev/ttyACM*` can be the wrong board.
+- **Flash the image the fixture expects.** `can.robot` tests the image already on the board.
+- **Clear the CAN error counters.** Earlier bus errors fail a clean run. Reset them with
+  `sudo tests/hil/stm32/nucleo-l496zg/can-up.sh 500000 normal`.
+- **Set the SocketCAN transmit queue.** The same command sets `txqueuelen 1000`. Check
+  `ip -details link show can0` for `qlen 1000` or higher. The default queue of 10 can drop
+  CFP1 FWU frames and stop CAN TX.
+- **Load the serial bridge driver.** Load `ftdi_sio` if the kernel builds it as a module. If
+  the module's BTF does not validate, strip that section before loading.
 
 ### Firmware update over CAN
 
-This one changes the board: it installs MCUboot and moves the application into a
-signed slot. Back the board up first, and keep the backup until the tag is out.
+This procedure installs MCUboot and moves the application into a signed slot. **Back up the
+board first.** Keep the backup until the release is tagged.
 
 ```bash
 OCD=$ZEPHYR_SDK_INSTALL_DIR/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin/openocd
@@ -286,22 +243,17 @@ $OCD -s $S -f ../zephyr/boards/st/nucleo_l496zg/support/openocd.cfg \
 sha256sum board-backup.bin > board-backup.sha256
 ```
 
-That is the whole 1 MB, so it covers the application, the golden region at
-`0x080c0000` and LittleFS at `0x080f0000` without having to reason about which
-matters. Restore it the same way with `flash write_image erase`.
+The 1 MB dump includes the golden region at `0x080c0000` and LittleFS at `0x080f0000`. Restore
+it the same way with `flash write_image erase`.
 
-Program only the bootloader and the image slots. Do not pass `--erase` to
-`west flash`: the openocd runner has `stm32l4x mass_erase 0` configured as its
-erase command, which takes the golden region and LittleFS with it.
+**Do not pass `--erase` to `west flash`.** It runs `stm32l4x mass_erase 0`, which also erases the
+golden region and LittleFS. Program only the bootloader and the image slots.
 
-Then follow `tests/hil/fwu/README.md`, which builds the ground node and the two
-signed images, installs the baseline, and runs the acceptance.
+Then follow `tests/hil/fwu/README.md` to build the images, install the baseline and run the
+acceptance. Reinstall and confirm the baseline before a second run, because the candidate and
+running revisions must differ.
 
-The acceptance leaves the board running the candidate, and a second run
-refuses because the candidate and running revisions must differ. Reinstall and
-confirm the baseline between runs.
-
-Robot runs the same acceptance when both images are named:
+Name both images to run the same acceptance with Robot.
 
 ```bash
 export KFSW_FWU_CAN_GROUND=$B/ground/zephyr/zephyr.exe
@@ -309,22 +261,9 @@ export KFSW_FWU_CAN_IMAGE=$B/after/app/zephyr/zephyr.signed.bin
 tests/hil/run.sh board-can
 ```
 
-Without them that case is skipped and reported as NOT RUN.
+Without them the case reports NOT RUN.
 
 ## Release builds
-
-`tools/release.py` checks the source and signing inputs, builds twice, and
-compares the unsigned application payloads. For each application build it
-verifies the compiler, signature, version and bootloader trust key. It repeats
-these checks on the L496 recovery image before copying it into the bundle.
-A missing L496 recovery profile fails the build. Other targets have no
-recovery image in this bundle. The command creates no tag and publishes
-no artifacts.
-
-Use `tools/release.py freeze` to record the active west checkouts. For projects
-pinned to full commit IDs, both freeze and validation require the declared
-revision. For tags and branches, verify the intended commit before freezing.
-The input check compares every checkout with its recorded commit.
 
 Use the MCUboot profiles in @ref firmware_update, then set:
 
@@ -338,103 +277,96 @@ Use the MCUboot profiles in @ref firmware_update, then set:
 | `KFSW_RELEASE_COMPILER_SHA256` | SHA256 of the SDK's `arm-zephyr-eabi-gcc` |
 | `KFSW_MCUBOOT_KEY` | Private ECDSA P-256 signing key; development keys are rejected |
 
-From `k-fsw`, with the workspace virtual environment active:
+Install `tools/ci/requirements.txt` in the workspace virtual environment and
+activate it. From `k-fsw`:
 
 ```bash
 python tools/release.py check
 python tools/release.py build --output ../build/release-1.0.0
 ```
 
-The output directory must be new. Keep `artifacts/release.json` with the images;
-it records sources, compiler and build tool versions, public-key fingerprint,
-and artifact hashes. Install `tools/ci/requirements.txt` in the workspace virtual
-environment before running the release tool.
+The output directory must be new. The command creates no tag and publishes no artifacts.
 
-The bundle has `schema_version: 1`, a `target`, and an overall `status` of
-`PASS` or `FAIL`. `results` records the requirements check, input checks, each
-application build (including signature and trust-key verification), payload
-comparison, and recovery build. Checks that were not reached say `NOT RUN`;
-a target without recovery says `NOT APPLICABLE`. A failure leaves
-`artifacts/release.json` with the failed check and error, then exits nonzero.
-A failed bundle is diagnostic evidence and must not be used for deployment.
-`configuration_sha256` records the app and MCUboot `.config` hashes for both
-builds and, when present, the recovery build. `hil` is always `NOT RUN` because
-this command does not perform physical acceptance.
+**Freeze.** `tools/release.py freeze` records the active west checkouts. For projects pinned to
+a tag or branch, verify the commit first.
 
-`tests/requirements/release/requirements.json` maps release-tooling requirements to test
-files and labels each verification as `software` or `hil`. It is an initial
-release-tooling inventory, not a complete flight-system requirements baseline.
-`tools/requirement_trace.py` checks it against `tests/requirements/release/schema.json`,
-rejects duplicate IDs, and requires every test path to name an existing file
-inside the repository's `tests` directory. The quality CI stage runs this
-check and its regression tests. Run it locally with:
+**Build.** `tools/release.py build` builds twice and compares the unsigned payloads. It checks
+the compiler, signature, version and bootloader trust key, also for the L496 recovery image.
+
+**Bundle.** Keep `artifacts/release.json` with the images.
+
+| Field | Content |
+| --- | --- |
+| `schema_version` | `1` |
+| `target` | Release target |
+| `status` | `PASS` or `FAIL` overall |
+| `results` | Requirements check, input checks, each application build (including signature and trust-key verification), payload comparison and recovery build |
+| `configuration_sha256` | App and MCUboot `.config` hashes for both builds and, when present, the recovery build |
+| `hil` | Always `NOT RUN` because this command performs no physical acceptance |
+
+A failure exits nonzero and leaves the failed check and error in `artifacts/release.json`.
+Checks that were not reached say `NOT RUN`. A target without recovery says `NOT APPLICABLE`.
+**Do not deploy a failed bundle.**
+
+**Requirements.** `tests/requirements/release/requirements.json` maps release-tooling
+requirements to test files. It does not cover the complete flight system. Check it locally.
 
 ```bash
 python tools/requirement_trace.py
 ```
 
-The release bundle includes hashed copies named `requirements.json` and
-`requirements.schema.json`. These references describe planned verification;
-they do not assert that the referenced tests ran or passed for the release.
-The release command's `results` covers only the checks it actually runs.
-Keep separate CI and human-observed HIL evidence for release acceptance.
+The bundled `requirements.json` and `requirements.schema.json` do not show that the listed tests
+ran or passed. Keep separate CI and human-observed HIL evidence for release acceptance.
 
-The image to upload is `artifacts/kfsw-<target>-<version>.signed.bin`, for
-example `kfsw-nucleo_l496zg-v1.1.0.signed.bin`, where the version is
-`git describe` of the release commit. Images for different targets and versions
-can then sit side by side on a node or a ground station. The name is at most 64
-characters of letters, digits, `.`, `_` and `-`, so it always fits an FTP path;
-a longer or odd name stops the release instead of being cut. The build output
-itself stays `zephyr.signed.bin`.
+**Upload image.** Use `artifacts/kfsw-<target>-<version>.signed.bin`, for example
+`kfsw-nucleo_l496zg-v1.1.0.signed.bin`. The version is `git describe` of the release commit. A
+name over 64 characters, or with characters other than letters, digits, `.`, `_` and `-`, stops
+the release.
 
 ### The recovery image
 
-A release also carries `kfsw-<target>-recovery.signed.bin`, built from the same
-tree by `tools/golden.sh` and recorded in `release.json` as `recovery_image`.
-It is the composition in `config/profiles/nucleo-golden.conf`: CSP over the
-UART and CAN links, remote parameters, the command server, FWU lite,
-remote logs, health and the ground watchdog. No console, no filesystem, no
-housekeeping. It exists
-to be reachable and to take a new image, and `tools/golden.sh` checks that it
-fits the 188 KiB golden partition. A target without that partition has no
-recovery image and `recovery_image` is null.
+A release also carries `kfsw-<target>-recovery.signed.bin`, built by `tools/golden.sh`.
 
-Flash it once per board, at `0x080C0000`, with `tools/golden.sh flash`. The
-release does not flash it, and it stays the same when the flight image
-changes.
+| Item | Value |
+| --- | --- |
+| Composition | `config/profiles/nucleo-golden.conf` |
+| Includes | CSP over the UART and CAN links, remote parameters, the command server, FWU lite, remote logs, health and the ground watchdog |
+| Excludes | Console, filesystem and housekeeping |
+| Size limit | 188 KiB golden partition, checked by `tools/golden.sh` |
+| Target without that partition | No recovery image, `recovery_image` is null |
+
+Flash it once per board, at `0x080C0000`, with `tools/golden.sh flash`. It stays the same when
+the flight image changes.
 
 #### How recovery works
 
-MCUboot validates and runs Golden directly from its partition after completing
-swaps and reverts. Provision the newly linked Golden before the bootloader;
-older slot0-linked recovery images fail the reset-vector check.
+**Provision Golden before the bootloader.** Older slot0-linked recovery images fail the
+reset-vector check.
 
-`golden_enter <pin>` requests recovery by setting the budget to zero and
-rebooting. MCUboot also selects Golden at zero budget or with an invalid
-primary, including failures before application initialization. Every primary
-start spends an attempt, including commanded reboots. A valid trial has
-precedence at zero so MCUboot can revert it.
+| Event | Result |
+| --- | --- |
+| `golden_enter <pin>` | Sets the budget to zero and reboots to request recovery |
+| Zero budget or invalid primary | MCUboot selects Golden, including after failures before application initialization |
+| Any primary start, including a commanded reboot | Spends an attempt |
+| Valid trial at zero budget | Takes precedence so MCUboot can revert it |
+| Ground refill or new flight image activation | Ends the Golden latch |
 
-Golden remains latched until ground refills the budget or activates a new
-flight image. It runs startup supervision, never confirms slot0 and never
-refills itself. The early budget survives confirmation and revert; stable
-flight runs can refill it. @ref firmware_update describes the counters,
-persistent entry evidence, error paths and the HIL contract.
+Golden never confirms slot0 and never refills the budget. Stable flight runs can refill it. See
+@ref firmware_update for the counters and bench tests.
 
-`tests/boot-budget-smoke.sh` checks decisions and persistent NVS across process
-restarts, including interrupted entry writes. It does not execute MCUboot.
-`tests/hil/golden-hang-smoke.sh confirmed` covers an early hang and
-`tests/hil/golden-slot0-smoke.sh` covers invalid slot0 and both-invalid behaviour.
-HIL requires a separate authorized bench session and both CAN and KISS evidence.
+| Test | Covers |
+| --- | --- |
+| `tests/boot-budget-smoke.sh` | Software decisions and persistent NVS across process restarts, including interrupted entry writes. Does not execute MCUboot. |
+| `tests/hil/golden-hang-smoke.sh confirmed` | Early hang |
+| `tests/hil/golden-slot0-smoke.sh` | Invalid slot0 and both-invalid behaviour |
+
+The HIL scripts need a dedicated bench session and evidence from both CAN and KISS.
 
 ## Release evidence
 
-The unsigned release manifest uses `tools/release/build.sh`,
-`tools/release/manifest.py` and `tools/release/verify.sh`; see @ref testing for
-the commands and comparison limits. It compares raw MCU payloads and an
-explicitly normalized Linux executable across fresh builds.
+| Path | Output |
+| --- | --- |
+| `tools/release/build.sh`, `tools/release/manifest.py`, `tools/release/verify.sh` | Unsigned release manifest. Compares raw MCU payloads and an explicitly normalized Linux executable across fresh builds. |
+| `tools/release.py` | Signature checks and the signed release bundle |
 
-`tools/release.py` checks signatures and produces the signed release bundle.
-Both paths share source validation, exact Zephyr patch validation,
-configuration hashing and the requirement registry under
-`tests/requirements/release`. Record bench results separately.
+See @ref testing for the manifest commands and limits. Record bench results separately.

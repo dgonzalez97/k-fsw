@@ -2,25 +2,28 @@
 
 ## Scope for 2.0
 
-Linux simulation and the NUCLEO-L496ZG are the reference configurations.
-Use Linux for repeatable protocol, command and recovery tests. Use the
-L496 to verify timing under load, stack margins, flash behaviour and the
-physical links. Radio enhancements and further development of the F746,
-Pico W and FRDM-K64F targets are deferred until after 2.0. Their existing
-configurations remain available.
+| Configuration | Use |
+| --- | --- |
+| Linux simulation (reference) | Repeatable protocol, command and recovery tests |
+| NUCLEO-L496ZG (reference) | Timing under load, stack margins, flash behaviour and physical links |
+| F746, Pico W, FRDM-K64F | Existing configurations remain available. Further development is deferred until after 2.0. |
 
-For a new CubeSat integration, record the application and module revisions,
-board, enabled profiles and the connected equipment. On the local console,
-check `version`, `status`, `resmon show` and `resmon threads`. Capture a second
-snapshot while the workload runs. Check each link in both directions and
-verify the response to a disconnected peer before relying on it. A stack
-watermark describes the observed workload. It cannot establish a worst-case
-execution time or a safe stack size for another mission.
+Radio enhancements are also deferred until after 2.0.
+
+To check a new CubeSat integration, follow these steps.
+
+1. Record the application and module revisions, board, enabled profiles and
+   connected equipment.
+2. Run `version`, `status`, `resmon show` and `resmon threads` on the local
+   console.
+3. Run them again under the mission workload and compare. Stack watermarks
+   apply only to the workload that was running.
+4. Check each link in both directions and with a disconnected peer.
 
 ## Recorded status
 
-Bench results apply to the recorded image and configuration. Procedures live
-under `tests/hil/`; use @ref testing to find the relevant fixture.
+Results apply to the recorded image and configuration. Procedures are under
+`tests/hil/`. See @ref testing for fixtures.
 
 | Area | Recorded coverage | Limits |
 | --- | --- | --- |
@@ -40,17 +43,21 @@ under `tests/hil/`; use @ref testing to find the relevant fixture.
 
 ### L496 CAN and recovery check
 
-On 31 December 2026 the NUCLEO-L496ZG ran signed application
-`a7290df7` on Zephyr 4.4.3 with MCUboot, FTP, FWU lite and CAN enabled.
-Only the primary application was programmed through the probe. The existing
-bootloader and Golden image used Zephyr 4.4.0. Golden identified itself as
-a modified build of `0c0b9a0`, so this does not qualify a new Golden build.
+Run on the NUCLEO-L496ZG on 31 December 2026.
 
-The loader reported zero attempts left, reason 1, and selected Golden
-at offset `0xc0000`. From ground node 17, the operator read the reason and
-limit over CAN, restored `boot_attempts_left` from 0 to 3, read it back
-and reset the board. Node 2 reported the expected application revision,
-a confirmed image, no pending swap, and zero health faults.
+| Image | Build |
+| --- | --- |
+| Signed application, the only image programmed through the probe | `a7290df7`, Zephyr 4.4.3, with MCUboot, FTP, FWU lite and CAN |
+| Existing bootloader | Zephyr 4.4.0 |
+| Existing Golden | Zephyr 4.4.0, modified build of `0c0b9a0`. This does not qualify a new Golden build. |
+
+1. The loader reported zero attempts left, reason 1, and selected Golden at
+   offset `0xc0000`.
+2. From ground node 17, the operator read the reason and limit over CAN.
+3. The operator restored `boot_attempts_left` from 0 to 3, read it back and
+   reset the board.
+4. Node 2 reported the expected application revision, a confirmed image, no
+   pending swap and zero health faults.
 
 | Check | Observation |
 | --- | --- |
@@ -58,16 +65,21 @@ a confirmed image, no pending swap, and zero health faults.
 | Separate ground smoke test | 12.000 ms, identity and two parameter reads. The adapter reported zero transmit and receive errors before and after the test. |
 | Stack watermark after traffic | All 21 threads measured. The smallest margin was 224 of 512 bytes on `csp_rx_CAN`, above the 128-byte test floor. |
 
-These observations cover exit from recovery and a short CAN exchange.
-They do not measure worst-case latency or exercise a trial swap over CAN.
+Worst-case latency and a trial swap over CAN were not tested.
 
 ## Flash and RAM budget
 
-In a previous `nucleo_l496zg` build on Zephyr 4.4.3, the linker reported
-290,412 bytes in the 983,040-byte flash region and 216,272 bytes in the
-262,144-byte main RAM region. SRAM2 holds a separate RAM volume and reset
-note. Compare signed images with the size of their slot. To measure your
-build, run `./k-fsw/tools/ci/footprint.sh` from the workspace root.
+To measure a build, run `./k-fsw/tools/ci/footprint.sh` from the workspace root.
+Compare signed images with the size of their slot.
+
+This linker report is from a previous `nucleo_l496zg` build on Zephyr 4.4.3.
+
+| Region | Used bytes | Region bytes |
+| --- | --- | --- |
+| Flash | 290,412 | 983,040 |
+| Main RAM | 216,272 | 262,144 |
+
+SRAM2 holds a separate RAM volume and reset note.
 
 | Section | Bytes |
 | --- | --- |
@@ -78,16 +90,15 @@ build, run `./k-fsw/tools/ci/footprint.sh` from the workspace root.
 | `noinit` | 133,456 |
 
 Reproduce the section breakdown with
-`size -A build/nucleo_l496zg/zephyr/zephyr.elf`. Use the linker's region
-totals to include alignment and sections outside this table. The same
-configuration at `c87075f` used 220,624 bytes of main RAM. Sharing scratch
-space between mutually exclusive operations and encoding UART frames in
-the queue saved 4,352 bytes after alignment. Thread stack sizes and queue
-depths are unchanged. Flash use rose by 960 bytes including the thread
-diagnostics.
+`size -A build/nucleo_l496zg/zephyr/zephyr.elf`. The region totals also include
+alignment and other sections.
 
-The table shows how much flash each change saved when measured separately
-against the `716e8b5` image. The savings can overlap.
+The same configuration at `c87075f` used 220,624 bytes of main RAM, 4,352 more.
+Shared scratch space and in-queue UART frame encoding made the difference. Flash
+use rose by 960 bytes, including the thread diagnostics.
+
+These flash savings were measured separately against the `716e8b5` image and can
+overlap.
 
 | Change | Bytes saved in `text` | Use in K-FSW |
 | --- | --- | --- |
@@ -100,25 +111,23 @@ against the `716e8b5` image. The savings can overlap.
 
 ## Current limits
 
-- `@READY` marks completed startup. `@SERVICES` reports startup failures;
-  runtime liveness is handled by health monitoring.
-- Routes are fixed once the CSP router starts; a saved route table applies at
-  the next boot. There is no automatic failover.
-- Optional radio encryption authenticates packets and rejects wire replays.
-  On other links the node PIN guards the protected actions. It travels in clear
-  and does not authenticate the sender. Legacy commands can run twice if
-  resent. A request sent with `--retry` suppresses duplicates within one
-  invocation; starting it again is a new operation.
-- The ordinary event ring and retained reset notes are held in RAM. The
-  optional persistent journal stores boot reports and selected important
-  events; queued records can be lost on power failure. Native restart and
-  storage-fault tests cover it; physical power-cut qualification is pending.
-- HK skips elapsed schedule slots after a slow collection. Remote reads have
-  a shared budget; local callbacks and drivers need their own time bounds.
-- A 120-second loaded CAN run measured a 107.124 ms maximum HK collection
-  and 127 us maximum router wake-to-run delay. PARAM and temperature workers
-  left 2,208 and 1,184 stack bytes unused. These are observed maxima for
-  `fwu-can-probes`, with radio encryption disabled.
-- The longer soak stopped after a console command was misread. The revised
-  fixture keeps console writes outside flash traffic; its full rerun and
-  interrupted-update cases are still to be run.
+| Area | Limit |
+| --- | --- |
+| Startup | `@READY` marks completed startup. `@SERVICES` reports startup failures. Health monitoring covers runtime liveness. |
+| Routes | Fixed once the CSP router starts. A saved route table applies at the next boot. There is no automatic failover. |
+| Authentication | Optional radio encryption authenticates packets and rejects wire replays. On other links the node PIN guards the protected actions. It travels in clear and does not authenticate the sender. |
+| Repeated commands | Legacy commands can run twice if resent. `--retry` suppresses duplicates within one invocation. Starting it again is a new operation. |
+| Event storage | The ordinary event ring and retained reset notes are held in RAM. The optional persistent journal stores boot reports and selected important events. Queued records can be lost on power failure. |
+| Journal evidence | Native restart and storage-fault tests cover the persistent journal. Physical power-cut qualification is pending. |
+| HK timing | HK skips elapsed schedule slots after a slow collection. Remote reads have a shared budget. Local callbacks and drivers need their own time bounds. |
+| Longer soak | Stopped after a console command was misread. The revised fixture keeps console writes outside flash traffic. Its full rerun and interrupted-update cases are NOT RUN. |
+
+These values come from a 120-second loaded CAN run of `fwu-can-probes` with radio
+encryption disabled.
+
+| Measurement | Value |
+| --- | --- |
+| Maximum HK collection | 107.124 ms |
+| Maximum router wake-to-run delay | 127 us |
+| PARAM worker unused stack | 2,208 bytes |
+| Temperature worker unused stack | 1,184 bytes |

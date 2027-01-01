@@ -1,9 +1,5 @@
 # Data flow<!-- {#data_flow} -->
 
-The shell, housekeeping collector and ground station read a module's
-parameters through the same service. Commands travel back to the module
-through registered handlers. Events and logs record the results.
-
 ```mermaid
 flowchart LR
     subgraph NODE["Flight node"]
@@ -35,78 +31,81 @@ flowchart LR
     BRIDGE -- "UDP 10015" --> YAMCS
 ```
 
-Modules and services communicate through function calls within a node.
-Across nodes, clients send CSP requests to the port for each service.
-The ground bridge forwards housekeeping samples to Yamcs over UDP.
+| Path | Transport |
+| --- | --- |
+| Within a node | Function calls between modules and services |
+| Between nodes | CSP requests to the port of each service |
+| Ground bridge to Yamcs | Housekeeping samples over UDP |
 
 ## A parameter
 
-A module keeps its state in its own variables, under its own lock, and copies
-it out through a status call (`kfsw_temp_example_get()` in the temperature
-example). Its parameter table points each read-only entry at a
-`.sample` callback that calls that status function, so a read always gets a
-current copy and never touches the module's state directly. The application
-passes the module's table to `kfsw_param_init()` at startup, and from then on
-the PARAM service owns the index: name, table, offset, type and flags.
+| Read | Path |
+| --- | --- |
+| `param get temp_mcu_mc` | Runs the local `.sample` callback and prints the value |
+| `param get 2 temp_mcu_mc` | Sends a libparam request to port 10 of node 2, which runs the same callback and replies |
 
-A local `param get temp_mcu_mc` runs the callback and prints the value. A
-remote one, `param get 2 temp_mcu_mc` from a ground node, sends a libparam
-request to port 10 of node 2. The PARAM server there runs the same callback
-and replies. Port 12 serves the descriptors, so a ground node can list
-another node's tables without knowing them in advance. For a scalar write,
-the server validates the value and runs any fallible `.apply` before changing
-RAM. A `.changed` notification follows a successful update. See
-@ref services for the write modes and persistence.
+1. The module keeps its state under its own lock.
+2. A status call such as `kfsw_temp_example_get()` copies it out.
+3. The `.sample` callback of a read-only entry calls the status function, so
+   every read gets a current copy.
+4. The application passes the table to `kfsw_param_init()` at startup.
+
+Port 12 serves the descriptors, so a ground node can list unknown tables.
+
+A scalar write is validated, then passes any fallible `.apply`, then changes
+RAM. `.changed` runs after a successful update. See @ref services for the write
+modes and persistence.
 
 ## Housekeeping
 
-Use `hk define` or the `hk_define` command to list the `node:table:offset`
-references in a report. Enable `CONFIG_KFSW_HK_PERSISTENCE` to save the
-definition. At each sampling interval, the collector reads the local and
-remote values through PARAM.
+1. List the `node:table:offset` references with `hk define` or the
+   `hk_define` command. `CONFIG_KFSW_HK_PERSISTENCE` saves the definition.
+2. At each interval, the collector reads the values through PARAM.
+3. `hk store` keeps samples in a ring file in flash.
+4. The ground retrieves them on port 14 at the next pass. With a beacon
+   interval set, the node also sends the report to port 15.
 
-`hk store` keeps samples in a ring file in flash. The ground station can
-retrieve them on port 14 at the next pass. If a beacon interval is set,
-the node also sends the report periodically to port 15.
-
-`tools/ground/hk-bridge.py` is the usual reader. It speaks CSP over KISS on a
-serial device, a Linux node's pseudo-terminal or the radio, requests samples
-and forwards each one unchanged to Yamcs on UDP port 10015. Yamcs decodes them
-with the mission database `hk-report.py` generates. @ref ground has the
-commands.
+`tools/ground/hk-bridge.py` reads CSP over KISS from a serial device, a Linux
+node's pseudo-terminal or the radio. It forwards each sample unchanged to Yamcs
+on UDP port 10015. Yamcs decodes it with the mission database that
+`hk-report.py` generates. @ref ground has the commands.
 
 ## A command
 
-A command is a named, numbered handler that a service or module defines and
-the application registers (`command_sets[]` in `app/src/main.c`). The handler
-checks its arguments, calls the module's public API, and fills a status and a
-short `key=value` detail. The command server on port 11 runs the same
-handlers for a remote caller, so `event tail 2 0` on a ground node and
-`event tail 0` on the node's own console end in the same function. Every
+| Caller | Example |
+| --- | --- |
+| Ground node, through port 11 | `event tail 2 0` |
+| The node's own console | `event tail 0` |
+
+Both run the same handler.
+
+A service or module defines the handler and the application registers it in
+`command_sets[]` (`app/src/main.c`). The handler checks its arguments, calls the
+module's public API and returns a status with a short `key=value` detail. Every
 dispatch is recorded as an event.
 
 ## An event
 
-`kfsw_event_emit()` writes a record into a RAM ring: source, ID, severity, a
-monotonic time stamp, a sequence number and a small payload, written
-big-endian by the producer. It takes a spinlock for a few instructions, so an
-interrupt handler may call it. The ring is read with the `event_stats` and
-`event_tail` commands, locally or over port 11, and a gap in the sequence
-numbers says what was overwritten. The ring is lost at a reset. With
-`CONFIG_KFSW_JOURNAL`, the journal keeps boot reports and events of
-`CONFIG_KFSW_JOURNAL_MIN_SEVERITY` and above (default 1, warning) in flash,
-from all twelve event sources, and `journal remote` reads them over port 16.
+Read the event ring with `event_stats` and `event_tail`, locally or over
+port 11. A gap in the sequence numbers shows overwritten records. A reset clears
+the ring.
+
+`kfsw_event_emit()` writes each record with its source, ID, severity, monotonic
+time stamp, sequence number and a small big-endian payload. It is safe from an
+interrupt handler.
+
+With `CONFIG_KFSW_JOURNAL`, flash keeps boot reports and events of
+`CONFIG_KFSW_JOURNAL_MIN_SEVERITY` and above (default 1, warning) from all
+twelve event sources. `journal remote` reads them over port 16.
 
 ## A log line
 
 `kfsw_log_info()` and its siblings print to the console and keep the line in a
-RAM history. `log remote <node>` reads that history over port 16, which is
-how a ground station sees a node's log without a console cable. Markers such
-as `@BOOT` and `@READY` are log lines that tests and operators search for.
+RAM history. `log remote <node>` reads that history over port 16. Markers such
+as `@BOOT` and `@READY` are log lines.
 
 ## What is not on this path
 
-Nothing on the node pushes data to the ground except beacons. The ground asks:
-a parameter read, an HK request, an event tail, a log read. A node out of
-contact keeps collecting HK and keeps its rings, and the ground reads what is
-left when the next pass starts.
+A node pushes only beacons. The ground requests parameters, HK, events and logs.
+Out of contact, a node keeps collecting HK and the ground reads what the rings
+still hold at the next pass.

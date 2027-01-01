@@ -1,12 +1,9 @@
 # API Reference<!-- {#api_reference} -->
 
-The reference covers the public headers under `include/kfsw/` in
-`kfsw-platform`, `kfsw-services`, `kfsw-comms` and the `gpredict`,
-`radio-uhf`, `button-test` and `temperature-sensor-example` modules. Private
-sources, upstream libraries and build output are not included.
-
-Under **API Reference**, use **API Groups** to browse by component or
-**Headers** for declarations, types, arguments, and return values.
+Open **API Groups** to browse components or **Headers** to inspect
+declarations, arguments and return values. The reference covers public
+`include/kfsw/` headers in the platform, services, communications and
+module repositories.
 
 ## Platform API
 

@@ -2,9 +2,8 @@
 
 ## Workspace
 
-The `k-fsw` repository contains the application and its west manifest.
-West checks out Zephyr and the four K-FSW libraries alongside it.
-The commands in this manual use the following workspace layout.
+Create a workspace, build KFSW-Linux and run it. No hardware is needed. West checks out Zephyr
+and the four K-FSW libraries next to `k-fsw`.
 
 ```text
 k-fsw-workspace/                    workspace root
@@ -22,14 +21,13 @@ k-fsw-workspace/                    workspace root
 `-- build/                          build output
 ```
 
-Run the project scripts from the workspace root. They activate `.venv`
-automatically. To run west directly, activate the environment first or
-use `.venv/bin/west`.
+Run the project scripts from the workspace root. They activate `.venv` automatically. Activate
+it by hand before running `west`.
 
 ## Host requirements
 
-CI uses Ubuntu 24.04 and Python 3.12. Other Linux distributions work if they
-meet the Zephyr 4.4.3 requirements.
+CI uses Ubuntu 24.04 and Python 3.12. Other Linux distributions must meet the Zephyr 4.4.3
+requirements.
 
 | Tool | Needed for |
 | --- | --- |
@@ -43,9 +41,7 @@ meet the Zephyr 4.4.3 requirements.
 | socat and tmux | Two-node and Robot terminal tests |
 | OpenOCD, USB access, serial tools | Flashing, debugging and hardware tests |
 
-Follow the Zephyr
-[getting started guide](https://docs.zephyrproject.org/4.4.0/develop/getting_started/index.html)
-for the host packages and the SDK. On Ubuntu:
+On Ubuntu:
 
 ```bash
 sudo apt install --no-install-recommends \
@@ -54,9 +50,11 @@ sudo apt install --no-install-recommends \
   g++-multilib libsdl2-dev libmagic1
 ```
 
-On an AArch64 host, leave out `gcc-multilib` and `g++-multilib`. Install a
-Zephyr SDK that works with Zephyr 4.4.3, either where Zephyr finds it or with
-`ZEPHYR_SDK_INSTALL_DIR` set.
+On an AArch64 host, leave out `gcc-multilib` and `g++-multilib`.
+
+For MCU images, install a Zephyr SDK that works with Zephyr 4.4.3. Set `ZEPHYR_SDK_INSTALL_DIR`
+if Zephyr does not find it. See the Zephyr
+[getting started guide](https://docs.zephyrproject.org/4.4.0/develop/getting_started/index.html).
 
 ## Create a workspace
 
@@ -77,22 +75,13 @@ python -m pip install --upgrade pip
 python -m pip install west
 ```
 
-Initialize west from the local manifest and check out the pinned revisions:
+Initialize west, check out the pinned revisions and apply the patches:
 
 ```bash
 west init -l k-fsw
 west update
 ./k-fsw/tools/zephyr-patch.sh
 ```
-
-`zephyr-patch.sh` applies three changes from `k-fsw/patches/zephyr/`.
-The shell lists each Tab completion with its help. NVS and ZMS return
-sector-close errors before garbage collection can discard live records.
-Run the helper after every `west update`. Reapplying it is safe.
-
-The build checks the selected storage source but never changes it.
-`tools/ci/all.sh` and `tools/release.py` run the helper with `--check`
-and stop if a patch is missing or conflicts.
 
 Install Zephyr's Python requirements and export its CMake package:
 
@@ -102,19 +91,20 @@ west zephyr-export
 west manifest --validate
 ```
 
-Initialize the submodules:
+For Robot tests and Yamcs, initialize the submodules. The application builds without them.
 
 ```bash
 git -C k-fsw submodule update --init --recursive
 ```
 
-The submodules are the Robot terminal runner and the Yamcs configuration. The
-application build doesn't need them.
+**Run `zephyr-patch.sh` after every `west update`.** Reapplying it is safe. It fixes NVS and ZMS
+error handling that could discard live records, and adds help to Tab completion. CI and release
+builds stop if a patch is missing.
 
 ## Update a workspace<!-- {#update_workspace} -->
 
-Check the local patches before moving to a new Zephyr revision. The upgrade
-from 4.4.0 to 4.4.3 changes the ZMS source that KFSW patches.
+Check for local Zephyr changes first. The upgrade from 4.4.0 to 4.4.3 changes a file that K-FSW
+patches.
 
 ```bash
 cd k-fsw-workspace
@@ -123,10 +113,8 @@ git -C zephyr status --short
 git -C zephyr diff HEAD -- subsys/shell/shell.c subsys/kvss/zms/zms.c subsys/kvss/nvs/nvs.c
 ```
 
-Save your own work separately. If the differences are only KFSW
-patches, set them aside before updating. This also works if you pulled
-the new manifest and `west update` stopped at a local edit. Skip this
-step for a clean Zephyr tree.
+With no output, skip the next step. Save any other work separately. If the differences are only
+K-FSW patches, stash them.
 
 ```bash
 git -C zephyr stash push -m 'Previous KFSW patches' -- \
@@ -134,11 +122,11 @@ git -C zephyr stash push -m 'Previous KFSW patches' -- \
 git -C zephyr status --short
 ```
 
-Leave the old patches in the stash. Once Zephyr is clean, update the
-manifest, refresh the dependencies and apply the new patches. If a previous `west update` stopped at a local edit, rerun it here.
+Leave the old patches in the stash. Once `git status` is clean, update and apply the new
+patches.
 
 ```bash
-git -C k-fsw switch main
+git -C k-fsw switch develop
 git -C k-fsw pull --ff-only
 west manifest --validate
 west update
@@ -147,9 +135,8 @@ west update
 git -C k-fsw submodule update --init --recursive
 ```
 
-West checks out dependencies at the manifest revisions on a detached
-`HEAD`. The patch helper accepts a pristine or already patched tree and
-names any conflicting source file.
+If `west update` stops at a local edit, repeat the stash step. If a patch conflicts, the helper
+names the file. West leaves dependencies on a detached `HEAD`.
 
 ## First KFSW-Linux build
 
@@ -157,8 +144,7 @@ names any conflicting source file.
 ./k-fsw/tools/kfsw-linux build
 ```
 
-This builds the `linux` target (`native_sim/native/64`) into `build/linux/`.
-The executable is:
+A successful build of the `linux` target (`native_sim/native/64`) creates this executable.
 
 ```text
 build/linux/zephyr/zephyr.exe
@@ -170,16 +156,15 @@ The generic command does the same:
 ./k-fsw/tools/build.sh linux
 ```
 
-The script prints the target, board, output directory and pristine mode before
-calling `west build`. Normal builds are incremental (`KFSW_PRISTINE=auto`).
-After changing the board, toolchain or modules, force a full reconfigure:
+Builds are incremental (`KFSW_PRISTINE=auto`). If a build fails after a board, toolchain or
+module change, force a full reconfigure.
 
 ```bash
 KFSW_PRISTINE=always ./k-fsw/tools/build.sh linux
 ```
 
-Don't edit `build/linux/zephyr/.config` by hand; change the Kconfig, `.conf` or
-overlay and rebuild.
+To change options, edit the Kconfig, `.conf` or overlay and rebuild. Edits to
+`build/linux/zephyr/.config` are lost.
 
 ## Run KFSW-Linux
 
@@ -187,8 +172,7 @@ overlay and rebuild.
 ./k-fsw/tools/kfsw-linux run
 ```
 
-The script builds if needed and starts the executable with a persistent flash
-file. Startup looks like:
+The script builds if needed. Wait for `@READY` and the prompt.
 
 ```text
 [INFO] K-FSW application starting
@@ -199,11 +183,7 @@ file. Startup looks like:
 kfsw:~$
 ```
 
-The native UART driver also prints a PTY for CSP. Keep using the current
-terminal for the shell. A `reboot` restarts the program, which can open another
-PTY, so look at the new line before you connect to it again.
-
-After `@READY`, try:
+Try these commands.
 
 ```text
 kfsw:~$ status
@@ -216,23 +196,18 @@ kfsw:~$ csp info
 kfsw:~$ csp routes
 ```
 
-Node 1 can't ping node 2 until a peer and a serial bridge are running.
-`tests/csp-smoke.sh` and the Robot terminal suite set that up.
-
-Press `Ctrl-C` to stop the node. The flash file is kept, so saved parameters
-and FTP files are still there on the next run.
+- `Ctrl-C` stops the node. Saved parameters and FTP files stay for the next run.
+- Startup also prints a PTY for CSP. `reboot` can open another one.
+- A ping to node 2 needs a second node and a serial bridge. `tests/csp-smoke.sh` sets that up.
 
 ## Inspect a build
-
-To see what a build was configured with:
 
 ```bash
 grep '^CONFIG_KFSW_' build/linux/zephyr/.config
 grep '^CONFIG_BOARD' build/linux/zephyr/.config
 ```
 
-To browse the options instead of the result, open the terminal chooser on a
-build directory that has already been built:
+Browse the options of an existing build.
 
 ```bash
 west build -t menuconfig -d build/linux
@@ -240,10 +215,9 @@ west build -t menuconfig -d build/linux
 
 ![The chooser on a configured build directory](../media/menuconfig-root.png)
 
-It covers every option the build knows, K-FSW's and Zephyr's: this
-application is the first entry, and the four other K-FSW repositories are under
-`Modules`. What the chooser writes is a build artefact; @ref zephyr_integration
-says how to keep a choice in a `.conf`.
+The application is the first entry. The four other K-FSW repositories are under `Modules`.
+Changes here last only for this build directory. See @ref zephyr_integration to keep one in a
+`.conf`.
 
 Other useful files:
 
@@ -270,7 +244,7 @@ Or one at a time:
 ./k-fsw/tools/build.sh nucleo_l496zg
 ```
 
-CI builds only these two. The FRDM and Pico targets build the same way:
+These are the two reference builds. The FRDM and Pico targets build the same way:
 
 ```bash
 ./k-fsw/tools/build.sh frdm_k64f
@@ -301,10 +275,10 @@ KFSW_SERIAL=/dev/serial/by-id/<st-link-device> \
   ./k-fsw/tools/serial.sh nucleo_l496zg 30
 ```
 
-A terminal program needs 115200 8N1. This is the ST-LINK console; the CSP link
-is on USART3, see @ref communications.
+A terminal program needs 115200 8N1 on this ST-LINK console. The CSP link is on
+USART3, see @ref communications.
 
-To debug with Zephyr's OpenOCD runner, start the server:
+To debug, start Zephyr's OpenOCD server:
 
 ```bash
 ./k-fsw/tools/debugserver.sh nucleo_l496zg
@@ -316,12 +290,11 @@ Then, in another terminal:
 ./k-fsw/tools/debug.sh nucleo_l496zg
 ```
 
-`debug.sh` starts GDB through west. A VS Code Cortex-Debug configuration can use
-the same ELF and OpenOCD server instead.
+`debug.sh` starts GDB through west. VS Code Cortex-Debug can use the same ELF and OpenOCD server.
 
 ## Software checks
 
-While working, run the checks that cover your change:
+Run the checks that cover your change:
 
 ```bash
 ./k-fsw/tools/ci/quality.sh
@@ -332,7 +305,7 @@ While working, run the checks that cover your change:
 ./k-fsw/tools/ci/docs.sh
 ```
 
-To run the full software sequence:
+Run the full software sequence:
 
 ```bash
 ./k-fsw/tools/ci/all.sh
@@ -342,8 +315,7 @@ See @ref testing for focused checks and bench tests.
 
 ## Build the documentation
 
-Install Doxygen for the HTML and the PDF dependencies in the workspace
-environment:
+Install Doxygen for the HTML and these packages for the PDF.
 
 ```bash
 ./.venv/bin/pip install -r k-fsw/docs/pdf/requirements.txt
@@ -370,30 +342,25 @@ Serve the HTML from the workspace:
 ./k-fsw/tools/docs/serve.sh
 ```
 
-The HTML includes the C API; the PDF only has the manual.
+The HTML includes the C API. The PDF only has the manual.
 
 ## Add a module
 
-A module is the code for one device or subsystem. Start from the temperature
-example in `kfsw-modules/temperature-sensor-example/`: it runs on KFSW-Linux
-without hardware and has a parameter table, a command, a shell group and
-events. Its `README.md` lists the files.
+A module is the code for one device or subsystem. Start from
+`kfsw-modules/temperature-sensor-example/`, which runs on KFSW-Linux without hardware. Its
+`README.md` lists the files.
 
 ### Trace a temperature setting into housekeeping
 
-Use one Linux node to check that the module and ground teams agree on
-the field order, units and representation of an absent sensor. From the
-workspace root, build the example in its own directory. Run with simulated
-flash in RAM so this exercise leaves saved settings and reports untouched.
+Run one Linux node with simulated flash in RAM. Saved settings stay untouched.
 
 ```bash
 ./k-fsw/tools/kfsw-linux run --profile linux-temperature -flash_in_ram
 ```
 
-The launcher builds a missing image once. Run
-`./k-fsw/tools/kfsw-linux build --profile linux-temperature` to rebuild it
-after a source change. Wait for `@SERVICES ok failures=0` and `@READY`
-before entering these commands at the node prompt.
+After a source change, rebuild with
+`./k-fsw/tools/kfsw-linux build --profile linux-temperature`. Wait for `@SERVICES ok failures=0`
+and `@READY`, then type these commands.
 
 ```text
 temp status
@@ -404,10 +371,9 @@ hk collect 0
 hk get 0
 ```
 
-Expect `die: absent`. This profile has no physical sensor. `cmd show`
-checks that `temp_clear` is registered as command 64 without running it.
-Report 0 takes three values from table 51. The offsets in `hk define`
-are decimal. Read the nine payload bytes in order, most significant byte first.
+Expect `die: absent`, because this profile has no physical sensor, and command 64 for
+`temp_clear`. Report 0 takes three values from table 51, at decimal offsets. Read the nine
+payload bytes most significant byte first.
 
 | Offset | Parameter | Hex bytes | Meaning |
 | --- | --- | --- | --- |
@@ -415,8 +381,8 @@ are decimal. Read the nine payload bytes in order, most significant byte first.
 | 16 | `temp_valid` | `00` | Discard this reading |
 | 24 | `temp_alarm_mc` | `00014c08` | 85000 m°C, or 85 °C |
 
-Change the alarm threshold to 80 °C, collect another sample, then try
-one unit above the allowed maximum of 125000 m°C.
+Change the alarm threshold to 80 °C, collect another sample, then try one unit above
+the allowed maximum of 125000 m°C.
 
 ```text
 param set temp_alarm_mc 80000
@@ -426,16 +392,17 @@ param set temp_alarm_mc 125001
 param get temp_alarm_mc
 ```
 
-The payload should change from `800000000000014c08` to
-`800000000000013880`. Only the last four bytes change. The second write
-should fail with `-34` and the final read should show `temp_alarm_mc = 80000`.
-Press `Ctrl-C` to discard the simulated flash. Checking real samples and
-alarm crossings still requires a sensor or a test fixture.
+| Check | Expected |
+| --- | --- |
+| Payload before | `800000000000014c08` |
+| Payload after | `800000000000013880`, only the last four bytes change |
+| Second write | Fails with `-34` |
+| Final read | `temp_alarm_mc = 80000` |
 
-To test the payload interface from a second node, stop the simulator.
-The following check starts a fresh process with its own flash, sends
-`temp_clear` over CSP with and without an extra argument, and verifies the
-alarm threshold and report after each reply.
+Press `Ctrl-C` to discard the simulated flash. Real samples and alarm crossings need a sensor or
+a test fixture.
+
+Stop the simulator, then check the same module over CSP from a second node.
 
 ```bash
 .venv/bin/python k-fsw/tests/temperature-smoke.py \
@@ -444,53 +411,39 @@ alarm threshold and report after each reply.
 
 ### Copy it
 
-1. Copy the directory to `kfsw-modules/<your-module>/` and rename the files,
-   the `kfsw_temp_example_` prefix and the `KFSW_TEMP_EXAMPLE_` Kconfig
-   symbols to your module's name. The places that need your hardware are
-   marked `TODO(template)`.
+1. Copy the directory to `kfsw-modules/<your-module>/`. Rename the files, the
+   `kfsw_temp_example_` prefix and the `KFSW_TEMP_EXAMPLE_` Kconfig symbols.
+   `TODO(template)` marks the places that need your hardware.
 2. Add the module to `kfsw-modules/Kconfig` (one `source` line) and
    `kfsw-modules/CMakeLists.txt` (one `add_subdirectory_ifdef`).
-3. Pick a free parameter table between 50 and 99. Table numbers and parameter
-   names must be unique on a node, and a duplicate stops every table from
-   registering at startup. Prefix every parameter name with the module's short
-   name.
+3. Pick a free parameter table between 50 and 99. Prefix every parameter name with the module's
+   short name. **A duplicate table number or name stops every table from registering.**
 4. Put the hardware behind the backend file, the `_sensor.c` of the example.
-   The rest of the module must build and run without it, so the unit tests
-   can run on native_sim. Bind the device in devicetree, never by board name.
-   Board or SoC-specific platform support belongs in
-   `kfsw-platform/boards/<board>/` with a generic unsupported fallback.
-   Use `kfsw_sensor_workqueue_get()` for sensor polling by default. Select
-   `KFSW_SENSOR_WORKQUEUE` only with the backend enabled; provide a private
-   queue option with default `n` for measured isolation needs. Keep sensor I/O
-   outside cache locks so readers remain available when a conversion blocks.
-5. In `k-fsw`, link the module in `app/CMakeLists.txt`, add its parameter set
-   to `parameter_sets[]` and its command set to `command_sets[]` in
-   `app/src/main.c`, and call its `init()` from `stage_setup()` there, the
-   setup stage of start-up.
-   @ref architecture lists the stages.
-6. Copy the example's tests in `kfsw-modules/tests/temperature_sensor_example/`
-   and run them:
+   - The rest of the module must build and run without it, for the unit tests on native_sim.
+   - Bind the device in devicetree. Board or SoC-specific support belongs in
+     `kfsw-platform/boards/<board>/` with a generic unsupported fallback.
+   - Poll the sensor on `kfsw_sensor_workqueue_get()`. Select `KFSW_SENSOR_WORKQUEUE` only with
+     the backend enabled.
+   - Keep sensor I/O outside cache locks.
+5. In `k-fsw`, link the module in `app/CMakeLists.txt`. In `app/src/main.c`, add its
+   parameter set to `parameter_sets[]` and its command set to `command_sets[]`, and
+   call its `init()` from `stage_setup()`. @ref architecture lists the stages.
+6. Copy the example's tests in `kfsw-modules/tests/temperature_sensor_example/` and
+   run them:
 
    ```bash
    west twister -p native_sim/native/64 -T kfsw-modules/tests/<your-module>
    ```
 
 7. Add a profile under `config/profiles/` that turns the module on, as
-   `linux-temperature.conf` does, so it can be built and checked without
-   changing the reference compositions.
-8. Keep module shell commands inside the module, behind its own `*_SHELL`
-   Kconfig option. If a shared parent command is needed, the app must compile
-   it whenever any child is enabled, including UHF without CSP. Put a file
-   containing only shell registration in a Zephyr library of its own, as the
-   example's `CMakeLists.txt` does. A shell group is reached
-   only through a linker section, so an archive member that holds nothing else
-   is never linked and the commands are missing from `help` without an error.
-   Zephyr links its own libraries whole.
+   `linux-temperature.conf` does.
+8. Keep module shell commands inside the module, behind its own `*_SHELL` Kconfig option.
+   - The app must compile a shared parent command whenever any child is enabled.
+   - Put a file with only shell registration in its own Zephyr library, as the example's
+     `CMakeLists.txt` does. Otherwise the commands are missing from `help` without an error.
 
-A module calls the services and the platform, never the other way round
-(@ref architecture). If two modules need the same mechanism, it belongs in a
-service. @ref data_flow shows how the module's values and commands reach the
-ground.
+Modules call the services and the platform (@ref architecture). Code needed by two modules
+belongs in a service. @ref data_flow shows how values and commands reach the ground.
 
 ### Check it
 
@@ -499,8 +452,8 @@ ground.
 ./k-fsw/tools/ci/unit.sh
 ```
 
-Then build the target board. A module that talks to hardware also needs a
-bench test; @ref testing describes the existing fixtures.
+Then build the target board. A module that talks to hardware also needs a bench test
+(@ref testing).
 
 ## Common problems
 
@@ -529,7 +482,7 @@ Do not clone a branch into that directory by hand.
 
 ### The MCU toolchain is not found
 
-Check the Zephyr SDK installation and set, for example:
+Check the Zephyr SDK installation and set its path.
 
 ```bash
 export ZEPHYR_SDK_INSTALL_DIR=/path/to/zephyr-sdk
@@ -539,24 +492,21 @@ Then build with `KFSW_PRISTINE=always` so CMake picks up the new toolchain.
 
 ### A serial device changes name
 
-Use a `/dev/serial/by-id/` path and export `KFSW_SERIAL`, or the variable the
-test asks for. Check the group permissions and that no other terminal has the
-device open.
+Export `KFSW_SERIAL`, or the variable the test asks for, with a `/dev/serial/by-id/` path. If it
+still fails, check the group permissions and close other terminals on the device.
 
 ### A command is missing
 
-Commands depend on Kconfig. Check the target `.conf` and the generated
-`.config`. The FRDM image has no CSP, parameter, storage, UART or FTP
-commands.
+Commands depend on Kconfig. Check the target `.conf` and the generated `.config`.
+The FRDM image has no CSP, parameter, storage, UART or FTP commands.
 
 ### Old state in storage
 
-The Linux runner keeps its flash file between runs; tests use their own files.
-For a clean start, move `build/linux/kfsw-storage.bin` aside or use the
-simulator's flash erase options.
+The Linux runner keeps its flash file between runs. For a clean start, move
+`build/linux/kfsw-storage.bin` aside or use the simulator's flash erase options.
 
 ## Next
 
-Read @ref architecture and @ref zephyr_integration before adding a service or
-target, @ref development before changing a dependency, and @ref commands for
-the shell.
+- @ref architecture and @ref zephyr_integration before adding a service or target
+- @ref development before changing a dependency
+- @ref commands for the shell
