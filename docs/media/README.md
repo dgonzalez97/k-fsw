@@ -3,8 +3,8 @@
 These short excerpts use the light and dark terminal colours from
 [kfsw.space](https://kfsw.space/). The commands and results are condensed
 for readability. Animation speed does not represent link or build time.
-The [project README](../../README.md) shows startup, menuconfig and the
-hosted Robot boot checks.
+The [project README](../../README.md) shows a Linux CSP capture in Wireshark,
+a housekeeping frame in Yamcs and the Robot software suite results.
 
 ## Change a parameter over CSP
 
