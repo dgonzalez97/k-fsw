@@ -1,12 +1,12 @@
 # Using health {#health-guide}
 
-Health watches the components that have to keep running, and it is the only
-thing that feeds the hardware watchdog. If a component stops reporting inside
-its deadline, health stops feeding, and the watchdog resets the node.
+Health watches the components that have to keep running. It is the software
+that feeds the hardware watchdog. If a component misses its deadline, health
+stops feeding and the watchdog resets the node.
 
-Health answers "is this component still reporting on time", not "is this unit
-fit to use". It does not switch to a spare or degrade instead of resetting;
-`limits` and the command registry do that, as the last section shows.
+`limits` runs a registry command when a parameter crosses a bound. A missed
+deadline still stops the watchdog feed. Reacting before the reset, below,
+shows a limit on a health slot.
 
 ![What takes part](media/health-shape.svg)
 

@@ -59,9 +59,9 @@ between and no message ID space.
 
 cFS isolates the RTOS behind OSAL and the board behind the PSP, so the same
 applications build on RTEMS, VxWorks, FreeRTOS or Linux. K-FSW does not have
-that layer. It calls Zephyr directly, and Zephyr is what makes it portable:
-the same code runs on any board Zephyr supports, and `native_sim` runs the
-whole image as a Linux process, which is where cFS would use the POSIX OSAL.
+that layer. It calls Zephyr directly. A new board still needs a devicetree
+and a service configuration. `native_sim` runs the whole image as a Linux
+process, which is where cFS would use the POSIX OSAL.
 Board specifics live in devicetree and in `kfsw-platform` (reset cause,
 watchdog, last words, hardware ID, storage), which is the closest thing to a
 PSP.

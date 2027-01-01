@@ -62,23 +62,26 @@ service (`app/CMakeLists.txt`):
 | `temp` | `CONFIG_KFSW_TEMP_EXAMPLE_SHELL` |
 | `button_test`, `test` | `CONFIG_KFSW_BUTTON_TEST_SHELL` |
 
-## Two registries
+## Shell and `cmd`
 
-`help` lists the shell. `cmd list` lists the command registry. A name in one
-need not be in the other.
+`help` lists shell commands. `cmd list` lists the command registry. A name
+can be in one list and absent from the other.
 
-A shell command is a Zephyr `SHELL_CMD_REGISTER` group: text in, text out,
-reachable only from a terminal. It exists only where `CONFIG_SHELL` is on. The
-golden recovery profile builds without it, because the shell is a quarter of
-that image and nobody can reach the console of a node in orbit.
+A shell command is a Zephyr `SHELL_CMD_REGISTER` group. It reads a line and
+prints text, and only from a terminal. The group is compiled in only when
+`CONFIG_SHELL` is on. The golden recovery image leaves the shell out.
 
-A registered command is an entry in the command service: a name, a numeric ID,
-up to four typed arguments and a typed result. The registry is a static array
-of `CONFIG_KFSW_COMMAND_MAX_COMMANDS` entries (16 by default), fixed once
-startup ends. A composition whose definition sets exceed that count fails
-startup with `-ENOSPC`.
+A registry command has a name, a numeric ID, up to four typed arguments and
+a typed result. The registry is a fixed array of
+`CONFIG_KFSW_COMMAND_MAX_COMMANDS` entries, 16 by default, and it does not
+grow after startup. If the composition defines more entries than that,
+startup fails with `-ENOSPC`.
 
-The registry is what everything other than a terminal calls:
+Ground, procedures, limits and the ground watchdog call the registry. A
+shell group can call the same entry with `kfsw_shell_run_command()`. The
+handler is the one registered for that ID. `health` is a shell group; what
+it watches, and which watchdog it feeds, is under Watchdog and health below
+and in @ref health-guide.
 
 | Caller | Names the command |
 | --- | --- |
@@ -88,21 +91,20 @@ The registry is what everything other than a terminal calls:
 | Limits, when a parameter crosses a bound | by name, from the limit |
 | The ground watchdog, on another node | by name |
 
-Each caller reaches the same definition and the same handler. With
-`CONFIG_KFSW_EVENT`, every dispatch records a `COMMAND_INVOKED`,
-`COMMAND_UNKNOWN` or `COMMAND_REJECTED` event carrying the command ID, the
-source node and the status. A shell group that calls a service API directly
-leaves none of that behind, so an action the ground or a procedure has to run
-belongs in the registry even when an operator reaches it by typing.
+With `CONFIG_KFSW_EVENT`, a registry dispatch records `COMMAND_INVOKED`,
+`COMMAND_UNKNOWN` or `COMMAND_REJECTED`, with the command ID, the source
+node and the status. A shell group that calls a service function directly
+does not record those events. An action the ground or a procedure runs
+goes in the registry.
 
 Table 28 counts the same outcomes in `cmd_invoked`, `cmd_failed`,
-`cmd_unknown` and `cmd_rejected`. They start at zero at each boot and wrap at
-2^32; the ICD gives each one's definition.
+`cmd_unknown` and `cmd_rejected`. The counters start at zero each boot and
+wrap at 2^32. The ICD defines each one.
 
-`remexec` goes the other way: it runs an allowlisted shell line on another
-node, on CSP port 8, and returns the text that line printed.
+`remexec` runs an allowlisted shell line on another node, on CSP port 8,
+and returns the text that line printed.
 
-`cmd` reads the registry and runs nothing:
+`cmd` reads the registry and does not run the command:
 
 | Command | Prints |
 | --- | --- |
@@ -141,10 +143,9 @@ A trailing `+` marks a repository with uncommitted changes at build time.
 `status 2` runs the `info` command on node 2, which returns its uptime and
 storage state, then reads its revisions from its `boot_revisions` parameter.
 
-Role and name are labels set in the build. `time` is time since boot; wall
-time is in `csp clock`. An image is identified by its revision, the `git
-describe` of the build. No compile date is reported, because the date a file
-was compiled says little about the image it ends up in.
+Role and name are labels set in the build. `time` is time since boot. Wall
+time is `csp clock`. The image is identified by its revision, the `git
+describe` of the build. There is no compile date.
 
 ## Logging
 

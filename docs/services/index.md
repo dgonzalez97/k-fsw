@@ -1645,9 +1645,8 @@ From the shell: `limits status`, `limits list`, `limits load [file]` and
 
 ## Watchdogs
 
-Three watchdogs answer three different questions. Each resets the node when
-its answer is no. @ref fault_recovery shows how they fit with the other fault
-mechanisms.
+There are three watchdogs. Each resets the node when its check fails.
+@ref fault_recovery shows where they sit among the other fault mechanisms.
 
 | Watchdog | Proves | Fed by | Timeout | Enabled in |
 | --- | --- | --- | --- | --- |

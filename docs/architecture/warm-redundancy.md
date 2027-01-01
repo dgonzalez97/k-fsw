@@ -2,9 +2,10 @@
 
 [TOC]
 
-Design proposal, 2026-11-30. Use the existing CSP/KISS transport on UART4 for
-the SoM D peer link. B224 now has a pure cooperative role policy and fixed A/B
-software fixtures; see @ref warm_roles_tests.
+Design proposal, 2026-11-30. The shipped node does not elect an active core.
+Use the existing CSP/KISS transport on UART4 for the SoM D peer link. B224
+now has a pure cooperative role policy and fixed A/B software fixtures; see
+@ref warm_roles_tests.
 Physical memory handoff and low-power operation are not implemented.
 HIL: NOT RUN.
 

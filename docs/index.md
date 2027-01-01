@@ -3,8 +3,8 @@
 K-FSW, also written KFSW, is flight software for small-satellite nodes built
 on Zephyr. It provides a console, CSP links over UART/KISS and CAN,
 parameters, files, logs, events, commands, housekeeping and firmware updates.
-Each node, whether OBC, radio, ADCS, EPS or payload, enables the services it
-needs in Kconfig and adds its own modules.
+Each node enables the services it needs in Kconfig and adds its own modules.
+An ADCS, EPS, or payload controller is mission code, not a module in this tree.
 
 ## Start here
 

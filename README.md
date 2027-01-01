@@ -5,10 +5,11 @@
 [![Software CI](https://github.com/dgonzalez97/k-fsw/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dgonzalez97/k-fsw/actions/workflows/ci.yml)
 [![Documentation](https://img.shields.io/badge/docs-K--FSW-294c69)](https://dgonzalez97.github.io/k-fsw/)
 
-K-FSW gives spacecraft components the common services a mission needs:
+K-FSW gives a small-satellite node the common services a mission needs:
 a console, ground links, parameters, files, logs, events, commands,
-housekeeping, and firmware updates. Select what an OBC, radio, ADCS, EPS,
-or payload needs, then only add the mission-specific code.
+housekeeping, and firmware updates. Enable the services that node needs,
+then add the mission-specific code. This tree does not ship an ADCS, EPS,
+or payload controller.
 
 Zephyr supplies the RTOS, drivers, board support, and build tools, so the
 application can run on different MCU vendors and in Linux simulation.
@@ -101,7 +102,10 @@ Send a signed image over FTP or FWU lite, boot it, then confirm it. FTP uploads
 to `/firmware.bin` schedule a test boot after verification. FWU lite
 separates upload from `fwu flash`.
 
-Golden-image selection is not implemented. See the [update guide](docs/fwu/README.md).
+A recovery image can be installed and selected by the bootloader. Replacing
+that image in orbit is opt-in (`CONFIG_KFSW_GOLDEN_UPDATE`, default off) and
+the update guide does not claim hardware evidence for it. See the
+[update guide](docs/fwu/README.md).
 
 ![Firmware update over a radio link](docs/media/firmware-update-over-radio.gif)
 
