@@ -1,0 +1,36 @@
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	chosen {
+		kfsw,gpio-ctrl = &gpio_lines;
+	};
+
+	gpio_lines: gpio-lines {
+		compatible = "kfsw,gpio-ctrl";
+
+		button: button {
+			gpios = <&gpio0 1 GPIO_ACTIVE_LOW>;
+			mode = "input";
+			param-offset = <0>;
+		};
+		green: green {
+			gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
+			mode = "output-inactive";
+			param-offset = <1>;
+		};
+		blue: blue {
+			gpios = <&gpio0 3 GPIO_ACTIVE_LOW>;
+			mode = "output-inactive";
+			param-offset = <2>;
+		};
+		red: red {
+			gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>;
+			mode = "output-inactive";
+			param-offset = <3>;
+		};
+	};
+};
+
+&gpio0 {
+	ngpios = <9>;
+};

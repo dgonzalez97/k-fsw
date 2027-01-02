@@ -1,0 +1,3 @@
+name: kfsw-gpio-simulator
+build:
+  cmake: .

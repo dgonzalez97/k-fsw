@@ -55,6 +55,7 @@ echo "INTEGRATION: shell and local PARAM"
 
 echo "INTEGRATION: button_test parameters"
 "$KFSW_REPO_DIR/tests/button-test-smoke.sh"
+"$KFSW_REPO_DIR/tests/gpio_ctrl/run.sh"
 
 echo "INTEGRATION: storage"
 "$KFSW_REPO_DIR/tests/storage-smoke.sh"

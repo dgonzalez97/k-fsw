@@ -1,0 +1,4 @@
+&button { gpios = <&gpio0 8 GPIO_ACTIVE_LOW>; };
+&green { gpios = <&gpio0 7 GPIO_ACTIVE_HIGH>; };
+&blue { gpios = <&gpio0 6 GPIO_ACTIVE_LOW>; };
+&red { gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>; };
