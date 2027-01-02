@@ -260,12 +260,8 @@ if(CONFIG_KFSW_RADIO_UHF)
     target_link_libraries(app PRIVATE kfsw::radio_uhf)
 endif()
 
-if(CONFIG_KFSW_BUTTON_TEST)
-    if(NOT TARGET kfsw_button_test)
-        message(FATAL_ERROR
-            "button_test was enabled but kfsw-modules did not provide its target")
-    endif()
-    target_link_libraries(app PRIVATE kfsw::button_test)
+if(CONFIG_KFSW_GPIO_CTRL OR CONFIG_KFSW_BUTTON_TEST)
+    target_link_libraries(app PRIVATE kfsw::gpio_ctrl)
 endif()
 
 if(CONFIG_KFSW_TEMP_EXAMPLE)

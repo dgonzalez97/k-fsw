@@ -46,6 +46,8 @@ run_image()
 	local output_log="$3"
 
 	printf '%s\n' \
+		'gpio list' \
+		'param get gpio_green' \
 		'param whichtables' \
 		'param listall' \
 		'param get button_press_count' \
@@ -95,6 +97,12 @@ fi
 run_image "$disabled_build_dir/zephyr/zephyr.exe" \
 	"$work_dir/disabled-flash.bin" "$disabled_log"
 
+expect "$disabled_log" "get: parameter 'gpio_green' not found" "disabled GPIO parameter exposed"
+if grep -Eq '^CONFIG_KFSW_GPIO_CTRL|^CONFIG_GPIO_SHELL=y' "$disabled_build_dir/zephyr/.config" ||
+	grep -Eq '^ *68 +module|^green output' "$disabled_log"; then
+	fail "the default composition exposed named GPIO"
+fi
+
 expect "$disabled_log" \
 	"get: parameter 'button_press_count' not found" \
 	"the disabled composition unexpectedly exposed press_count"
@@ -131,7 +139,7 @@ fi
 run_image "$enabled_build_dir/zephyr/zephyr.exe" \
 	"$work_dir/enabled-flash.bin" "$enabled_log"
 
-expect "$enabled_log" 'button_test initialized' \
+expect "$enabled_log" 'GPIO control initialized' \
 	"the enabled module did not initialize"
 # Table, offset, name, type and mode, so a wrong write mode shows up here.
 if ! grep -Eq '^button +0x00 +button_press_count +u32 +r ' "$enabled_log"; then

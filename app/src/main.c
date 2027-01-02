@@ -20,6 +20,9 @@ BUILD_ASSERT(CONFIG_KFSW_HEALTH_INTERVAL_MS <=
 #if CONFIG_KFSW_RADIO_UHF
 #include <kfsw/modules/radio_uhf.h>
 #endif
+#if CONFIG_KFSW_GPIO_CTRL || CONFIG_KFSW_BUTTON_TEST
+#include <kfsw/modules/gpio_ctrl.h>
+#endif
 #if CONFIG_KFSW_BUTTON_TEST
 #include <kfsw/modules/button_test.h>
 #endif
@@ -311,6 +314,9 @@ static const struct kfsw_param_definition_set *const parameter_sets[] = {
 #if CONFIG_KFSW_RADIO_UHF
 	&kfsw_radio_uhf_param_definitions,
 #endif
+#if CONFIG_KFSW_GPIO_CTRL
+	&kfsw_gpio_ctrl_param_definitions,
+#endif
 #if CONFIG_KFSW_BUTTON_TEST
 	&kfsw_button_test_param_definitions,
 #endif
@@ -418,17 +424,18 @@ static const struct kfsw_command_definition_set *const command_sets[] = {
 static void stage_setup(struct startup *startup)
 {
 	ARG_UNUSED(startup);
-#if CONFIG_KFSW_BUTTON_TEST || CONFIG_KFSW_FBO || CONFIG_KFSW_TEMP_EXAMPLE || CONFIG_KFSW_COMMAND
+#if CONFIG_KFSW_GPIO_CTRL || CONFIG_KFSW_BUTTON_TEST || CONFIG_KFSW_FBO ||                         \
+	CONFIG_KFSW_TEMP_EXAMPLE || CONFIG_KFSW_COMMAND
 	int result;
 #endif
 
-#if CONFIG_KFSW_BUTTON_TEST
-	result = kfsw_button_test_init();
+#if CONFIG_KFSW_GPIO_CTRL || CONFIG_KFSW_BUTTON_TEST
+	result = kfsw_gpio_ctrl_init();
 	if (result != 0) {
 		startup->failures++;
-		kfsw_log_error("Failed to initialize button_test: %d", result);
+		kfsw_log_error("Failed to initialize GPIO control: %d", result);
 	} else {
-		kfsw_log_info("button_test initialized");
+		kfsw_log_info("GPIO control initialized");
 	}
 #endif
 

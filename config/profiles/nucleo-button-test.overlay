@@ -1,8 +1,30 @@
 / {
 	chosen {
-		kfsw,button-test-button = &user_button;
-		kfsw,button-test-led-green = &green_led_1;
-		kfsw,button-test-led-blue = &blue_led_2;
-		kfsw,button-test-led-red = &red_led_3;
+		kfsw,gpio-ctrl = &gpio_lines;
+	};
+
+	gpio_lines: gpio-lines {
+		compatible = "kfsw,gpio-ctrl";
+
+		button {
+			source = <&user_button>;
+			mode = "input";
+			param-offset = <0>;
+		};
+		green {
+			source = <&green_led_1>;
+			mode = "output-inactive";
+			param-offset = <1>;
+		};
+		blue {
+			source = <&blue_led_2>;
+			mode = "output-inactive";
+			param-offset = <2>;
+		};
+		red {
+			source = <&red_led_3>;
+			mode = "output-inactive";
+			param-offset = <3>;
+		};
 	};
 };
