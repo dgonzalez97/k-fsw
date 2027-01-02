@@ -161,7 +161,7 @@ module reports it, so nothing has to line up with a clock:
   3. one press held for five seconds, then released
   4. two presses as fast as you can
 
-That is eight presses. Recording for ${record_s} s.
+That is seven presses. Recording for ${record_s} s.
 EOF
 
 start="$(date +%s.%N)"
@@ -187,7 +187,7 @@ done
 send "button_test status"
 sleep 0.8
 final_count="$(latest_field press_count)"
-printf '\ntotal presses recorded: %s (expected 8)\n' \
+printf '\ntotal presses recorded: %s (expected 7)\n' \
 	$(( final_count - baseline_after ))
 
 banner "LEDs through the shell"

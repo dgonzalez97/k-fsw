@@ -1,6 +1,10 @@
 # `button_test` hardware test
 
-The `button_test` module reads the NUCLEO USER button and drives three LEDs.
+Use the [GPIO test in SRAM](../../boards/nucleo_l496zg/gpio_ctrl/README.md)
+for automated pin checks. This manual test flashes an unsigned image by
+default. Keep it off boards with an installed bootloader.
+
+The `gpio-ctrl` module reads the NUCLEO USER button and drives three LEDs.
 The unit tests and `tests/button-test-smoke.sh` cover the logic. This script
 checks the parts that need the board:
 
@@ -30,7 +34,7 @@ After that it switches the LEDs through both paths, reads them back with
 
 ## Reading the timeline
 
-The script asks for eight presses in four steps:
+The script asks for seven presses in four steps:
 
 | Step | Expected lines |
 | --- | --- |

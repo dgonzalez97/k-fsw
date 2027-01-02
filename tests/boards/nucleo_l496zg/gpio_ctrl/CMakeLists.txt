@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20.0)
+set(DTC_OVERLAY_FILE "${CMAKE_CURRENT_LIST_DIR}/../../../../config/profiles/nucleo-button-test.overlay")
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(kfsw_gpio_hil LANGUAGES C)
+target_sources(app PRIVATE src/main.c)
+target_link_libraries(app PRIVATE kfsw::gpio_ctrl kfsw::services)

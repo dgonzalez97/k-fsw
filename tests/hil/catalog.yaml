@@ -1881,6 +1881,21 @@ tests:
     - 'Pass marker HIL RESULT: PASS.'
     - Console text @BOOT, @READY, and watchdog armed before storage.
 
+  - id: script.tests.boards.nucleo_l496zg.gpio_ctrl.run
+    kind: script
+    path: tests/boards/nucleo_l496zg/gpio_ctrl/run.sh
+    purpose: Check named GPIO and PARAM against the L496 pin levels from SRAM.
+    destructive: true
+    hardware: [nucleo, button]
+    preconditions:
+    - Idle L496 with standard onboard LEDs and button, matching by-id console and probe.
+    - Record the original image and boot budget. The final reset spends one attempt.
+    evidence:
+    - GPIO HIL PASS (0), raw pin levels and original image and budget after reset.
+    tags: [bench]
+    requirements: []
+    duration_s: null
+
   - id: script.tests.hil.button-test.button-acceptance
     kind: script
     path: tests/hil/button-test/button-acceptance.sh

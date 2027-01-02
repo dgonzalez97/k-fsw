@@ -414,6 +414,7 @@ SCRIPT_EXCLUSIONS = frozenset(
     }
 )
 STANDALONE_SCRIPTS = (
+    "boards/nucleo_l496zg/gpio_ctrl/run.sh",
     "hil-smoke.sh",
     "hk-smoke.sh",
     "uart-csp-smoke.sh",

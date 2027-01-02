@@ -73,7 +73,7 @@ else
 	exit 1
 fi
 
-format_roots=("$KFSW_REPO_DIR/app/src")
+format_roots=("$KFSW_REPO_DIR/app/src" "$KFSW_REPO_DIR/tests/boards" "$KFSW_REPO_DIR/tests/gpio_ctrl")
 [[ -d "$KFSW_REPO_DIR/tests/support" ]] && \
 	format_roots+=("$KFSW_REPO_DIR/tests/support")
 [[ -d "$KFSW_REPO_DIR/tests/unit" ]] && \
@@ -218,6 +218,9 @@ cppcheck \
 	-DCONFIG_KFSW_PARAM=1 \
 	-DCONFIG_KFSW_PARAM_CSP=1 \
 	-DCONFIG_KFSW_PARAM_PERSISTENCE=1 \
+	-DCONFIG_KFSW_GPIO_CTRL=1 \
+	-DCONFIG_KFSW_GPIO_CTRL_SHELL=1 \
+	-DCONFIG_KFSW_GPIO_CTRL_DEBOUNCE_MS=30 \
 	-DCONFIG_KFSW_BUTTON_TEST=1 \
 	-DCONFIG_KFSW_BUTTON_TEST_GPIO=1 \
 	-DCONFIG_KFSW_BUTTON_TEST_DEBOUNCE_MS=30 \
