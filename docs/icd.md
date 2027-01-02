@@ -19,8 +19,8 @@ The `SHELL_*` definitions include commands disabled in some images.
 
 | Command | Args | What it does | Built when | Defined in |
 | --- | --- | --- | --- | --- |
-| `button_test` | - | Button example diagnostics. | - | `kfsw-modules/button-test/src/button_test_shell.c` |
-| `button_test status` | 0 | Show debounced button status. | - | `kfsw-modules/button-test/src/button_test_shell.c` |
+| `button_test` | - | Button example diagnostics. | - | `kfsw-modules/gpio-ctrl/src/button_test_shell.c` |
+| `button_test status` | 0 | Show debounced button status. | - | `kfsw-modules/gpio-ctrl/src/button_test_shell.c` |
 | `cmd` | - | Read the command registry; each command runs from its own group. | - | `k-fsw/app/src/shell/shell_registry.c` |
 | `cmd list` | 0 | Every command this node carries | - | `k-fsw/app/src/shell/shell_registry.c` |
 | `cmd describe` | 0 | Every command with its arguments and its help | - | `k-fsw/app/src/shell/shell_registry.c` |
@@ -98,6 +98,7 @@ The `SHELL_*` definitions include commands disabled in some images.
 | `golden status` | 0 | Whether the golden partition holds an image | `CONFIG_KFSW_GOLDEN` | `k-fsw/app/src/shell/shell_golden.c` |
 | `golden enter` | 1-2 | Enter recovery and restart: enter [node] &lt;pin&gt; | `(CONFIG_KFSW_GOLDEN \|\| CONFIG_ARCH_POSIX) && CONFIG_KFSW_COMMAND` | `k-fsw/app/src/shell/shell_golden.c` |
 | `golden attempts` | 0-1 | Startups left before recovery: attempts [count] | `CONFIG_KFSW_BOOT_STORE && CONFIG_KFSW_PARAM` | `k-fsw/app/src/shell/shell_golden.c` |
+| `gpio` | 1-2 | gpio list \| gpio &lt;name&gt; [on\|off\|1\|0] | - | `kfsw-modules/gpio-ctrl/src/gpio_ctrl_shell.c` |
 | `health` | - | Health monitoring. | - | `k-fsw/app/src/shell/shell_health.c` |
 | `health block-workqueue` | 0-1 | Block the system workqueue until reset: block-workqueue confirm | `CONFIG_KFSW_HEALTH_QUEUE_HEARTBEAT` | `k-fsw/app/src/shell/shell_health.c` |
 | `health list` | 0 | Show each watched component and its deadline | - | `k-fsw/app/src/shell/shell_health.c` |
@@ -182,8 +183,8 @@ The `SHELL_*` definitions include commands disabled in some images.
 | `table show` | 0 | Show what is loaded and the counters | - | `k-fsw/app/src/shell/shell_table.c` |
 | `temp` | - | Temperature example: the MCU die reading. | - | `kfsw-modules/temperature-sensor-example/src/temperature_sensor_example_shell.c` |
 | `temp status` | 0 | Show the cached die temperature. | - | `kfsw-modules/temperature-sensor-example/src/temperature_sensor_example_shell.c` |
-| `test` | - | Developer hardware-test commands. | - | `kfsw-modules/button-test/src/button_test_shell.c` |
-| `test led` | 2 | Control LED: led &lt;green\|blue\|red&gt; &lt;on\|off&gt;. | - | `kfsw-modules/button-test/src/button_test_shell.c` |
+| `test` | - | Developer hardware-test commands. | - | `kfsw-modules/gpio-ctrl/src/button_test_shell.c` |
+| `test led` | 2 | Control LED: led &lt;green\|blue\|red&gt; &lt;on\|off&gt;. | - | `kfsw-modules/gpio-ctrl/src/button_test_shell.c` |
 | `time` | 0 | Show monotonic time: time | - | `k-fsw/app/src/shell/shell_system.c` |
 | `version` | 0 | Show build information: version | - | `k-fsw/app/src/shell/shell_system.c` |
 | `watchdog` | - | Hardware watchdog. | - | `k-fsw/app/src/shell/shell_watchdog.c` |
@@ -258,7 +259,8 @@ The `SHELL_*` definitions include commands disabled in some images.
 | 50 | `radio_uhf` | 17 | UHF radio identity, link and encryption | `CONFIG_KFSW_PARAM && CONFIG_KFSW_RADIO_UHF` | `kfsw-modules/radio-uhf/parameters/radio_uhf_table.c` |
 | 51 | `temp_example` | 7 | Die temperature readings and alarm | `CONFIG_KFSW_PARAM && CONFIG_KFSW_TEMP_EXAMPLE` | `kfsw-modules/temperature-sensor-example/parameters/temperature_sensor_example_table.c` |
 | 52 | `gpredict` | 19 | Pass tracking state, bearings and grace period | - | `kfsw-modules/gpredict/parameters/gpredict_table.c` |
-| 67 | `button` | 5 | Button presses and LED controls | `CONFIG_KFSW_PARAM && CONFIG_KFSW_BUTTON_TEST` | `kfsw-modules/button-test/parameters/button_test_table.c` |
+| 67 | `button` | 5 | Button presses and LED controls | `CONFIG_KFSW_PARAM && CONFIG_KFSW_BUTTON_TEST` | `kfsw-modules/gpio-ctrl/parameters/button_test_table.c` |
+| 68 | `gpio` | per overlay | Named GPIO inputs and outputs from devicetree | `CONFIG_KFSW_PARAM && CONFIG_KFSW_GPIO_CTRL` | `kfsw-modules/gpio-ctrl/parameters/gpio_ctrl_table.c` |
 
 ## Parameters
 

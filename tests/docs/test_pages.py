@@ -201,7 +201,7 @@ exit "${STATUS:-0}"
         floors = json.loads((self.repo / "config/coverage-floors.json").read_text())
         names = [*floors["files"], "kfsw-platform/src/boot_choice.c",
                  "k-fsw/app/src/main.c", "kfsw-comms/src/can.c",
-                 "kfsw-modules/button-test/src/button_test.c"]
+                 "kfsw-modules/gpio-ctrl/src/button_test.c"]
         files = [{"file": name, "lines": [{"count": 1, "branches": [{"count": 1}]}]}
                  for name in names]
         return reports, files

@@ -695,6 +695,7 @@ def collect_parameters(workspace):
                 "holds": literal(fields.get("description", "")),
                 "description": fields.get("description", ""),
                 "array": (fields.get("definitions") or "").strip(),
+                "from_dt": "DT_FOREACH_CHILD_STATUS_OKAY" in text,
                 "file": where,
                 "guard": guard,
             }
@@ -749,6 +750,8 @@ def render_parameters(sets, arrays):
     for item in sorted(sets, key=lambda s: (str(s["table"]).zfill(3), s["name"])):
         entries = arrays.get((item["file"], item["array"]), [])
         count = len({entry["name"] for entry in entries})
+        if not count and item.get("from_dt"):
+            count = "per overlay"
         out.append(
             f"| {item['table']} | `{item['name']}` | {count} | {cell(item['holds']) or '-'} "
             f"| {gate(item['guard'])} | `{item['file']}` |"

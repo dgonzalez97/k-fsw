@@ -68,6 +68,22 @@ class IcdSource(unittest.TestCase):
         self.assertIn("| x32 | r | - | - | `CONFIG_GOLDEN` |", page)
         self.assertNotIn("KFSW_PARAM_X32", page)
 
+    def test_devicetree_table_count_depends_on_the_overlay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            app = workspace / "k-fsw/app"
+            app.mkdir(parents=True)
+            (app / "parameters.c").write_text("""
+                static const struct kfsw_param_definition lines[] = {
+                    DT_FOREACH_CHILD_STATUS_OKAY(MAP_NODE, PARAM)
+                };
+                const struct kfsw_param_definition_set set = {
+                    .table = 68, .name = "gpio", .definitions = lines,
+                };
+            """)
+            page, _ = ICD.render_parameters(*ICD.collect_parameters(workspace))
+        self.assertIn("| 68 | `gpio` | per overlay |", page)
+
     def test_hk_commands_require_a_claim(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)

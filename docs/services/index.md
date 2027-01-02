@@ -739,7 +739,8 @@ Give each new definition set a one-line `description` of the table.
 | 50 | module | `radio_uhf` | `kfsw-modules/radio-uhf/parameters/` |
 | 51 | module | `temp_example` | `kfsw-modules/temperature-sensor-example/parameters/` |
 | 52 | module | `gpredict` | `kfsw-modules/gpredict/parameters/` |
-| 67 | module | `button` | `kfsw-modules/button-test/parameters/` |
+| 67 | module | `button` | `kfsw-modules/gpio-ctrl/parameters/` |
+| 68 | module | `gpio` | `kfsw-modules/gpio-ctrl/parameters/` |
 
 A table is registered only when its service or module is enabled. The `fwu`
 table is read-only except for the FWU lite timeout and retries.
@@ -1968,7 +1969,8 @@ ordinary log messages plus six evidence slots to fit its RAM budget.
 | `radio-uhf` | 50 | Holybro SiK UHF radio: identity, status and optional link encryption |
 | `temperature-sensor-example` | 51 | The MCU's die temperature, sampled on a work queue; the module to copy |
 | `gpredict` | 52 | Pass tracking driven by Gpredict on the ground: rotator bearing and corrected frequency |
-| `button-test` | 67 | A board button and three LEDs, for bench tests |
+| `gpio-ctrl` | 68 | Each enabled line supplies a volatile byte named `gpio_<name>` at its declared offset. Inputs are read-only. |
+| `gpio-ctrl` compatibility | 67 | A board button and three LEDs, for bench tests |
 
 The [kfsw-modules README](https://github.com/dgonzalez97/kfsw-modules#readme)
 says how a module is laid out and how to add one.

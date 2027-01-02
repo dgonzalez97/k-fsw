@@ -71,7 +71,13 @@
  */
 
 /**
- * @file ../kfsw-modules/button-test/include/kfsw/modules/button_test.h
+ * @file ../kfsw-modules/gpio-ctrl/include/kfsw/modules/button_test.h
  * @brief Debounced button state and typed status API.
  * @ingroup kfsw_modules_button_test
+ */
+
+/**
+ * @file ../kfsw-modules/gpio-ctrl/include/kfsw/modules/gpio_ctrl.h
+ * @brief Named GPIO lines and logical levels.
+ * @ingroup kfsw_modules_gpio_ctrl
  */

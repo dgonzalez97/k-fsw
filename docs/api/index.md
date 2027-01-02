@@ -46,5 +46,6 @@ and `kfsw/services/journal.h` under **Headers**.
 - @ref kfsw_modules_gpredict for pass tracking
 - `kfsw/modules/radio_uhf.h`: radio identity, expected serial settings, link
   status and encryption
+- @ref kfsw_modules_gpio_ctrl for named inputs and outputs
 - @ref kfsw_modules_button_test for the button, LEDs and parameters
 - @ref kfsw_modules_temp_example for the temperature example

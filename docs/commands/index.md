@@ -57,6 +57,7 @@ option in the build.
 | `remexec` | `CONFIG_KFSW_REMEXEC` |
 | `comms uhf` | `CONFIG_KFSW_RADIO_UHF_SHELL` |
 | `temp` | `CONFIG_KFSW_TEMP_EXAMPLE_SHELL` |
+| `gpio` | `CONFIG_KFSW_GPIO_CTRL_SHELL` |
 | `button_test`, `test` | `CONFIG_KFSW_BUTTON_TEST_SHELL` |
 
 ## Two registries
@@ -166,7 +167,15 @@ These are build settings. Check traffic and errors with `comms uart info` and
 `csp interfaces`. With `CONFIG_KFSW_RADIO_UHF_CRYPTO`, `comms uhf connect` starts new
 encrypted sessions with the partner node (`CONFIG_KFSW_RADIO_UHF_CRYPTO_PARTNER`).
 
-## Button and LED example
+## Named GPIO and the button example
+
+`gpio list` shows each configured name, direction and logical state.
+Read USER with `gpio button`. Turn on LD1 with `gpio green on` and turn
+it off with `param set gpio_green 0`. Outputs accept `on`, `off`, `1`
+or `0` in the shell. PARAM takes 0 or 1. Writes take effect immediately
+and reset to the overlay defaults on boot.
+
+The NUCLEO example also accepts the original commands.
 
 | Command | Arguments | Meaning |
 | --- | --- | --- |

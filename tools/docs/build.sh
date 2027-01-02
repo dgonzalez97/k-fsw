@@ -23,7 +23,7 @@ required_inputs=(
 	"$KFSW_WORKSPACE_ROOT/kfsw-modules/gpredict/include/kfsw"
 	"$KFSW_WORKSPACE_ROOT/kfsw-modules/radio-uhf/include/kfsw"
 	"$KFSW_WORKSPACE_ROOT/kfsw-modules/temperature-sensor-example/include/kfsw"
-	"$KFSW_WORKSPACE_ROOT/kfsw-modules/button-test/include/kfsw"
+	"$KFSW_WORKSPACE_ROOT/kfsw-modules/gpio-ctrl/include/kfsw"
 )
 
 for input in "${required_inputs[@]}"; do

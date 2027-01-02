@@ -41,7 +41,7 @@ tests. Select it in Kconfig and describe its wiring in devicetree.
 
 | Module | What it provides · [Large print](docs/media/modules.svg) |
 | :--- | :--- |
-| **[GPIO](https://github.com/dgonzalez97/kfsw-modules/tree/develop/button-test)** | Debounced input events, press counts and control of three digital outputs. |
+| **[GPIO](https://github.com/dgonzalez97/kfsw-modules/tree/develop/gpio-ctrl)** | Named inputs and outputs, each with a shell command and a PARAM entry. |
 | **[Temperature](https://github.com/dgonzalez97/kfsw-modules/tree/develop/temperature-sensor-example)** | MCU temperature, sample validity and read failure counts. |
 | **[Gpredict](https://github.com/dgonzalez97/kfsw-modules/tree/develop/gpredict)** | Spacecraft profiles, pass status and antenna pointing angles. |
 | **[UHF radio](https://github.com/dgonzalez97/kfsw-modules/tree/develop/radio-uhf)** | Configuration and status of a Holybro SiK radio over a serial link. |

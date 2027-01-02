@@ -31,7 +31,7 @@ also calls Zephyr directly.
 ```mermaid
 flowchart TB
     APP["k-fsw app: main.c, tables, shell adapters"]
-    MOD["kfsw-modules: radio-uhf, temperature, gpredict, button-test"]
+    MOD["kfsw-modules: radio-uhf, temperature, gpredict, gpio-ctrl"]
     SVC["kfsw-services: boot, log, PARAM, commands, HK, FWU, health"]
     COMMS["kfsw-comms: CSP setup, router, KISS, CAN"]
     PLAT["kfsw-platform: time, storage, reset cause, watchdog"]
@@ -99,7 +99,7 @@ A module has its own device state, public API and parameter table.
 | Module | Function |
 | --- | --- |
 | `radio-uhf` | Reports the selected Holybro SiK identity and expected serial configuration. The UART/KISS data path is in `kfsw-comms`. |
-| `button_test` | Handles debouncing, the press count, the last press time and the LED state. Table 67 exposes its values. Use `kfsw_button_test_get_status()` for a consistent snapshot of all five fields. |
+| `gpio-ctrl` | Debounces inputs and drives named outputs. Table 68 follows the selected overlay. Table 67 keeps button counts, last press time and LED states for older clients. |
 | `temperature-sensor-example` | Reads a configured sensor and publishes samples and status in table 51. |
 | `gpredict` | Follows a pass on a ground station. Takes the bearings and frequencies Gpredict sends over the hamlib protocols, holds or parks the antenna when they stop, and reports its state in table 52. |
 

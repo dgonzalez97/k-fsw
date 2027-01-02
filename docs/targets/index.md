@@ -108,19 +108,31 @@ Flash is split into a 960 KiB application partition and a 64 KiB LittleFS partit
 CSP reception is interrupt driven. The NUCLEO is node 2 and sends traffic for every
 other node to the KISS interface.
 
-### Button and LED example
+### Named GPIO
 
-`button_test` is not in the default image. Build it with:
+Build the opt-in NUCLEO-L496ZG profile from the west root.
 
 ```bash
-KFSW_EXTRA_CONF_FILE="$PWD/k-fsw/config/profiles/nucleo-button-test.conf" \
-KFSW_EXTRA_DTC_OVERLAY_FILE="$PWD/k-fsw/config/profiles/nucleo-button-test.overlay" \
-  ./k-fsw/tools/build.sh nucleo_l496zg
+./k-fsw/tools/build.sh nucleo_l496zg --profile nucleo-button-test
 ```
 
-The overlay maps the USER button and the green, blue and red LEDs (LD1 to LD3) to the
-module's chosen properties. The button is debounced for 30 ms on the system workqueue.
-Its values are in table 67. The manual test is in `tests/hil/button-test/`.
+The overlay selects `kfsw,gpio-ctrl`. Each child names a line and supplies
+a source, mode and stable PARAM offset. For example, LD1 uses this entry.
+
+```dts
+green {
+    source = <&green_led_1>;
+    mode = "output-inactive";
+    param-offset = <1>;
+};
+```
+
+On a board running the profile, use `gpio green on` to light LD1,
+`param get gpio_green` to read 1 and `gpio green off` to switch it off.
+Table 68 offsets 0–3 are USER, LD1, LD2 and LD3. USER has a 30 ms debounce.
+Table 67 retains the button and LED interface. The
+[SRAM test](https://github.com/dgonzalez97/k-fsw/tree/develop/tests/boards/nucleo_l496zg/gpio_ctrl)
+checks the pins without flashing the application.
 
 ### Wall clock
 
